@@ -11,11 +11,13 @@
  *   "geradoEm": "2026-11-19T14:00:00-03:00",
  *   "totalPedidos": 2,
  *   "pedidos": {
- *     "<Pedido_Parceiro>": { status, dataOcorrencia, cidade, dataPrevista, autorizacao, assistencia, parceiro }
+ *     "<Pedido_Parceiro>": { status, dataOcorrencia, cidade, dataPrevista, autorizacao, assistencia, parceiro, PedidoKabum }
  *   }
  * }
  * - Chave = Pedido_Parceiro; linhas sem Pedido_Parceiro ficam de fora.
  * - Datas "dd/MM/yyyy"; vazio = "" (nunca null).
+ * - PedidoKabum = coluna "Pedido" da base (número como texto, com todos os dígitos). Como o arquivo é refeito
+ *   por inteiro a cada geração, todos os pedidos passam a ter o campo na geração seguinte.
  * - assistencia = "Sim" se Assistencia_Tecnica estiver preenchida na base, senão "Não" (o nome não vai).
  * - Pedido_Parceiro repetido na base: fica a linha com a Data Ocorrencia mais recente
  *   (sem data nas duas, a que está mais abaixo na base, a mais nova).
@@ -34,7 +36,8 @@ const PAYLOAD_TRACKING = {
     dataPrevista: 'Data Prevista Entrega',
     autorizacao: 'Autorização Postagem',
     assistencia: 'Assistencia_Tecnica',
-    parceiro: 'Parceiro_Nome'
+    parceiro: 'Parceiro_Nome',
+    PedidoKabum: 'Pedido' // nov/2026: pedido da Kabum (coluna Pedido da base), como texto
   },
   SIM_NAO: ['assistencia'],                      // vai "Sim"/"Não" em vez do valor
   DATAS: ['dataOcorrencia', 'dataPrevista']      // vão como "dd/MM/yyyy"
