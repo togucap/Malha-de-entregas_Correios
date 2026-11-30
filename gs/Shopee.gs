@@ -2,6 +2,8 @@
  * Regras da vista "Shopee" do painel (quadro kanban). Os dados vêm do Painel_JSON (gs/PainelDados) e a tela
  * aplica estas regras no navegador (js/DadosPainel, telaShopee); elas vão dentro do JSON em `config`.
  *   - "Pendente de atendimento": aba Retorno_Extensão com origem e situacao de REGRA_PENDENTE_SHOPEE.
+ *     Pré-filtro: statusSolicitacao em REGRA_PENDENTE_SHOPEE.finalizadosAtendimento (atendimento já encerrado na
+ *     Shopee) fica escondido; o switch "Finalizados atendimento" da coluna mostra só esses.
  *   - Aba base com Parceiro_Nome = PARCEIRO_SHOPEE, pelo Status tracking (STATUS_FINAIS, a mesma regra da
  *     atualização de status) e pela Entrada_Lista:
  *       "Em transporte" = status não finalizador;
@@ -19,5 +21,10 @@ const KANBAN_SHOPEE = [
   { id: 'finalizados', titulo: 'Finalizados', definida: true }
 ];
 
-const REGRA_PENDENTE_SHOPEE = { origem: 'shopee-retornos', situacao: 'Não encontrado' };
+const REGRA_PENDENTE_SHOPEE = {
+  origem: 'shopee-retornos',
+  situacao: 'Não encontrado',
+  // statusSolicitacao que encerra o atendimento: fora da coluna Pendente (vistos pelo switch "Finalizados atendimento")
+  finalizadosAtendimento: ['Solicitação cancelada pelo comprador', 'Reembolso pago']
+};
 const PARCEIRO_SHOPEE = 'SHOPEE';

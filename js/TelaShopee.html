@@ -2,6 +2,9 @@
 /*
  * Vista "Shopee": quadro kanban. Dados de js/DadosPainel (telaShopee: Painel_JSON + alterações, regras de gs/Shopee).
  * - Pendente de atendimento: cartões da aba Retorno_Extensão (título Pedido_Shopee; Pedido, prazo, statusSolicitacao).
+ *   Pré-filtro: cartões com atendimento encerrado na Shopee (c.atendido: statusSolicitacao "Solicitação cancelada pelo
+ *   comprador" / "Reembolso pago", regra de gs/Shopee) ficam escondidos; o switch "Finalizados atendimento" no topo
+ *   da coluna troca a coluna para mostrar só esses (o número ao lado conta os escondidos, com pesquisa e filtros).
  * - Em transporte, Entregue e Finalizados: cartões da aba base (título Pedido_Parceiro; Pedido, Status tracking,
  *   Assistência técnica Sim/Não, Entrada_Lista).
  * - Filtros FiltroMultiplo (data-campo = campo do cartão; cartão sem o campo conta como "(vazio)"):
@@ -20,7 +23,8 @@
   var VISTA = 'shopee';
   var POR_VEZ = 50;
   var VAZIO = '\u0000vazio';
-  var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null };
+  var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null, atendidos: false };
+  var TITULO_ATENDIDOS = 'Finalizados atendimento';
 
   var RELOGIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
@@ -85,6 +89,9 @@
 
   /* ---------- Quadro ---------- */
 
+  // coluna Pendente: switch desligado = atendimento em aberto; ligado = só os de atendimento finalizado
+  function naVisao(c) { return c.coluna !== 'pendente' || !!c.atendido === estado.atendidos; }
+
   // opções de cada filtro: valores dos cartões que passam na pesquisa, com contagem ("(vazio)" no fim)
   function montarFiltros(naPesquisa) {
     filtros().forEach(function (raiz) {
@@ -108,7 +115,8 @@
     if (!estado.dados) return;
     var termo = normalizar($('buscaShopee').value);
     var naPesquisa = termo ? estado.dados.cartoes.filter(function (c) { return c.busca.indexOf(termo) >= 0; }) : estado.dados.cartoes;
-    if (termo !== estado.termo) { estado.termo = termo; montarFiltros(naPesquisa); }
+    // opções dos filtros só com os cartões da visão atual da coluna Pendente (o switch remonta)
+    if (termo !== estado.termo) { estado.termo = termo; montarFiltros(naPesquisa.filter(naVisao)); }
     var ativos = filtros().map(function (raiz) {
       var conjunto = {};
       FiltroMultiplo.selecionados(raiz).forEach(function (v) { conjunto[v === VAZIO ? '' : v] = true; });
@@ -128,31 +136,55 @@
     var d = estado.dados;
     if (!d) return;
     var termo = estado.comFiltro;
-    var lista = estado.filtrados || [];
+    var lista = (estado.filtrados || []).filter(naVisao);
+    var outros = (estado.filtrados || []).filter(function (c) { return c.coluna === 'pendente' && !naVisao(c); }).length;
+    var atendidos = estado.atendidos ? lista.filter(function (c) { return c.coluna === 'pendente'; }).length : outros;
+    var total = d.cartoes.filter(naVisao).length;
     var porColuna = {};
     d.colunas.forEach(function (c) { porColuna[c.id] = []; });
     lista.forEach(function (c) { if (porColuna[c.coluna]) porColuna[c.coluna].push(c); });
 
+    var foco = document.activeElement && document.activeElement.hasAttribute('data-alternar-atendimento');
     $('infoShopee').textContent = (termo
-      ? numero(lista.length) + ' de ' + numero(d.cartoes.length) + ' cartão(ões) na pesquisa/filtros'
-      : numero(d.cartoes.length) + ' cartão(ões) no quadro') +
+      ? numero(lista.length) + ' de ' + numero(total) + ' cartão(ões) na pesquisa/filtros'
+      : numero(total) + ' cartão(ões) no quadro') +
+      (estado.atendidos ? ' · Pendente mostrando os finalizados no atendimento'
+        : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão fora da regra (origem/situação)' : '');
 
     $('kanbanShopee').innerHTML = d.colunas.map(function (col) {
       var itens = porColuna[col.id];
       var limite = estado.limite[col.id] || POR_VEZ;
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
+      var pendente = col.id === 'pendente';
+      var vendoAtendidos = pendente && estado.atendidos;
+      var titulo = vendoAtendidos ? TITULO_ATENDIDOS : col.titulo;
       var textoVazio = !col.definida ? 'Regra desta coluna ainda não definida.'
-        : termo ? 'Nenhum pedido da pesquisa/filtros nesta coluna.' : 'Nenhum pedido nesta coluna.';
+        : termo ? 'Nenhum pedido da pesquisa/filtros nesta coluna.'
+        : vendoAtendidos ? 'Nenhum pedido com atendimento finalizado.' : 'Nenhum pedido nesta coluna.';
       var resto = itens.length - limite;
-      return '<section class="kanban-coluna' + (itens.length ? ' com-itens' : '') + '" data-coluna="' + escapar(col.id) + '" aria-label="' + escapar(col.titulo) + '">' +
-        '<header class="kanban-cabecalho"><h2 class="kanban-titulo">' + escapar(col.titulo) + '</h2>' +
+      return '<section class="kanban-coluna' + (itens.length ? ' com-itens' : '') + (vendoAtendidos ? ' vendo-atendidos' : '') +
+        '" data-coluna="' + escapar(col.id) + '" aria-label="' + escapar(titulo) + '">' +
+        '<header class="kanban-cabecalho"><h2 class="kanban-titulo">' + escapar(titulo) + '</h2>' +
         '<span class="contador kanban-contador">' + numero(itens.length) + '</span></header>' +
+        (pendente ? '<div class="kanban-alternar"><button type="button" class="interruptor" role="switch" data-alternar-atendimento' +
+          ' aria-checked="' + estado.atendidos + '" title="' + (estado.atendidos ? 'Voltar para os pendentes de atendimento'
+            : 'Mostrar os pedidos com statusSolicitacao que encerra o atendimento (cancelada pelo comprador, reembolso pago)') + '">' +
+          '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + TITULO_ATENDIDOS + '</span>' +
+          '<span class="interruptor-numero">' + numero(atendidos) + '</span></button></div>' : '') +
         (col.totalFora ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
+    if (foco) document.querySelector('[data-alternar-atendimento]').focus(); // o quadro é redesenhado: o foco fica no switch
+  }
+
+  function alternarAtendidos() {
+    estado.atendidos = !estado.atendidos;
+    estado.limite.pendente = 0;
+    estado.termo = null; // remonta as opções dos filtros com a visão nova
+    aplicar(true);
   }
 
   function linhaPedido(p) {
@@ -205,7 +237,7 @@
     estado.origem = origem;
     var t = c.tracking;
     var status = c.tipo === 'base' ? c.status : t && t.status;
-    var coluna = (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
+    var coluna = c.atendido ? TITULO_ATENDIDOS : (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
     $('shopeeRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Shopee' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
     $('shopeeTitulo').textContent = c.titulo;
     $('shopeeChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
@@ -299,6 +331,7 @@
     $('limparShopee').addEventListener('click', function () { $('buscaShopee').value = ''; filtros().forEach(FiltroMultiplo.limpar); aplicar(); });
     $('atualizarShopee').addEventListener('click', carregar);
     $('kanbanShopee').addEventListener('click', function (e) {
+      if (e.target.closest('[data-alternar-atendimento]')) { alternarAtendidos(); return; }
       var mais = e.target.closest('[data-mais]');
       if (mais) {
         var id = mais.getAttribute('data-mais');

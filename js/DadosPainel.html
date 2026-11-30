@@ -218,6 +218,9 @@
 
     var cartoes = [], foraDoQuadro = 0;
     var origem = norm(cfg.pendente.origem), situacao = norm(cfg.pendente.situacao);
+    // pré-filtro da coluna Pendente: atendimento já encerrado na Shopee (só aparece com o switch "Finalizados atendimento")
+    var encerrados = {};
+    (cfg.pendente.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
     Array.from(st.retorno.values()).forEach(function (r) {
       var l = { shopee: v(r, ir, 'Pedido_Shopee'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'situacao'), prazo: v(r, ir, 'prazo'),
         origem: v(r, ir, 'origem'), statusSolicitacao: v(r, ir, 'statusSolicitacao'),
@@ -226,7 +229,8 @@
       if (norm(l.origem) !== origem || norm(l.situacao) !== situacao) { foraDoQuadro++; return; }
       var b = porParceiro[chave(l.shopee)] || porPedido[chave(l.pedido)] || null;
       cartoes.push({ coluna: 'pendente', tipo: 'retorno', titulo: l.shopee, pedido: l.pedido, prazo: l.prazo,
-        statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, tracking: tracking(b) });
+        statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, tracking: tracking(b),
+        atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
 
     var parceiro = norm(cfg.parceiroShopee);
