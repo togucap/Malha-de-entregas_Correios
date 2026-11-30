@@ -6,7 +6,9 @@
  *
  * - Visão "Em aberto" (padrão) = status ainda consultado pelas APIs; "Finalizado" = status final
  *   (mesma regra da atualização, enviada pelo servidor). Finalizados com mais de 25 dias não vêm no JSON:
- *   entram só no total mostrado no resumo da visão "Finalizado". Finalizado manualmente no quadro Shopee
+ *   entram só no total mostrado no resumo da visão "Finalizado". Com pesquisa, o botão "Buscar nos finalizados
+ *   antigos" procura o termo nesses protocolos na base (painelBuscarAntigos, gs/PainelDados) e junta o resultado
+ *   à tabela, marcado "Há mais de 25 dias", até a pesquisa mudar. Finalizado manualmente no quadro Shopee
  *   (js/DadosPainel, gs/EstadoManual) conta como finalizado e ganha a marca "Finalizado manualmente" no status;
  *   "Possível duplicidade" marca protocolo cujo pedido já foi resolvido em outro protocolo.
  * - Pesquisa: com termo, mostra os resultados das duas visões (em aberto e finalizados) juntos;
@@ -79,6 +81,7 @@
       return { v: v, finalizada: !!(d.finalizadas && d.finalizadas[k]),
         manual: d.manuais ? d.manuais[k] : null, duplicidade: d.duplicidades ? d.duplicidades[k] : '', busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')) };
     });
+    juntarAntigos();
     estado.pesquisando = !!termoBusca();
     estado.faltandoTexto = d.faltando && d.faltando.length
       ? 'Colunas não encontradas na base: ' + d.faltando.join(', ') + '. Elas aparecem vazias.' : '';
@@ -86,6 +89,62 @@
     montarCabecalho();
     montarFiltros();
     aplicar(manter);
+  }
+
+  /* ---------- Finalizados antigos (busca no servidor) ---------- */
+
+  function chaveLinha(v) { var i = indice('Protocolo'); return i >= 0 ? String(v[i] || '').trim().toUpperCase() : ''; }
+
+  // acrescenta às linhas do painel o resultado da busca nos antigos (sem repetir protocolo)
+  function juntarAntigos() {
+    if (!estado.antigos || !estado.antigos.linhas.length) return;
+    var ja = {};
+    estado.linhas.forEach(function (l) { ja[chaveLinha(l.v)] = true; });
+    estado.antigos.linhas.forEach(function (l) { if (!ja[chaveLinha(l.v)]) estado.linhas.push(l); });
+  }
+
+  // a pesquisa mudou: o resultado anterior dos antigos sai da tabela
+  function descartarAntigos() {
+    if (estado.antigos && estado.antigos.termo !== termoBusca()) {
+      estado.linhas = estado.linhas.filter(function (l) { return !l.antigo; });
+      estado.antigos = null;
+      montarFiltros();
+    }
+  }
+
+  function buscarAntigos() {
+    var termo = termoBusca();
+    if (!termo || !window.google || !google.script || !google.script.run) return;
+    var botao = $('antigosOut');
+    botao.disabled = true;
+    botao.textContent = 'Buscando…';
+    google.script.run.withSuccessHandler(function (texto) {
+      botao.disabled = false;
+      botao.textContent = 'Buscar nos finalizados antigos';
+      if (termoBusca() !== termo) return; // a pesquisa mudou enquanto buscava
+      var r = JSON.parse(texto);
+      var busca = BUSCA.map(indice);
+      estado.antigos = {
+        termo: termo, total: r.total, limite: r.limite,
+        linhas: r.linhas.map(function (v) {
+          return { v: v, finalizada: true, antigo: true, manual: (r.manuais || {})[chaveLinha(v)] || null, duplicidade: '',
+            busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')) };
+        })
+      };
+      juntarAntigos();
+      montarFiltros();
+      aplicar();
+    }).withFailureHandler(function (e) {
+      botao.disabled = false;
+      botao.textContent = 'Buscar nos finalizados antigos';
+      avisar('Não foi possível buscar nos finalizados antigos: ' + (e && e.message ? e.message : e));
+    }).painelBuscarAntigos($('buscaOut').value);
+  }
+
+  function totalAntigos() {
+    var total = 0;
+    Object.keys(estado.fora || {}).forEach(function (p) { total += estado.fora[p]; });
+    return total;
   }
 
   function avisar(texto) {
@@ -139,6 +198,7 @@
 
   // chamada pelos filtros (data-ao-mudar), pela pesquisa e pela troca de visão
   function aplicar(manterLimite) {
+    descartarAntigos();
     var pesquisando = !!termoBusca();
     if (pesquisando !== estado.pesquisando) {
       estado.pesquisando = pesquisando;
@@ -210,6 +270,7 @@
       // marcas do quadro Shopee (violeta = fora do padrão): finalizado à mão no painel e possível duplicidade
       var marcas = '';
       if (l && l.manual) marcas += ' <span class="chip chip-divergencia" title="' + escapar('Por ' + l.manual.por + ' em ' + l.manual.em + ' · fora do tracking') + '">Finalizado manualmente</span>';
+      if (l && l.antigo) marcas += ' <span class="chip chip-neutro" title="Finalizado há mais de ' + (estado.dias || 25) + ' dias: fora do painel, veio da busca na base">Há mais de ' + (estado.dias || 25) + ' dias</span>';
       if (l && l.duplicidade) marcas += ' <span class="chip chip-divergencia" title="' + escapar('O protocolo ' + l.duplicidade + ' do mesmo pedido já foi resolvido') + '">Possível duplicidade</span>';
       return '<td class="celula-status">' + (valor ? '<span class="chip ' + window.classeStatus(valor) + '">' + escapar(valor) + '</span>' : '') + marcas + '</td>';
     }
@@ -240,7 +301,10 @@
         estado.qtd.finalizados.toLocaleString('pt-BR') + ' finalizado(s))'
       : ' ' + nomeVisao;
     $('infoOut').textContent = achadas.toLocaleString('pt-BR') + ' protocolo(s)' + descricao +
-      (achadas > visiveis.length ? ' · mostrando ' + visiveis.length.toLocaleString('pt-BR') : '') + textoAntigos();
+      (achadas > visiveis.length ? ' · mostrando ' + visiveis.length.toLocaleString('pt-BR') : '') + textoAntigos() + textoBuscaAntigos();
+    // botão: com pesquisa (3+ caracteres), havendo finalizados fora do painel e sem busca feita para este termo
+    $('antigosOut').hidden = !(estado.pesquisando && termoBusca().length >= 3 && totalAntigos() > 0 && !estado.antigos);
+    if (!achadas && !$('antigosOut').hidden) $('vazioTextoOut').textContent = 'Nada nos últimos ' + (estado.dias || 25) + ' dias. Use "Buscar nos finalizados antigos" para procurar nos mais antigos.';
     $('maisOut').hidden = achadas <= visiveis.length;
   }
 
@@ -252,6 +316,14 @@
     var total = 0;
     Object.keys(estado.fora).forEach(function (p) { if (!escolhidos.length || escolhidos.indexOf(p) >= 0) total += estado.fora[p]; });
     return total ? ' · mais ' + total.toLocaleString('pt-BR') + ' finalizado(s) há mais de ' + estado.dias + ' dias (só no total)' : '';
+  }
+
+  function textoBuscaAntigos() {
+    var a = estado.antigos;
+    if (!a) return '';
+    if (!a.linhas.length) return ' · nenhum finalizado antigo com essa pesquisa';
+    return ' · ' + a.linhas.length.toLocaleString('pt-BR') + ' dos finalizados antigos' +
+      (a.total > a.linhas.length ? ' (mostrando ' + a.linhas.length.toLocaleString('pt-BR') + ' de ' + a.total.toLocaleString('pt-BR') + '; refine a pesquisa)' : '');
   }
 
   /* ---------- Eventos ---------- */
@@ -268,6 +340,7 @@
       aplicar();
     });
     $('atualizarOut').addEventListener('click', carregar);
+    $('antigosOut').addEventListener('click', buscarAntigos);
     $('maisOut').addEventListener('click', function () { estado.limite += POR_PAGINA; desenharLinhas(); });
     // botão "Histórico" de cada linha (delegação: as linhas são redesenhadas a cada filtro)
     $('tabelaOut').tBodies[0].addEventListener('click', function (e) {

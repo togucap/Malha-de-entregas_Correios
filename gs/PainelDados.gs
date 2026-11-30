@@ -244,6 +244,54 @@ function montarJsonPainel_() {
   };
 }
 
+/* ---------- Busca nos finalizados antigos (sob demanda) ---------- */
+
+const BUSCA_ANTIGOS = {
+  // mesmas colunas da pesquisa da tela Acompanhamento - OUT (js/TelaAcompanhamento, BUSCA)
+  CAMPOS: ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'],
+  LIMITE: 300,
+  MINIMO: 3
+};
+
+/**
+ * Chamada pela tela Acompanhamento - OUT (google.script.run): procura o termo (parte do texto, sem acento/
+ * maiúsculas) nos finalizados que ficaram fora do Painel_JSON pelo corte de 25 dias. Só lê a base (sem trava).
+ * Devolve JSON em texto: { linhas: [registro nas colunas do painel], total, limite, manuais: { PROTOCOLO: … } }.
+ */
+function painelBuscarAntigos(termo) {
+  const alvo = normalizarBuscaPainel_(termo);
+  if (alvo.length < BUSCA_ANTIGOS.MINIMO) {
+    throw new Error('Digite pelo menos ' + BUSCA_ANTIGOS.MINIMO + ' caracteres para buscar nos finalizados antigos.');
+  }
+  const aba = obterAba_();
+  const fuso = aba.getParent().getSpreadsheetTimeZone();
+  const ctx = contextoBasePainel_(aba);
+  const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
+  const campos = BUSCA_ANTIGOS.CAMPOS.map(function (c) { return COLUNAS_ACOMPANHAMENTO_OUT.indexOf(c); }).filter(function (i) { return i >= 0; });
+  const iProt = COLUNAS_ACOMPANHAMENTO_OUT.indexOf('Protocolo');
+  const linhas = [];
+  const manuais = {};
+  let total = 0;
+  if (ctx.total) {
+    aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
+      if (situacaoNoPainel_(r, ctx, limite) !== 'antigo') return;
+      const reg = registroBasePainel_(r, ctx, fuso);
+      if (normalizarBuscaPainel_(campos.map(function (i) { return reg[i]; }).join(' ')).indexOf(alvo) < 0) return;
+      total++;
+      if (linhas.length >= BUSCA_ANTIGOS.LIMITE) return;
+      linhas.push(reg);
+      const chave = iProt >= 0 ? String(reg[iProt]).trim().toUpperCase() : '';
+      if (chave && ctx.manual[chave]) manuais[chave] = publicoManual_(ctx.manual[chave]);
+    });
+  }
+  return JSON.stringify({ linhas: linhas, total: total, limite: BUSCA_ANTIGOS.LIMITE, manuais: manuais });
+}
+
+// Igual à normalização da pesquisa no navegador: sem acento, minúsculas, sem espaços nas pontas
+function normalizarBuscaPainel_(v) {
+  return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 /* ---------- Linhas: escopo e registro em texto ---------- */
 
 function contextoBasePainel_(aba) {
