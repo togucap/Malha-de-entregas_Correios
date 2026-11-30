@@ -4,7 +4,7 @@
  *   Painel_JSON (aba oculta)          A1 = meta { versao, geradoEm, ultimoNum, pedacos, tamanho, ... };
  *                                     A2… = o JSON das telas, comprimido (gzip) em base64, em pedaços
  *                                     ("P" + até 45 mil caracteres; o "P" evita que o Sheets leia "=…" como fórmula).
- *   Registro_Alteracoes (aba oculta)  uma linha por alteração depois do JSON: nº, quando, conjunto (base|retorno|manual),
+ *   Registro_Alteracoes (aba oculta)  uma linha por alteração depois do JSON: nº, quando, conjunto (base|retorno|manual|atendimento),
  *                                     ação (gravar|remover), chave (Protocolo / Pedido_Shopee), dados (registro
  *                                     completo da linha, em JSON), origem (tracking|edicao).
  *
@@ -210,6 +210,9 @@ function montarJsonPainel_() {
   });
   const manual = {};
   Object.keys(ctx.manual).forEach(function (k) { manual[k] = publicoManual_(ctx.manual[k]); });
+  const atendimento = {};
+  const mapaAtendimento = lerAtendimentoShopee_().mapa;
+  Object.keys(mapaAtendimento).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapaAtendimento[k]); });
 
   const abaRet = obterAbaRetornoExtensao_(true);
   const ret = abaRet ? contextoRetornoPainel_(abaRet) : null;
@@ -235,6 +238,7 @@ function montarJsonPainel_() {
     base: { colunas: COLUNAS_ACOMPANHAMENTO_OUT, chave: 'Protocolo', linhas: linhas },
     retorno: { existe: !!abaRet, colunas: PAINEL_DADOS.COLUNAS_RETORNO, chave: 'Pedido_Shopee', linhas: linhasRet },
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
+    atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
     duplicidades: duplicidades, // { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }
     totais: { finalizadosFora: fora, finalizadosForaPorParceiro: foraPorParceiro },
     faltando: {
@@ -411,7 +415,7 @@ function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem) {
 }
 
 /**
- * entradas: [[conjunto (base|retorno|manual), ação, chave, registro|null], …]. Grava as linhas e só depois
+ * entradas: [[conjunto (base|retorno|manual|atendimento), ação, chave, registro|null], …]. Grava as linhas e só depois
  * avança o nº. Devolve as entradas gravadas ([nº, conjunto, ação, chave, dados]).
  */
 function registrarAlteracoes_(entradas, origem) {

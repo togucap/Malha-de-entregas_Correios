@@ -34,7 +34,55 @@
 .kanban-coluna[data-coluna="transporte"] { --kanban-cor: var(--blue); }
 .kanban-coluna[data-coluna="entregue"] { --kanban-cor: var(--emerald); }
 .kanban-coluna[data-coluna="finalizados"] { --kanban-cor: var(--text-support); }
-.kanban-coluna[data-coluna="pendente"].vendo-atendidos { --kanban-cor: var(--text-support); }
+.kanban-coluna[data-coluna="pendente"].vendo-alternativa { --kanban-cor: var(--text-support); }
+.kanban-coluna[data-coluna="finalizados"].vendo-alternativa { --kanban-cor: var(--violet); }
+
+/* tick do Pendente: caixinha no canto do cartão (fora do botão) + painel de comentário/confirmação no cartão */
+.kanban-item { position: relative; }
+.kanban-cartao.com-tick { padding-right: 44px; }
+.kanban-tick {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.kanban-tick:hover { background: var(--bg-elevated); }
+.kanban-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--brand-accent); cursor: pointer; }
+.kanban-tick input:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
+.kanban-item.tick-aberto .kanban-cartao { border-color: var(--brand-accent); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.kanban-tick-painel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--brand-accent);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+.kanban-tick-painel .campo-rotulo { margin: 0; }
+.kanban-tick-comentario { min-height: 56px; resize: vertical; font-size: 13px; }
+.kanban-tick-texto { margin: 0; font-size: 13px; color: var(--text-main); }
+.kanban-tick-erro { margin: 0; font-size: 12px; color: var(--stop-text); }
+.kanban-tick-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.kanban-comentario {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-support);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#acaoShopee { margin-bottom: 12px; }
+#acaoShopee:focus { outline: none; }
 
 /* switch da coluna Pendente: "Finalizados atendimento" (ligado = laranja, ativo) */
 .kanban-alternar { padding: 8px 14px; border-bottom: 1px solid var(--border-color); }

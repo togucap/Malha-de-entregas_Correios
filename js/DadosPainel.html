@@ -9,13 +9,15 @@
  *   "remover" tira; linha nova entra no fim.
  * - Situação manual (gs/EstadoManual): mapa Protocolo -> { situacao, por, em }, atualizado pelo registro
  *   (conjunto "manual"); finalizado manualmente conta como finalizado. Duplicidades vêm prontas do servidor.
+ * - Atendimento Shopee (tick do Pendente): mapa Pedido_Shopee -> { situacao, comentario, por, em } (conjunto
+ *   "atendimento"); o cartão vai para Finalizados (doPendente). acaoAtendimento(pedidoShopee, acao, comentario).
  * Telas: DadosPainel.assinar(fn) -> fn(motivo) a cada mudança; telaAcompanhamento() e telaShopee() devolvem
  * os dados já no formato de cada tela (as regras vêm do servidor em config); acaoManual(protocolo, acao).
  */
 (function () {
   var INTERVALO = 30000;
   var LOCAL = 'malha-painel-dados';
-  var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, b64: '', alteracoes: [], repetir: false,
+  var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false };
   var ouvintes = [];
 
@@ -36,7 +38,7 @@
 
   function aplicar(alteracoes) {
     (alteracoes || []).forEach(function (a) {
-      var num = a[0], mapa = a[1] === 'retorno' ? st.retorno : a[1] === 'manual' ? st.manual : st.base;
+      var num = a[0], mapa = a[1] === 'retorno' ? st.retorno : a[1] === 'manual' ? st.manual : a[1] === 'atendimento' ? st.atendimento : st.base;
       if (num <= st.ultimoNum || !mapa) return;
       if (a[2] === 'remover') mapa.delete(a[3]);
       else { try { mapa.set(a[3], JSON.parse(a[4])); } catch (e) { /* registro ilegível: fica para o próximo JSON */ } }
@@ -50,6 +52,7 @@
     st.base = indexar(st.dados.base);
     st.retorno = indexar(st.dados.retorno);
     st.manual = new Map(Object.keys(st.dados.manual || {}).map(function (k) { return [k, st.dados.manual[k]]; }));
+    st.atendimento = new Map(Object.keys(st.dados.atendimento || {}).map(function (k) { return [k, st.dados.atendimento[k]]; }));
     st.versao = versao;
     st.ultimoNum = ultimoNum;
     st.alteracoes = [];
@@ -228,7 +231,9 @@
       if (!l.shopee) return;
       if (norm(l.origem) !== origem || norm(l.situacao) !== situacao) { foraDoQuadro++; return; }
       var b = porParceiro[chave(l.shopee)] || porPedido[chave(l.pedido)] || null;
-      cartoes.push({ coluna: 'pendente', tipo: 'retorno', titulo: l.shopee, pedido: l.pedido, prazo: l.prazo,
+      // tick do Pendente (atendimento finalizado à mão): o cartão vai para Finalizados, visto pelo switch "Finalizados do Pendente"
+      var atendimento = st.atendimento ? st.atendimento.get(chave(l.shopee)) || null : null;
+      cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.shopee, pedido: l.pedido, prazo: l.prazo,
         statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, tracking: tracking(b),
         atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
@@ -301,6 +306,22 @@
           sincronizar();
           ok(r.msg);
         }).withFailureHandler(erro).painelAcaoManual(protocolo, acao);
+      });
+    },
+    // tick do Pendente: acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora e confere com o servidor
+    acaoAtendimento: function (pedidoShopee, acao, comentario) {
+      return new Promise(function (ok, erro) {
+        if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        google.script.run.withSuccessHandler(function (texto) {
+          var r;
+          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          if (st.atendimento) {
+            if (r.atendimento) st.atendimento.set(chave(pedidoShopee), r.atendimento); else st.atendimento.delete(chave(pedidoShopee));
+          }
+          avisar('dados');
+          sincronizar();
+          ok(r.msg);
+        }).withFailureHandler(erro).painelAtendimentoShopee(pedidoShopee, acao, comentario || '');
       });
     },
     telaAcompanhamento: telaAcompanhamento,

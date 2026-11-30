@@ -2,6 +2,9 @@
 /*
  * Vista "Shopee": quadro kanban. Dados de js/DadosPainel (telaShopee: Painel_JSON + alterações, regras de gs/Shopee).
  * - Pendente de atendimento: cartões da aba Retorno_Extensão (título Pedido_Shopee; Pedido, prazo, statusSolicitacao).
+ *   Tick no canto do cartão: abre no próprio cartão o comentário (opcional) e "Finalizar"; o atendimento finalizado
+ *   (DadosPainel.acaoAtendimento) leva o cartão para Finalizados, visto pelo switch "Finalizados do Pendente" da
+ *   coluna Finalizados (desligado = só os da aba base). Desmarcar o tick lá pede confirmação e devolve ao Pendente.
  *   Pré-filtro: cartões com atendimento encerrado na Shopee (c.atendido: statusSolicitacao "Solicitação cancelada pelo
  *   comprador" / "Reembolso pago", regra de gs/Shopee) ficam escondidos; o switch "Finalizados atendimento" no topo
  *   da coluna troca a coluna para mostrar só esses (o número ao lado conta os escondidos, com pesquisa e filtros).
@@ -23,8 +26,21 @@
   var VISTA = 'shopee';
   var POR_VEZ = 50;
   var VAZIO = '\u0000vazio';
-  var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null, atendidos: false };
+  var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null,
+    atendidos: false, doPendente: false, tick: null };
   var TITULO_ATENDIDOS = 'Finalizados atendimento';
+  var TITULO_DO_PENDENTE = 'Finalizados do Pendente';
+  var MAX_COMENTARIO = 500;
+
+  // switches das colunas: Pendente (atendimento encerrado na Shopee) e Finalizados (finalizados pelo tick do Pendente)
+  var SWITCHES = {
+    pendente: { prop: 'atendidos', titulo: TITULO_ATENDIDOS, marca: function (c) { return !!c.atendido; },
+      dicaLigar: 'Mostrar os pedidos com statusSolicitacao que encerra o atendimento (cancelada pelo comprador, reembolso pago)',
+      dicaDesligar: 'Voltar para os pendentes de atendimento', vazio: 'Nenhum pedido com atendimento finalizado.' },
+    finalizados: { prop: 'doPendente', titulo: TITULO_DO_PENDENTE, marca: function (c) { return c.tipo === 'retorno'; },
+      dicaLigar: 'Mostrar os pedidos finalizados pelo tick da coluna Pendente de atendimento',
+      dicaDesligar: 'Voltar para os finalizados da base', vazio: 'Nenhum pedido finalizado pelo Pendente de atendimento.' }
+  };
 
   var RELOGIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
@@ -89,8 +105,11 @@
 
   /* ---------- Quadro ---------- */
 
-  // coluna Pendente: switch desligado = atendimento em aberto; ligado = só os de atendimento finalizado
-  function naVisao(c) { return c.coluna !== 'pendente' || !!c.atendido === estado.atendidos; }
+  // coluna com switch: desligado = só os cartões sem a marca; ligado = só os com a marca
+  function naVisao(c) {
+    var s = SWITCHES[c.coluna];
+    return !s || s.marca(c) === estado[s.prop];
+  }
 
   // opções de cada filtro: valores dos cartões que passam na pesquisa, com contagem ("(vazio)" no fim)
   function montarFiltros(naPesquisa) {
@@ -136,55 +155,146 @@
     var d = estado.dados;
     if (!d) return;
     var termo = estado.comFiltro;
-    var lista = (estado.filtrados || []).filter(naVisao);
-    var outros = (estado.filtrados || []).filter(function (c) { return c.coluna === 'pendente' && !naVisao(c); }).length;
-    var atendidos = estado.atendidos ? lista.filter(function (c) { return c.coluna === 'pendente'; }).length : outros;
+    var filtrados = estado.filtrados || [];
+    var lista = filtrados.filter(naVisao);
+    var marcados = {}; // por coluna com switch: cartões com a marca (pesquisa + filtros), visíveis ou não
+    Object.keys(SWITCHES).forEach(function (id) {
+      marcados[id] = filtrados.filter(function (c) { return c.coluna === id && SWITCHES[id].marca(c); }).length;
+    });
+    var outros = estado.atendidos ? 0 : marcados.pendente;
     var total = d.cartoes.filter(naVisao).length;
     var porColuna = {};
     d.colunas.forEach(function (c) { porColuna[c.id] = []; });
     lista.forEach(function (c) { if (porColuna[c.coluna]) porColuna[c.coluna].push(c); });
 
-    var foco = document.activeElement && document.activeElement.hasAttribute('data-alternar-atendimento');
+    var foco = guardarFoco();
     $('infoShopee').textContent = (termo
       ? numero(lista.length) + ' de ' + numero(total) + ' cartão(ões) na pesquisa/filtros'
       : numero(total) + ' cartão(ões) no quadro') +
       (estado.atendidos ? ' · Pendente mostrando os finalizados no atendimento'
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
+      (estado.doPendente ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão fora da regra (origem/situação)' : '');
 
     $('kanbanShopee').innerHTML = d.colunas.map(function (col) {
       var itens = porColuna[col.id];
       var limite = estado.limite[col.id] || POR_VEZ;
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
-      var pendente = col.id === 'pendente';
-      var vendoAtendidos = pendente && estado.atendidos;
-      var titulo = vendoAtendidos ? TITULO_ATENDIDOS : col.titulo;
+      var sw = SWITCHES[col.id];
+      var ligado = !!(sw && estado[sw.prop]);
+      var titulo = ligado ? sw.titulo : col.titulo;
       var textoVazio = !col.definida ? 'Regra desta coluna ainda não definida.'
         : termo ? 'Nenhum pedido da pesquisa/filtros nesta coluna.'
-        : vendoAtendidos ? 'Nenhum pedido com atendimento finalizado.' : 'Nenhum pedido nesta coluna.';
+        : ligado ? sw.vazio : 'Nenhum pedido nesta coluna.';
       var resto = itens.length - limite;
-      return '<section class="kanban-coluna' + (itens.length ? ' com-itens' : '') + (vendoAtendidos ? ' vendo-atendidos' : '') +
+      return '<section class="kanban-coluna' + (itens.length ? ' com-itens' : '') + (ligado ? ' vendo-alternativa' : '') +
         '" data-coluna="' + escapar(col.id) + '" aria-label="' + escapar(titulo) + '">' +
         '<header class="kanban-cabecalho"><h2 class="kanban-titulo">' + escapar(titulo) + '</h2>' +
         '<span class="contador kanban-contador">' + numero(itens.length) + '</span></header>' +
-        (pendente ? '<div class="kanban-alternar"><button type="button" class="interruptor" role="switch" data-alternar-atendimento' +
-          ' aria-checked="' + estado.atendidos + '" title="' + (estado.atendidos ? 'Voltar para os pendentes de atendimento'
-            : 'Mostrar os pedidos com statusSolicitacao que encerra o atendimento (cancelada pelo comprador, reembolso pago)') + '">' +
-          '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + TITULO_ATENDIDOS + '</span>' +
-          '<span class="interruptor-numero">' + numero(atendidos) + '</span></button></div>' : '') +
-        (col.totalFora ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
+        (sw ? '<div class="kanban-alternar"><button type="button" class="interruptor" role="switch" data-alternar="' + col.id + '"' +
+          ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
+          '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
+          '<span class="interruptor-numero">' + numero(marcados[col.id]) + '</span></button></div>' : '') +
+        (col.totalFora && !ligado ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
-    if (foco) document.querySelector('[data-alternar-atendimento]').focus(); // o quadro é redesenhado: o foco fica no switch
+    devolverFoco(foco);
   }
 
-  function alternarAtendidos() {
-    estado.atendidos = !estado.atendidos;
-    estado.limite.pendente = 0;
+  // o quadro é redesenhado (dados novos a cada 30 s, switch, tick): o foco e o texto do comentário continuam onde estavam
+  function guardarFoco() {
+    var el = document.activeElement;
+    if (!el || !$('kanbanShopee').contains(el)) return null;
+    var attrs = ['data-alternar', 'data-tick', 'data-tick-comentario', 'data-tick-confirmar', 'data-tick-cancelar', 'data-cartao'];
+    for (var i = 0; i < attrs.length; i++) {
+      if (el.hasAttribute(attrs[i])) return { seletor: '[' + attrs[i] + '="' + el.getAttribute(attrs[i]) + '"]', inicio: el.selectionStart, fim: el.selectionEnd };
+    }
+    return null;
+  }
+  function devolverFoco(foco) {
+    if (!foco) return;
+    var el = document.querySelector('#kanbanShopee ' + foco.seletor);
+    if (!el) return;
+    el.focus();
+    if (foco.inicio != null && el.setSelectionRange) try { el.setSelectionRange(foco.inicio, foco.fim); } catch (e) { /* sem seleção */ }
+  }
+
+  function alternar(id) {
+    var sw = SWITCHES[id];
+    if (!sw) return;
+    estado[sw.prop] = !estado[sw.prop];
+    estado.limite[id] = 0;
     estado.termo = null; // remonta as opções dos filtros com a visão nova
     aplicar(true);
+  }
+
+  /* ---------- Tick do Pendente (finalizar atendimento com comentário) ---------- */
+
+  // abre no cartão: finalizar (comentário + Finalizar) ou desfazer (confirmação)
+  function abrirTick(c) {
+    estado.tick = { pedido: c.titulo, acao: c.atendimentoManual ? 'desfazer' : 'finalizar', comentario: '', salvando: false, erro: '' };
+    desenhar();
+    var alvo = document.querySelector('#kanbanShopee ' + (estado.tick.acao === 'finalizar' ? '[data-tick-comentario]' : '[data-tick-confirmar]'));
+    if (alvo) alvo.focus();
+  }
+
+  function fecharTick() {
+    var t = estado.tick;
+    if (!t || t.salvando) return;
+    estado.tick = null;
+    desenhar();
+    var c = cartaoDoPedido(t.pedido);
+    var caixa = c && document.querySelector('#kanbanShopee [data-tick="' + c.i + '"]');
+    if (caixa) caixa.focus();
+  }
+
+  function cartaoDoPedido(pedido) {
+    return (estado.dados ? estado.dados.cartoes : []).filter(function (x) { return x.tipo === 'retorno' && x.titulo === pedido; })[0] || null;
+  }
+
+  function salvarTick() {
+    var t = estado.tick;
+    if (!t || t.salvando || !window.DadosPainel) return;
+    t.salvando = true;
+    t.erro = '';
+    desenhar();
+    DadosPainel.acaoAtendimento(t.pedido, t.acao, t.acao === 'finalizar' ? t.comentario : '').then(function (msg) {
+      estado.tick = null;
+      desenhar();
+      var aviso = $('acaoShopee');
+      aviso.textContent = msg + (t.acao === 'finalizar' ? ' Está na coluna Finalizados (switch "' + TITULO_DO_PENDENTE + '").' : '');
+      aviso.hidden = false;
+      aviso.focus();
+    }).catch(function (e) {
+      t.salvando = false;
+      t.erro = 'Não foi possível salvar: ' + (e && e.message ? e.message : e);
+      desenhar();
+    });
+  }
+
+  // painel do tick dentro do cartão
+  function painelTick(c) {
+    var t = estado.tick;
+    if (!t || t.pedido !== c.titulo) return '';
+    var erro = t.erro ? '<p class="kanban-tick-erro" role="alert">' + escapar(t.erro) + '</p>' : '';
+    var acoes = function (rotulo, classe) {
+      return '<div class="kanban-tick-acoes">' +
+        '<button type="button" class="btn ' + classe + ' btn-compacto" data-tick-confirmar="' + c.i + '"' + (t.salvando ? ' disabled' : '') + '>' +
+        (t.salvando ? 'Salvando…' : rotulo) + '</button>' +
+        '<button type="button" class="btn btn-fantasma btn-compacto" data-tick-cancelar="' + c.i + '"' + (t.salvando ? ' disabled' : '') + '>Cancelar</button></div>';
+    };
+    if (t.acao === 'desfazer') {
+      return '<div class="kanban-tick-painel">' +
+        '<p class="kanban-tick-texto">Desfazer a finalização? O pedido volta para Pendente de atendimento.</p>' + erro + acoes('Desfazer', 'btn-secundario') + '</div>';
+    }
+    var id = 'tickComentario' + c.i;
+    return '<div class="kanban-tick-painel">' +
+      '<label class="campo-rotulo" for="' + id + '">Comentário (opcional)</label>' +
+      '<textarea class="textarea kanban-tick-comentario" id="' + id + '" rows="2" maxlength="' + MAX_COMENTARIO + '" data-tick-comentario="' + c.i + '"' +
+      (t.salvando ? ' disabled' : '') + ' placeholder="Ex.: devolução recebida, reembolso feito…">' + escapar(t.comentario) + '</textarea>' +
+      erro + acoes('Finalizar', 'btn-brand') + '</div>';
   }
 
   function linhaPedido(p) {
@@ -199,6 +309,11 @@
       if (c.prazo) extras.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
       if (c.contestacao) extras.push(chipContestacao(c.contestacao));
       if (extras.length) partes.push('<div class="kanban-linha">' + extras.join('') + '</div>');
+      var a = c.atendimentoManual;
+      if (a) {
+        partes.push('<div class="kanban-linha"><span class="chip chip-divergencia" title="' + escapar('Por ' + a.por + ' em ' + a.em) + '">Atendimento finalizado</span></div>');
+        if (a.comentario) partes.push('<p class="kanban-comentario" title="' + escapar(a.comentario) + '">' + escapar(a.comentario) + '</p>');
+      }
     } else {
       partes.push('<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span></div>');
       partes.push('<div class="kanban-linha kanban-indicadores">' +
@@ -211,8 +326,17 @@
       if (marcas.length) partes.push('<div class="kanban-linha">' + marcas.join('') + '</div>');
     }
     var rotulo = (c.tipo === 'retorno' ? 'Pedido Shopee ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
-    return '<li><button type="button" class="kanban-cartao" data-cartao="' + k + '" aria-label="' + escapar(rotulo) + '">' +
-      '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button></li>';
+    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' ? ' com-tick' : '') + '" data-cartao="' + k + '" aria-label="' + escapar(rotulo) + '">' +
+      '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button>';
+    if (c.tipo !== 'retorno') return '<li>' + botao + '</li>';
+    // tick no canto: marcado = atendimento finalizado (ou finalização sendo preenchida); fora do botão do cartão
+    var t = estado.tick && estado.tick.pedido === c.titulo ? estado.tick : null;
+    var marcado = c.atendimentoManual ? !(t && t.acao === 'desfazer') : !!(t && t.acao === 'finalizar');
+    var dica = c.atendimentoManual ? 'Desfazer a finalização do atendimento' : 'Marcar o atendimento como finalizado';
+    return '<li class="kanban-item' + (t ? ' tick-aberto' : '') + '">' + botao +
+      '<label class="kanban-tick" title="' + dica + '"><input type="checkbox" data-tick="' + k + '"' + (marcado ? ' checked' : '') +
+      (t && t.salvando ? ' disabled' : '') + ' aria-label="' + escapar(dica + ': pedido Shopee ' + c.titulo) + '"></label>' +
+      painelTick(c) + '</li>';
   }
 
   // contestação da devolução: "Prazo final" em laranja (pede ação), demais em azul (informação)
@@ -237,14 +361,17 @@
     estado.origem = origem;
     var t = c.tracking;
     var status = c.tipo === 'base' ? c.status : t && t.status;
-    var coluna = c.atendido ? TITULO_ATENDIDOS : (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
+    var coluna = c.atendimentoManual ? TITULO_DO_PENDENTE : c.atendido ? TITULO_ATENDIDOS
+      : (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
     $('shopeeRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Shopee' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
     $('shopeeTitulo').textContent = c.titulo;
     $('shopeeChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
     $('shopeeDados').innerHTML = c.tipo === 'retorno'
       ? dado('Pedido', c.pedido, true) + dado('Prazo', c.prazo) + dado('Status da solicitação', c.statusSolicitacao) + dado('Situação', c.situacao) +
-        dado('Contestação', c.contestacao)
+        dado('Contestação', c.contestacao) +
+        (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
+          dado('Comentário', c.atendimentoManual.comentario) : '')
       : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista);
 
@@ -331,7 +458,10 @@
     $('limparShopee').addEventListener('click', function () { $('buscaShopee').value = ''; filtros().forEach(FiltroMultiplo.limpar); aplicar(); });
     $('atualizarShopee').addEventListener('click', carregar);
     $('kanbanShopee').addEventListener('click', function (e) {
-      if (e.target.closest('[data-alternar-atendimento]')) { alternarAtendidos(); return; }
+      var sw = e.target.closest('[data-alternar]');
+      if (sw) { alternar(sw.getAttribute('data-alternar')); return; }
+      if (e.target.closest('[data-tick-confirmar]')) { salvarTick(); return; }
+      if (e.target.closest('[data-tick-cancelar]')) { fecharTick(); return; }
       var mais = e.target.closest('[data-mais]');
       if (mais) {
         var id = mais.getAttribute('data-mais');
@@ -341,6 +471,23 @@
       }
       var b = e.target.closest('[data-cartao]');
       if (b) abrirDetalhes(estado.dados.cartoes[Number(b.getAttribute('data-cartao'))], b);
+    });
+    // tick: abre o painel no cartão (a gravação só acontece em Finalizar/Desfazer)
+    $('kanbanShopee').addEventListener('change', function (e) {
+      var caixa = e.target.closest('[data-tick]');
+      if (!caixa) return;
+      var c = estado.dados.cartoes[Number(caixa.getAttribute('data-tick'))];
+      if (estado.tick && estado.tick.pedido === c.titulo) fecharTick();
+      else if (!(estado.tick && estado.tick.salvando)) abrirTick(c);
+      else caixa.checked = !caixa.checked;
+    });
+    $('kanbanShopee').addEventListener('input', function (e) {
+      if (e.target.hasAttribute('data-tick-comentario') && estado.tick) estado.tick.comentario = e.target.value;
+    });
+    $('kanbanShopee').addEventListener('keydown', function (e) {
+      if (!estado.tick || !e.target.closest('.kanban-tick-painel, .kanban-tick')) return;
+      if (e.key === 'Escape') { e.stopPropagation(); fecharTick(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); salvarTick(); }
     });
     $('shopeeConsultar').addEventListener('click', consultarAgora);
     $('shopeeManual').addEventListener('click', acaoManual);
