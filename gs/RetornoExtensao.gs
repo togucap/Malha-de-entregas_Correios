@@ -29,7 +29,8 @@ const RETORNO_EXTENSAO = {
     { campo: 'statusSolicitacao', titulo: 'statusSolicitacao' }, // nov/2026: entra no fim das abas que já existiam
     { campo: 'contestacao', titulo: 'contestacao' },             // nov/2026: "Prazo inicial" / "Prazo final" ou vazio
     { campo: 'link', titulo: 'link' },                           // nov/2026: página da devolução no portal do vendedor
-    { campo: 'DataProtocoloAbertura', titulo: 'DataProtocoloAbertura' }, // dez/2026: gravada como veio no arquivo
+    // dez/2026: gravada como texto, como veio no arquivo ("01/12/2026"), para o Sheets não trocar dia e mês
+    { campo: 'DataProtocoloAbertura', titulo: 'DataProtocoloAbertura', texto: true, contarVazios: true },
     { campo: 'statusTracking', titulo: 'statusTracking' }               // dez/2026: gravado como veio no arquivo
   ]
 };
@@ -105,7 +106,8 @@ function importarRetornoExtensao_() {
     posCampo.forEach(function (i) { aba.getRange(1, i + 1).setFontWeight('bold'); });
     if (linhas.length) {
       // Pedido_Shopee (e extras que já eram texto, como "Pedido") como texto: códigos só com dígitos não viram número
-      [iChave].concat(extrasTexto).forEach(function (i) { aba.getRange(2, i + 1, linhas.length, 1).setNumberFormat('@'); });
+      const doArquivoTexto = posCampo.filter(function (i, k) { return i >= 0 && cfg.colunas[k].texto; });
+      [iChave].concat(extrasTexto, doArquivoTexto).forEach(function (i) { aba.getRange(2, i + 1, linhas.length, 1).setNumberFormat('@'); });
       aba.getRange(2, 1, linhas.length, cabecalho.length).setValues(linhas);
     }
     aba.setFrozenRows(1);
@@ -120,9 +122,15 @@ function importarRetornoExtensao_() {
     // as linhas mudaram de posição: um cruzamento do "Pedido" pela metade não vale mais
     const cancelado = cancelarCruzamentoShopee_();
     const nomesExtras = extras.map(function (i) { return cabecalho[i]; }).filter(String);
+    // diagnóstico: campos que vieram vazios no próprio arquivo (ex.: pedido que a extensão ainda não completou)
+    const vazios = cfg.colunas.filter(function (c) { return c.contarVazios; }).map(function (c) {
+      const n = novos.filter(function (r) { return !texto(valorCampoRetorno_(r, c.campo)); }).length;
+      return n ? c.titulo + ' vazia no arquivo em ' + n + ' de ' + novos.length + ' pedido(s)' : '';
+    }).filter(String);
     const msg = 'Retorno_Extensão: ' + linhas.length + ' pedido(s) gravado(s) de "' + arquivo.getName() + '"' +
       (dados.totalPedidos != null && Number(dados.totalPedidos) !== linhas.length ? ' (o arquivo informa ' + dados.totalPedidos + ')' : '') +
       (nomesExtras.length ? '; coluna(s) mantida(s) pelo Pedido_Shopee: ' + nomesExtras.join(', ') : '') + '.' +
+      (vazios.length ? ' ' + vazios.join('; ') + '.' : '') +
       (cancelado ? ' O cruzamento do "Pedido" em andamento foi cancelado (as linhas mudaram); rode de novo pelo menu.' : '');
     console.log(msg);
     return { ok: true, msg: msg, linhas: linhas.length };
