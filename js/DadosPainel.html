@@ -224,17 +224,21 @@
     // pré-filtro da coluna Pendente: atendimento já encerrado na Shopee (só aparece com o switch "Finalizados atendimento")
     var encerrados = {};
     (cfg.pendente.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
+    // toda linha da Retorno_Extensão por Pedido_Shopee e por Pedido (a primeira): cruzamento com os cartões "Em transporte"
+    var retPorShopee = {}, retPorPedido = {};
     Array.from(st.retorno.values()).forEach(function (r) {
       var l = { shopee: v(r, ir, 'Pedido_Shopee'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'situacao'), prazo: v(r, ir, 'prazo'),
         origem: v(r, ir, 'origem'), statusSolicitacao: v(r, ir, 'statusSolicitacao'),
-        contestacao: v(r, ir, 'contestacao'), link: v(r, ir, 'link') };
+        contestacao: v(r, ir, 'contestacao'), link: v(r, ir, 'link'), abertura: v(r, ir, 'DataProtocoloAbertura') };
       if (!l.shopee) return;
+      if (!retPorShopee[chave(l.shopee)]) retPorShopee[chave(l.shopee)] = l;
+      if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
       if (norm(l.origem) !== origem || norm(l.situacao) !== situacao) { foraDoQuadro++; return; }
       var b = porParceiro[chave(l.shopee)] || porPedido[chave(l.pedido)] || null;
       // tick do Pendente (atendimento finalizado à mão): o cartão vai para Finalizados, visto pelo switch "Finalizados do Pendente"
       var atendimento = st.atendimento ? st.atendimento.get(chave(l.shopee)) || null : null;
       cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.shopee, pedido: l.pedido, prazo: l.prazo,
-        statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, tracking: tracking(b),
+        statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, abertura: l.abertura, tracking: tracking(b),
         atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
 
@@ -243,10 +247,17 @@
       if (norm(l.parceiro) !== parceiro) return;
       var manual = manualDe(l.protocolo);
       var coluna = manual ? 'finalizados' : !finalizado(l.status) ? 'transporte' : norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
-      cartoes.push({ coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, status: l.status,
+      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, status: l.status,
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
-        codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao });
+        codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
+      // "Em transporte": prazo, contestação e abertura do protocolo da Retorno_Extensão
+      // (Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido)
+      if (coluna === 'transporte') {
+        var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
+        if (ret) { cartao.retorno = true; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
+      }
+      cartoes.push(cartao);
     });
 
     // finalizados antigos da Shopee (fora do JSON) entram só no total da coluna Finalizados

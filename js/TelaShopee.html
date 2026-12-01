@@ -9,7 +9,8 @@
  *   comprador" / "Reembolso pago", regra de gs/Shopee) ficam escondidos; o switch "Finalizados atendimento" no topo
  *   da coluna troca a coluna para mostrar só esses (o número ao lado conta os escondidos, com pesquisa e filtros).
  * - Em transporte, Entregue e Finalizados: cartões da aba base (título Pedido_Parceiro; Pedido, Status tracking,
- *   Assistência técnica Sim/Não, Entrada_Lista).
+ *   Assistência técnica Sim/Não, Entrada_Lista). "Em transporte" também mostra prazo, contestação e abertura do
+ *   protocolo da Retorno_Extensão (cruzada em js/DadosPainel: Pedido_Parceiro = Pedido_Shopee ou Pedido = Pedido).
  * - Filtros FiltroMultiplo (data-campo = campo do cartão; cartão sem o campo conta como "(vazio)"):
  *   Status tracking, statusSolicitacao, prazo, contestacao, Entrada_Lista, Assistência técnica. Opções = valores dos cartões
  *   que passam na pesquisa, com contagem. Mudança chama aplicarFiltrosShopee.
@@ -42,6 +43,7 @@
       dicaDesligar: 'Voltar para os finalizados da base', vazio: 'Nenhum pedido finalizado pelo Pendente de atendimento.' }
   };
 
+  var CALENDARIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
   var RELOGIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
   function $(id) { return document.getElementById(id); }
@@ -319,6 +321,12 @@
       partes.push('<div class="kanban-linha kanban-indicadores">' +
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>');
+      // "Em transporte": dados da Retorno_Extensão cruzados pelo pedido (prazo, contestação, abertura do protocolo)
+      var doRetorno = [];
+      if (c.prazo) doRetorno.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
+      if (c.contestacao) doRetorno.push(chipContestacao(c.contestacao));
+      if (c.abertura) doRetorno.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
+      if (doRetorno.length) partes.push('<div class="kanban-linha">' + doRetorno.join('') + '</div>');
       // marcas fora do padrão (violeta): finalizado à mão e possível duplicidade de protocolo
       var marcas = [];
       if (c.manual) marcas.push('<span class="chip chip-divergencia" title="' + escapar('Por ' + c.manual.por + ' em ' + c.manual.em) + '">Finalizado manualmente</span>');
@@ -369,11 +377,12 @@
 
     $('shopeeDados').innerHTML = c.tipo === 'retorno'
       ? dado('Pedido', c.pedido, true) + dado('Prazo', c.prazo) + dado('Status da solicitação', c.statusSolicitacao) + dado('Situação', c.situacao) +
-        dado('Contestação', c.contestacao) +
+        dado('Contestação', c.contestacao) + (c.abertura ? dado('Abertura do protocolo', c.abertura) : '') +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
           dado('Comentário', c.atendimentoManual.comentario) : '')
       : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
-        dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista);
+        dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
+        (c.retorno ? dado('Prazo (Retorno_Extensão)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
 
     $('shopeeTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
