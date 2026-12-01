@@ -310,6 +310,7 @@
       if (c.statusSolicitacao) extras.push('<span class="chip chip-neutro" title="' + escapar(c.statusSolicitacao) + '">' + escapar(c.statusSolicitacao) + '</span>');
       if (c.prazo) extras.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
       if (c.contestacao) extras.push(chipContestacao(c.contestacao));
+      if (c.abertura) extras.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
       if (extras.length) partes.push('<div class="kanban-linha">' + extras.join('') + '</div>');
       var a = c.atendimentoManual;
       if (a) {

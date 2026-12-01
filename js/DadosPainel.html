@@ -273,7 +273,10 @@
       cartoes: cartoes,
       foraDoQuadro: foraDoQuadro,
       faltando: d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; })
-        .concat(d.faltando.retorno.map(function (c) { return 'Retorno_Extensão: ' + c; })),
+        .concat(d.faltando.retorno.map(function (c) { return 'Retorno_Extensão: ' + c; }))
+        // dados do painel gerados por um PainelDados antigo (sem a coluna): avisa como resolver
+        .concat(d.retorno.existe && ir.DataProtocoloAbertura == null
+          ? ['Retorno_Extensão: DataProtocoloAbertura (os dados do painel são de uma versão antiga: substitua o script PainelDados e rode "Regerar dados do painel")'] : []),
       abaRetorno: d.retorno.existe,
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados
