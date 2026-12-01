@@ -10,7 +10,8 @@
  *   antigos" procura o termo nesses protocolos na base (painelBuscarAntigos, gs/PainelDados) e junta o resultado
  *   à tabela, marcado "Há mais de 25 dias", até a pesquisa mudar. Finalizado manualmente no quadro Shopee
  *   (js/DadosPainel, gs/EstadoManual) conta como finalizado e ganha a marca "Finalizado manualmente" no status;
- *   "Possível duplicidade" marca protocolo cujo pedido já foi resolvido em outro protocolo.
+ *   "Possível duplicidade" marca protocolo cujo pedido já foi resolvido em outro protocolo; filtro próprio
+ *   (data-campo="duplicidade", Sim/Não).
  * - Pesquisa: com termo, mostra os resultados das duas visões (em aberto e finalizados) juntos;
  *   cada botão da visão mostra quantos resultados tem com a pesquisa e os filtros atuais.
  * - Filtros: js/FiltroMultiplo (seleção múltipla; nenhum marcado = todos). As opções de cada filtro
@@ -155,14 +156,21 @@
 
   /* ---------- Filtros ---------- */
 
+  // valor da linha para um filtro: coluna da base (data-coluna) ou campo calculado (data-campo="duplicidade": Sim/Não)
+  function leitorFiltro(raiz) {
+    if (raiz.getAttribute('data-campo') === 'duplicidade') return function (l) { return l.duplicidade ? 'Sim' : 'Não'; };
+    var i = indice(raiz.getAttribute('data-coluna'));
+    return function (l) { return i < 0 ? '' : l.v[i]; };
+  }
+
   // opções de cada filtro: valores distintos das linhas no escopo (visão atual ou, com pesquisa, as duas)
   function montarFiltros() {
     filtros().forEach(function (raiz) {
-      var i = indice(raiz.getAttribute('data-coluna'));
+      var valor = leitorFiltro(raiz);
       var contagem = {};
       estado.linhas.forEach(function (l) {
         if (!noEscopo(l)) return;
-        var v = i < 0 ? '' : l.v[i];
+        var v = valor(l);
         var chave = v === '' ? VAZIO : v;
         contagem[chave] = (contagem[chave] || 0) + 1;
       });
@@ -184,13 +192,13 @@
       var marcados = FiltroMultiplo.selecionados(raiz);
       var conjunto = {};
       marcados.forEach(function (v) { conjunto[v === VAZIO ? '' : v] = true; });
-      return { i: indice(raiz.getAttribute('data-coluna')), conjunto: conjunto, vazio: !marcados.length };
+      return { valor: leitorFiltro(raiz), conjunto: conjunto, vazio: !marcados.length };
     }).filter(function (f) { return !f.vazio; });
 
     return function (l) {
       if (termo && l.busca.indexOf(termo) < 0) return false;
       for (var k = 0; k < ativos.length; k++) {
-        if (!ativos[k].conjunto[ativos[k].i < 0 ? '' : l.v[ativos[k].i]]) return false;
+        if (!ativos[k].conjunto[ativos[k].valor(l)]) return false;
       }
       return true;
     };

@@ -12,7 +12,8 @@
  *   Assistência técnica Sim/Não, Entrada_Lista). "Em transporte" também mostra prazo, contestação e abertura do
  *   protocolo da Retorno_Extensão (cruzada em js/DadosPainel: Pedido_Parceiro = Pedido_Shopee ou Pedido = Pedido).
  * - Filtros FiltroMultiplo (data-campo = campo do cartão; cartão sem o campo conta como "(vazio)"):
- *   Status tracking, statusSolicitacao, prazo, contestacao, Entrada_Lista, Assistência técnica. Opções = valores dos cartões
+ *   Status tracking, statusSolicitacao, prazo, contestacao, Possível duplicidade (Sim/Não), Entrada_Lista,
+ *   Assistência técnica. Opções = valores dos cartões
  *   que passam na pesquisa, com contagem. Mudança chama aplicarFiltrosShopee.
  * - Dados: cópia no navegador conferida a cada 30 s (js/DadosPainel); toda mudança redesenha mantendo pesquisa,
  *   filtros e "Mostrar mais"; "Atualizar" confere na hora. Finalizados com mais de 25 dias só no total da coluna.
@@ -95,6 +96,7 @@
       if (c.tipo === 'base') c.tracking = { status: c.status, dataOcorrencia: c.dataOcorrencia, cidade: c.cidade, previsao: c.previsao,
         codigo: c.codigo, autorizacao: c.autorizacao, protocolo: c.protocolo, pedido: c.pedido };
       c.busca = normalizar(c.titulo + ' ' + c.pedido);
+      c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
     });
     var avisos = [];
     if (!d.abaRetorno) avisos.push('A aba Retorno_Extensão não foi encontrada (menu Correios › "Importar Retorno_Extensão (Shopee)").');

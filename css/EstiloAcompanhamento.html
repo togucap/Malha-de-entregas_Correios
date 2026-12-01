@@ -3,7 +3,7 @@
 
 .barra-filtros {
   display: grid;
-  grid-template-columns: minmax(240px, 1.4fr) repeat(3, minmax(180px, 1fr)) auto;
+  grid-template-columns: minmax(240px, 1.4fr) repeat(4, minmax(160px, 1fr)) auto;
   gap: 12px;
   align-items: end;
 }
@@ -41,11 +41,15 @@
 
 .mais-linhas { display: flex; justify-content: center; margin-top: 12px; }
 
-/* telas médias: pesquisa + botões na 1ª linha, os três filtros na 2ª */
+/* telas médias: pesquisa + botões na 1ª linha, os quatro filtros na 2ª (2 por linha abaixo de 900 px) */
 @media (max-width: 1400px) {
-  .barra-filtros { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "busca busca acoes"; }
+  .barra-filtros { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "busca busca acoes acoes"; }
   .campo-busca { grid-area: busca; }
   .acoes-filtro { grid-area: acoes; justify-content: flex-end; }
+}
+
+@media (max-width: 900px) {
+  .barra-filtros { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "busca busca" "acoes acoes"; }
 }
 
 @media (max-width: 600px) {
