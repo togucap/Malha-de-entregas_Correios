@@ -1,12 +1,12 @@
 /**
  * Aba "Retorno_Extensão": abastecida com o arquivo JSON "Retorno_Extensao_Shopee" do Drive
  * (gerado pela extensão de retornos da Shopee). Para cada pedido grava Pedido_Shopee, situacao, prazo, origem,
- * statusSolicitacao, contestacao, link e DataProtocoloAbertura.
+ * statusSolicitacao, contestacao, link, DataProtocoloAbertura e statusTracking.
  *
  * Formato do arquivo (confirmado, versao 1):
  *   { versao, atualizadoEm, totalPedidos, pedidos: { "<pedido>": { pedido, primeiroEnvio, situacao,
  *     statusSolicitacao, prazo, venceAprox, origem, ultimoEnvio, enviadoPor, contestacao, link,
- *     DataProtocoloAbertura } } }
+ *     DataProtocoloAbertura, statusTracking } } }
  * Só os campos de RETORNO_EXTENSAO.colunas são lidos; os demais (inclusive quem enviou) não são gravados.
  *
  * As linhas são regravadas a cada importação (o arquivo é a fonte; pedido que sai do arquivo sai da aba).
@@ -29,7 +29,8 @@ const RETORNO_EXTENSAO = {
     { campo: 'statusSolicitacao', titulo: 'statusSolicitacao' }, // nov/2026: entra no fim das abas que já existiam
     { campo: 'contestacao', titulo: 'contestacao' },             // nov/2026: "Prazo inicial" / "Prazo final" ou vazio
     { campo: 'link', titulo: 'link' },                           // nov/2026: página da devolução no portal do vendedor
-    { campo: 'DataProtocoloAbertura', titulo: 'DataProtocoloAbertura' } // dez/2026: gravada como veio no arquivo
+    { campo: 'DataProtocoloAbertura', titulo: 'DataProtocoloAbertura' }, // dez/2026: gravada como veio no arquivo
+    { campo: 'statusTracking', titulo: 'statusTracking' }               // dez/2026: gravado como veio no arquivo
   ]
 };
 
