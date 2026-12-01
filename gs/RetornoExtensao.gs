@@ -1,11 +1,12 @@
 /**
  * Aba "Retorno_Extensão": abastecida com o arquivo JSON "Retorno_Extensao_Shopee" do Drive
  * (gerado pela extensão de retornos da Shopee). Para cada pedido grava Pedido_Shopee, situacao, prazo, origem,
- * statusSolicitacao, contestacao e link.
+ * statusSolicitacao, contestacao, link e DataProtocoloAbertura.
  *
  * Formato do arquivo (confirmado, versao 1):
  *   { versao, atualizadoEm, totalPedidos, pedidos: { "<pedido>": { pedido, primeiroEnvio, situacao,
- *     statusSolicitacao, prazo, venceAprox, origem, ultimoEnvio, enviadoPor, contestacao, link } } }
+ *     statusSolicitacao, prazo, venceAprox, origem, ultimoEnvio, enviadoPor, contestacao, link,
+ *     DataProtocoloAbertura } } }
  * Só os campos de RETORNO_EXTENSAO.colunas são lidos; os demais (inclusive quem enviou) não são gravados.
  *
  * As linhas são regravadas a cada importação (o arquivo é a fonte; pedido que sai do arquivo sai da aba).
@@ -27,7 +28,8 @@ const RETORNO_EXTENSAO = {
     { campo: 'origem', titulo: 'origem' },
     { campo: 'statusSolicitacao', titulo: 'statusSolicitacao' }, // nov/2026: entra no fim das abas que já existiam
     { campo: 'contestacao', titulo: 'contestacao' },             // nov/2026: "Prazo inicial" / "Prazo final" ou vazio
-    { campo: 'link', titulo: 'link' }                            // nov/2026: página da devolução no portal do vendedor
+    { campo: 'link', titulo: 'link' },                           // nov/2026: página da devolução no portal do vendedor
+    { campo: 'DataProtocoloAbertura', titulo: 'DataProtocoloAbertura' } // dez/2026: gravada como veio no arquivo
   ]
 };
 
@@ -92,7 +94,7 @@ function importarRetornoExtensao_() {
       const antiga = extrasPorChave[chaveCruzamento_(texto(r[chave]))];
       return cabecalho.map(function (_, i) {
         const k = posCampo.indexOf(i);
-        if (k >= 0) return texto(r[cfg.colunas[k].campo]);
+        if (k >= 0) return texto(valorCampoRetorno_(r, cfg.colunas[k].campo));
         return antiga ? antiga[i] : '';
       });
     });
@@ -130,6 +132,14 @@ function importarRetornoExtensao_() {
   } finally {
     lock.releaseLock();
   }
+}
+
+// Campo do registro pelo nome exato ou, se faltar, sem diferenciar maiúsculas/acentos
+function valorCampoRetorno_(r, campo) {
+  if (r[campo] != null) return r[campo];
+  const alvo = normalizarTexto_(campo);
+  const k = Object.keys(r).filter(function (x) { return normalizarTexto_(x) === alvo; })[0];
+  return k ? r[k] : '';
 }
 
 /**
