@@ -16,6 +16,7 @@
   <?!= include('EstiloCruzamentos'); ?>
   <?!= include('EstiloAgencia'); ?>
   <?!= include('EstiloShopee'); ?>
+  <?!= include('EstiloAmazon'); ?>
   <?!= include('Tema'); ?>
 </head>
 <body>
@@ -43,6 +44,10 @@
       <button class="nav-item" data-vista="shopee" data-titulo="Shopee" data-subtitulo="Pedidos Shopee: retornos (aba Retorno_Extensão) e envios (Base_Dados)">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
         <span class="nav-texto">Shopee</span>
+      </button>
+      <button class="nav-item" data-vista="amazon" data-titulo="Amazon" data-subtitulo="Pedidos Amazon: retornos (aba Retorno_Extensão_Amazon) e envios (Base_Dados)">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
+        <span class="nav-texto">Amazon</span>
       </button>
       <button class="nav-item" data-vista="rastreio" data-titulo="Rastreio" data-subtitulo="Status de tracking dos objetos">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
@@ -89,6 +94,8 @@
 
     <?!= include('VistaShopee'); ?>
 
+    <?!= include('VistaAmazon'); ?>
+
     <section class="vista" data-vista="rastreio" hidden>
       <div class="card-container vazio">
         <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/></svg></div>
@@ -118,6 +125,7 @@
   <?!= include('Agencia'); ?>
   <?!= include('TelaCruzamentos'); ?>
   <?!= include('TelaShopee'); ?>
+  <?!= include('TelaAmazon'); ?>
   <?!= include('Navegacao'); ?>
 </body>
 </html>

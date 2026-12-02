@@ -14,12 +14,18 @@
  * mantidas: o valor acompanha o Pedido_Shopee da linha. A ordem das colunas na aba é preservada.
  * Entradas: menu Correios › "Importar Retorno_Extensão (Shopee)", dentro da cadeia (logo após a
  * importação dos protocolos) e importarRetornoExtensao() para acionador/editor.
+ *
+ * Amazon (dez/2026): o mesmo motor (importarRetornoExtensao_(cfg)) com RETORNO_EXTENSAO_AMAZON — arquivo
+ * "Retorno_Extensão_Amazon" (com ou sem acento/".json") → aba "Retorno_Extensão_Amazon" com Pedido_Amazon,
+ * noPayloadTracking, linkAmazon e statusDevolucao. Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
  */
 
 const RETORNO_EXTENSAO = {
+  nome: 'Retorno_Extensão',                   // nas mensagens
   pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', // drive compartilhado (a mesma do Consolidado_Anymarket_OUT)
   arquivo: 'Retorno_Extensao_Shopee',         // achado com ou sem ".json"
   aba: 'Retorno_Extensão',                    // localizada sem diferenciar acento/maiúsculas; criada se não existir
+  cancelaCruzamentoShopee: true,              // as linhas mudam de posição: o cruzamento do "Pedido" pela metade não vale mais
   // campo do JSON -> título da coluna na aba (a primeira é a chave da linha)
   colunas: [
     { campo: 'pedido', titulo: 'Pedido_Shopee', tituloAntigo: 'pedido' }, // "pedido" = título até nov/2026
@@ -35,6 +41,31 @@ const RETORNO_EXTENSAO = {
   ]
 };
 
+// Amazon (dez/2026): mesma importação, outro arquivo e outra aba; campos pedidos pelo operacional
+const RETORNO_EXTENSAO_AMAZON = {
+  nome: 'Retorno_Extensão_Amazon',
+  pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe',
+  arquivo: ['Retorno_Extensão_Amazon', 'Retorno_Extensao_Amazon'], // o primeiro que existir (com ou sem ".json")
+  aba: 'Retorno_Extensão_Amazon',
+  colunas: [
+    { campo: 'Pedido_Amazon', titulo: 'Pedido_Amazon' }, // sem o campo no registro, usa a chave do objeto "pedidos"
+    { campo: 'noPayloadTracking', titulo: 'noPayloadTracking' }, // "Encontrado" / "Não encontrado" no Payload_Tracking
+    { campo: 'linkAmazon', titulo: 'linkAmazon' },               // pedido no Seller Central
+    { campo: 'statusDevolucao', titulo: 'statusDevolucao' }
+  ]
+};
+
+function menuImportarRetornoExtensaoAmazon() {
+  const ss = SpreadsheetApp.getActive();
+  const r = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
+  ss.toast(r.msg, r.ok ? 'Correios' : 'Correios – erro', 30);
+}
+
+// Para acionador ou editor
+function importarRetornoExtensaoAmazon() {
+  return importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON).msg;
+}
+
 function menuImportarRetornoExtensao() {
   const ss = SpreadsheetApp.getActive();
   const r = importarRetornoExtensao_();
@@ -47,12 +78,12 @@ function importarRetornoExtensao() {
 }
 
 /** Lê o JSON e regrava as linhas da aba. Devolve { ok, msg, linhas }; erro não lança (a aba fica como estava). */
-function importarRetornoExtensao_() {
-  const cfg = RETORNO_EXTENSAO;
+function importarRetornoExtensao_(configuracao) {
+  const cfg = configuracao || RETORNO_EXTENSAO;
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return { ok: false, msg: 'Retorno_Extensão não atualizada: ' + MSG_OCUPADO, linhas: 0 };
+  if (!lock.tryLock(10000)) return { ok: false, msg: cfg.nome + ' não atualizada: ' + MSG_OCUPADO, linhas: 0 };
   try {
-    const arquivo = acharArquivoRelatorio_(cfg.pasta, cfg.arquivo);
+    const arquivo = acharArquivoRetorno_(cfg);
     let dados;
     try {
       dados = JSON.parse(arquivo.getBlob().getDataAsString('UTF-8').replace(/^﻿/, ''));
@@ -74,8 +105,8 @@ function importarRetornoExtensao_() {
     const texto = function (v) { return v == null ? '' : String(v).trim(); };
     const novos = registros.filter(function (r) { return texto(r[chave]) !== ''; });
 
-    const aba = obterAbaRetornoExtensao_();
-    const anterior = lerRetornoExtensao_(aba);
+    const aba = obterAbaRetornoExtensao_(false, cfg);
+    const anterior = lerRetornoExtensao_(aba, cfg);
     const cabecalho = anterior.cabecalho;
     const posCampo = cfg.colunas.map(function (c) { return cabecalho.map(normalizarTexto_).indexOf(normalizarTexto_(c.titulo)); });
     const iChave = posCampo[0];
@@ -111,31 +142,31 @@ function importarRetornoExtensao_() {
       aba.getRange(2, 1, linhas.length, cabecalho.length).setValues(linhas);
     }
     aba.setFrozenRows(1);
-    regerarPainelDadosSeguro_('Retorno_Extensão');
+    regerarPainelDadosSeguro_(cfg.nome);
 
     const fuso = aba.getParent().getSpreadsheetTimeZone();
     const agora = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
     aba.getRange(1, iChave + 1).setNote('Importado de "' + arquivo.getName() + '" em ' + agora +
       (dados.atualizadoEm ? ' (arquivo atualizado em ' + dados.atualizadoEm + ')' : '') +
-      '. As linhas são regravadas a cada importação; colunas que não vêm do arquivo acompanham o Pedido_Shopee.');
+      '. As linhas são regravadas a cada importação; colunas que não vêm do arquivo acompanham o ' + cfg.colunas[0].titulo + '.');
 
     // as linhas mudaram de posição: um cruzamento do "Pedido" pela metade não vale mais
-    const cancelado = cancelarCruzamentoShopee_();
+    const cancelado = cfg.cancelaCruzamentoShopee ? cancelarCruzamentoShopee_() : false;
     const nomesExtras = extras.map(function (i) { return cabecalho[i]; }).filter(String);
     // diagnóstico: campos que vieram vazios no próprio arquivo (ex.: pedido que a extensão ainda não completou)
     const vazios = cfg.colunas.filter(function (c) { return c.contarVazios; }).map(function (c) {
       const n = novos.filter(function (r) { return !texto(valorCampoRetorno_(r, c.campo)); }).length;
       return n ? c.titulo + ' vazia no arquivo em ' + n + ' de ' + novos.length + ' pedido(s)' : '';
     }).filter(String);
-    const msg = 'Retorno_Extensão: ' + linhas.length + ' pedido(s) gravado(s) de "' + arquivo.getName() + '"' +
+    const msg = cfg.nome + ': ' + linhas.length + ' pedido(s) gravado(s) de "' + arquivo.getName() + '"' +
       (dados.totalPedidos != null && Number(dados.totalPedidos) !== linhas.length ? ' (o arquivo informa ' + dados.totalPedidos + ')' : '') +
-      (nomesExtras.length ? '; coluna(s) mantida(s) pelo Pedido_Shopee: ' + nomesExtras.join(', ') : '') + '.' +
+      (nomesExtras.length ? '; coluna(s) mantida(s) pelo ' + cfg.colunas[0].titulo + ': ' + nomesExtras.join(', ') : '') + '.' +
       (vazios.length ? ' ' + vazios.join('; ') + '.' : '') +
       (cancelado ? ' O cruzamento do "Pedido" em andamento foi cancelado (as linhas mudaram); rode de novo pelo menu.' : '');
     console.log(msg);
     return { ok: true, msg: msg, linhas: linhas.length };
   } catch (e) {
-    const msg = 'Retorno_Extensão não atualizada: ' + mensagemErro_(e) + '.';
+    const msg = cfg.nome + ' não atualizada: ' + mensagemErro_(e) + '.';
     console.warn(msg);
     return { ok: false, msg: msg, linhas: 0 };
   } finally {
@@ -155,7 +186,8 @@ function valorCampoRetorno_(r, campo) {
  * Cabeçalho e linhas atuais da aba. O cabeçalho mantém a ordem e os títulos existentes; as colunas do
  * arquivo que faltam entram no fim. "pedido" (título antigo da chave) vira "Pedido_Shopee".
  */
-function lerRetornoExtensao_(aba) {
+function lerRetornoExtensao_(aba, configuracao) {
+  const cfg = configuracao || RETORNO_EXTENSAO;
   const largura = aba.getLastColumn();
   const altura = aba.getLastRow();
   let cabecalho = largura ? aba.getRange(1, 1, 1, largura).getValues()[0].map(function (v) { return String(v == null ? '' : v).trim(); }) : [];
@@ -163,22 +195,34 @@ function lerRetornoExtensao_(aba) {
   const linhas = altura > 1 && cabecalho.length ? aba.getRange(2, 1, altura - 1, cabecalho.length).getValues() : [];
 
   const norm = cabecalho.map(normalizarTexto_);
-  const chave = RETORNO_EXTENSAO.colunas[0];
-  if (norm.indexOf(normalizarTexto_(chave.titulo)) < 0) {
+  const chave = cfg.colunas[0];
+  if (chave.tituloAntigo && norm.indexOf(normalizarTexto_(chave.titulo)) < 0) {
     const antigo = norm.indexOf(normalizarTexto_(chave.tituloAntigo));
     if (antigo >= 0) cabecalho[antigo] = chave.titulo;
   }
-  RETORNO_EXTENSAO.colunas.forEach(function (c) {
+  cfg.colunas.forEach(function (c) {
     if (cabecalho.map(normalizarTexto_).indexOf(normalizarTexto_(c.titulo)) < 0) cabecalho.push(c.titulo);
   });
   return { cabecalho: cabecalho, linhas: linhas };
 }
 
 // Aba pelo nome sem diferenciar acentos/maiúsculas ("Retorno_Extensão" = "retorno_extensao"); cria se faltar
-function obterAbaRetornoExtensao_(naoCriar) {
+// cfg: RETORNO_EXTENSAO (padrão) ou RETORNO_EXTENSAO_AMAZON
+function obterAbaRetornoExtensao_(naoCriar, configuracao) {
+  const cfg = configuracao || RETORNO_EXTENSAO;
   const ss = CONFIG.PLANILHA.ID ? SpreadsheetApp.openById(CONFIG.PLANILHA.ID) : SpreadsheetApp.getActiveSpreadsheet();
-  const alvo = normalizarTexto_(RETORNO_EXTENSAO.aba);
+  const alvo = normalizarTexto_(cfg.aba);
   const existente = ss.getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0];
   if (existente || naoCriar) return existente || null;
-  return ss.insertSheet(RETORNO_EXTENSAO.aba);
+  return ss.insertSheet(cfg.aba);
+}
+
+// Arquivo do JSON: cfg.arquivo pode ser um nome ou uma lista de nomes (vale o primeiro que existir)
+function acharArquivoRetorno_(cfg) {
+  const nomes = [].concat(cfg.arquivo);
+  let ultimoErro = null;
+  for (let i = 0; i < nomes.length; i++) {
+    try { return acharArquivoRelatorio_(cfg.pasta, nomes[i]); } catch (e) { ultimoErro = e; }
+  }
+  throw ultimoErro;
 }

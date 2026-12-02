@@ -22,6 +22,9 @@
  *   Atendimento_Shopee (aba oculta)  uma linha por pedido finalizado: Pedido_Shopee, Situação, Comentário, Por, Em.
  * O cartão vai para a coluna Finalizados (visto pelo switch "Finalizados do Pendente"); desfazer apaga a linha e o
  * cartão volta para o Pendente. Chega aos outros painéis pelo Registro_Alteracoes (conjunto "atendimento").
+ *
+ * Atendimento Amazon (dez/2026): o mesmo, pelo Pedido_Amazon da aba Retorno_Extensão_Amazon, na aba oculta
+ * Atendimento_Amazon (conjunto "atendimentoAmazon"); painelAtendimentoAmazon. Os dois usam atendimentoMarketplace_.
  */
 
 const ESTADO_MANUAL = {
@@ -34,13 +37,40 @@ const ESTADO_MANUAL = {
   ACOES: { finalizar: 'Forçar finalizado', desfazer: 'Desfazer finalização' }
 };
 
+// MARKETPLACE escolhe a aba de retorno (retornoDoAtendimento_); constantes de outros arquivos só dentro de funções
 const ATENDIMENTO_SHOPEE = {
+  MARKETPLACE: 'shopee',
+  NOME: 'Shopee',
   ABA: 'Atendimento_Shopee',
   CABECALHO: ['Pedido_Shopee', 'Situação', 'Comentário', 'Por', 'Em'],
+  CHAVE: 'Pedido_Shopee',                  // coluna da aba de retorno
+  CONJUNTO: 'atendimento',                 // Registro_Alteracoes
   FINALIZADO: 'Atendimento finalizado',
   MAX_COMENTARIO: 500,
-  ACOES: { finalizar: 'Finalizar atendimento (Shopee)', desfazer: 'Desfazer finalização do atendimento (Shopee)' }
+  ACOES: { finalizar: 'Finalizar atendimento (Shopee)', desfazer: 'Desfazer finalização do atendimento (Shopee)' },
+  ACAO_MASSA: 'Finalizar atendimento (Shopee, em massa)'
 };
+
+const ATENDIMENTO_AMAZON = {
+  MARKETPLACE: 'amazon',
+  NOME: 'Amazon',
+  ABA: 'Atendimento_Amazon',
+  CABECALHO: ['Pedido_Amazon', 'Situação', 'Comentário', 'Por', 'Em'],
+  CHAVE: 'Pedido_Amazon',
+  CONJUNTO: 'atendimentoAmazon',
+  FINALIZADO: 'Atendimento finalizado',
+  MAX_COMENTARIO: 500,
+  ACOES: { finalizar: 'Finalizar atendimento (Amazon)', desfazer: 'Desfazer finalização do atendimento (Amazon)' },
+  ACAO_MASSA: 'Finalizar atendimento (Amazon, em massa)'
+};
+
+function atendimentoDoMarketplace_(marketplace) {
+  return marketplace === 'amazon' ? ATENDIMENTO_AMAZON : ATENDIMENTO_SHOPEE;
+}
+
+function retornoDoAtendimento_(cfg) {
+  return cfg.MARKETPLACE === 'amazon' ? RETORNO_EXTENSAO_AMAZON : RETORNO_EXTENSAO;
+}
 
 /**
  * Chamada pelo painel (google.script.run): acao = 'finalizar' | 'desfazer'. Devolve JSON em texto
@@ -139,11 +169,11 @@ function registrarEventos_(eventos) {
 
 /* ---------- Finalização em massa (vista Shopee) ---------- */
 
-const FINALIZACAO_MASSA = { MAX: 1000, ACAO_BASE: 'Forçar finalizado (em massa)', ACAO_PENDENTE: 'Finalizar atendimento (Shopee, em massa)' };
+const FINALIZACAO_MASSA = { MAX: 1000, ACAO_BASE: 'Forçar finalizado (em massa)' };
 
 /**
- * Chamada pelo painel com JSON { pedidosShopee: [...], protocolos: [...], comentario }:
- *   pedidosShopee = cartões do "Pendente de atendimento" (atendimento finalizado, aba Atendimento_Shopee);
+ * Chamada pelo painel com JSON { marketplace ('shopee' | 'amazon'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }:
+ *   pedidosRetorno = cartões do "Pendente de atendimento" (atendimento finalizado, aba Atendimento_Shopee/_Amazon);
  *   protocolos    = cartões de "Em transporte" (finalizado manualmente, aba Estado_Manual; sai do tracking).
  * Uma trava, leituras e gravações em bloco. Devolve JSON { ok, msg, atendimento: {PEDIDO: reg}, manual: {PROT: reg},
  * jaEstavam, naoEncontrados }. Comentário opcional vai para a aba Eventos (e para o atendimento do Pendente).
@@ -155,11 +185,12 @@ function painelFinalizarEmMassa(entrada) {
     return (lista || []).map(function (v) { return String(v == null ? '' : v).trim().toUpperCase(); })
       .filter(function (v) { if (!v || vistos[v]) return false; vistos[v] = true; return true; });
   };
-  const pedidos = unicos(dados.pedidosShopee);
+  const atend = atendimentoDoMarketplace_(dados.marketplace);
+  const pedidos = unicos(dados.pedidosRetorno || dados.pedidosShopee);
   const protocolos = unicos(dados.protocolos);
   if (!pedidos.length && !protocolos.length) throw new Error('Nenhum pedido para finalizar.');
   if (pedidos.length + protocolos.length > FINALIZACAO_MASSA.MAX) throw new Error('Máximo de ' + FINALIZACAO_MASSA.MAX + ' itens por vez.');
-  const comentario = String(dados.comentario == null ? '' : dados.comentario).replace(/\s+/g, ' ').trim().slice(0, ATENDIMENTO_SHOPEE.MAX_COMENTARIO);
+  const comentario = String(dados.comentario == null ? '' : dados.comentario).replace(/\s+/g, ' ').trim().slice(0, atend.MAX_COMENTARIO);
   const usuario = usuarioAtual_();
 
   return comTravaRegistro_(30000, function () {
@@ -168,18 +199,18 @@ function painelFinalizarEmMassa(entrada) {
     const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
     const alteracoes = [], eventos = [], resultado = { atendimento: {}, manual: {}, jaEstavam: [], naoEncontrados: [] };
 
-    // Pendente de atendimento: pedido precisa estar na Retorno_Extensão
+    // Pendente de atendimento: pedido precisa estar na aba de retorno do marketplace
     if (pedidos.length) {
-      const naRetorno = pedidosDaRetornoExtensao_();
-      const est = lerAtendimentoShopee_();
+      const naRetorno = pedidosDaRetornoExtensao_(atend);
+      const est = lerAtendimentoMarketplace_(atend);
       const linhas = [];
       pedidos.forEach(function (k) {
         if (est.mapa[k]) { resultado.jaEstavam.push(k); return; }
         if (!naRetorno[k]) { resultado.naoEncontrados.push(k); return; }
-        const reg = { situacao: ATENDIMENTO_SHOPEE.FINALIZADO, comentario: comentario, por: usuario, em: quando };
+        const reg = { situacao: atend.FINALIZADO, comentario: comentario, por: usuario, em: quando };
         linhas.push([k, reg.situacao, comentario, usuario, quando]);
-        eventos.push(['', k, FINALIZACAO_MASSA.ACAO_PENDENTE, usuario, 'painel', comentario]);
-        alteracoes.push(['atendimento', 'gravar', k, reg]);
+        eventos.push(['', k, atend.ACAO_MASSA, usuario, 'painel', comentario]);
+        alteracoes.push([atend.CONJUNTO, 'gravar', k, reg]);
         resultado.atendimento[k] = reg;
       });
       if (linhas.length) {
@@ -221,12 +252,13 @@ function painelFinalizarEmMassa(entrada) {
   });
 }
 
-// { PEDIDO_SHOPEE: true } da aba Retorno_Extensão
-function pedidosDaRetornoExtensao_() {
+// { PEDIDO: true } da aba de retorno do marketplace (padrão: Retorno_Extensão da Shopee)
+function pedidosDaRetornoExtensao_(atendimento) {
+  const cfg = atendimento || ATENDIMENTO_SHOPEE;
   const mapa = {};
-  const aba = obterAbaRetornoExtensao_(true);
+  const aba = obterAbaRetornoExtensao_(true, retornoDoAtendimento_(cfg));
   if (!aba) return mapa;
-  const col = indiceColuna_(aba, 'Pedido_Shopee');
+  const col = indiceColuna_(aba, cfg.CHAVE);
   const total = aba.getLastRow() - 1;
   if (!col || total <= 0) return mapa;
   aba.getRange(2, col, total, 1).getDisplayValues().forEach(function (r) {
@@ -254,50 +286,61 @@ function protocolosDaBase_(fuso) {
   return mapa;
 }
 
-/* ---------- Atendimento Shopee (tick do cartão "Pendente de atendimento") ---------- */
+/* ---------- Atendimento Shopee / Amazon (tick do cartão "Pendente de atendimento") ---------- */
 
 /**
  * Chamada pelo painel: acao = 'finalizar' | 'desfazer'; comentario opcional (só ao finalizar; até 500 caracteres).
  * Devolve JSON em texto { ok, msg, atendimento: { situacao, comentario, por, em } | null }.
  */
 function painelAtendimentoShopee(pedidoShopee, acao, comentario) {
-  const cfg = ATENDIMENTO_SHOPEE;
-  const chave = String(pedidoShopee == null ? '' : pedidoShopee).trim().toUpperCase();
-  if (!chave) throw new Error('Pedido Shopee não informado.');
+  return atendimentoMarketplace_(ATENDIMENTO_SHOPEE, pedidoShopee, acao, comentario);
+}
+
+function painelAtendimentoAmazon(pedidoAmazon, acao, comentario) {
+  return atendimentoMarketplace_(ATENDIMENTO_AMAZON, pedidoAmazon, acao, comentario);
+}
+
+function atendimentoMarketplace_(cfg, pedido, acao, comentario) {
+  const chave = String(pedido == null ? '' : pedido).trim().toUpperCase();
+  if (!chave) throw new Error('Pedido ' + cfg.NOME + ' não informado.');
   if (!cfg.ACOES[acao]) throw new Error('Ação desconhecida: ' + acao);
   const texto = String(comentario == null ? '' : comentario).replace(/\s+/g, ' ').trim().slice(0, cfg.MAX_COMENTARIO);
   const usuario = usuarioAtual_();
 
   // trava curta do registro (não a do script): funciona com o tracking ou a importação rodando
   return comTravaRegistro_(15000, function () {
-    const estado = lerAtendimentoShopee_();
+    const estado = lerAtendimentoMarketplace_(cfg);
     const atual = estado.mapa[chave];
     const fuso = estado.aba.getParent().getSpreadsheetTimeZone();
 
     if (acao === 'finalizar') {
       if (atual) return JSON.stringify({ ok: true, msg: 'O atendimento já estava finalizado (' + atual.por + ', ' + atual.em + ').', atendimento: publicoAtendimento_(atual) });
-      if (!pedidoNaRetornoExtensao_(chave)) throw new Error('Pedido ' + chave + ' não encontrado na aba Retorno_Extensão.');
+      if (!pedidosDaRetornoExtensao_(cfg)[chave]) throw new Error('Pedido ' + chave + ' não encontrado na aba ' + retornoDoAtendimento_(cfg).aba + '.');
       const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
       const nova = estado.aba.getLastRow() + 1;
       garantirLinhas_(estado.aba, nova);
       estado.aba.getRange(nova, 1, 1, 5).setValues([[chave, cfg.FINALIZADO, texto, usuario, quando]]); // aba em texto puro
       const registro = { situacao: cfg.FINALIZADO, comentario: texto, por: usuario, em: quando };
       registrarEvento_('', chave, cfg.ACOES.finalizar, usuario, 'painel', texto);
-      registrarAlteracoes_([['atendimento', 'gravar', chave, registro]], 'painel');
+      registrarAlteracoes_([[cfg.CONJUNTO, 'gravar', chave, registro]], 'painel');
       return JSON.stringify({ ok: true, msg: 'Atendimento do pedido ' + chave + ' finalizado.', atendimento: registro });
     }
 
     if (!atual) return JSON.stringify({ ok: true, msg: 'O atendimento do pedido ' + chave + ' não estava finalizado.', atendimento: null });
     estado.aba.deleteRow(atual.linha);
     registrarEvento_('', chave, cfg.ACOES.desfazer, usuario, 'painel', atual.comentario);
-    registrarAlteracoes_([['atendimento', 'remover', chave, null]], 'painel');
+    registrarAlteracoes_([[cfg.CONJUNTO, 'remover', chave, null]], 'painel');
     return JSON.stringify({ ok: true, msg: 'Finalização desfeita: o pedido ' + chave + ' volta para Pendente de atendimento.', atendimento: null });
   });
 }
 
 // { aba, mapa: { PEDIDO_SHOPEE: { situacao, comentario, por, em, linha } } }
 function lerAtendimentoShopee_() {
-  const cfg = ATENDIMENTO_SHOPEE;
+  return lerAtendimentoMarketplace_(ATENDIMENTO_SHOPEE);
+}
+
+// { aba, mapa: { PEDIDO: { situacao, comentario, por, em, linha } } } da aba Atendimento_Shopee / Atendimento_Amazon
+function lerAtendimentoMarketplace_(cfg) {
   const aba = obterAbaPainel_(cfg.ABA, cfg.CABECALHO);
   const mapa = {};
   const total = aba.getLastRow() - 1;
@@ -315,15 +358,6 @@ function lerAtendimentoShopee_() {
 
 function publicoAtendimento_(a) {
   return a ? { situacao: a.situacao, comentario: a.comentario, por: a.por, em: a.em } : null;
-}
-
-function pedidoNaRetornoExtensao_(chave) {
-  const aba = obterAbaRetornoExtensao_(true);
-  if (!aba) return false;
-  const col = indiceColuna_(aba, 'Pedido_Shopee');
-  const total = aba.getLastRow() - 1;
-  if (!col || total <= 0) return false;
-  return aba.getRange(2, col, total, 1).getDisplayValues().some(function (r) { return String(r[0]).trim().toUpperCase() === chave; });
 }
 
 // Linha da base com o protocolo: { linha, pedido } ou null

@@ -4,8 +4,9 @@
  *   Painel_JSON (aba oculta)          A1 = meta { versao, geradoEm, ultimoNum, pedacos, tamanho, ... };
  *                                     A2… = o JSON das telas, comprimido (gzip) em base64, em pedaços
  *                                     ("P" + até 45 mil caracteres; o "P" evita que o Sheets leia "=…" como fórmula).
- *   Registro_Alteracoes (aba oculta)  uma linha por alteração depois do JSON: nº, quando, conjunto (base|retorno|manual|atendimento),
- *                                     ação (gravar|remover), chave (Protocolo / Pedido_Shopee), dados (registro
+ *   Registro_Alteracoes (aba oculta)  uma linha por alteração depois do JSON: nº, quando, conjunto (base|retorno|manual|atendimento|
+ *                                     retornoAmazon|atendimentoAmazon), ação (gravar|remover), chave (Protocolo / Pedido_Shopee /
+ *                                     Pedido_Amazon), dados (registro
  *                                     completo da linha, em JSON), origem (tracking|edicao).
  *
  * Quem grava:
@@ -18,7 +19,8 @@
  *
  * Conteúdo do JSON: linhas da aba base com Parceiro_Nome (as colunas da tela Acompanhamento - OUT, já em texto;
  * Assistencia_Tecnica como Sim/Não), menos os finalizados com Data Ocorrencia de mais de 25 dias (contados em
- * totais), exceto Shopee ainda sem "Sim" na Entrada_Lista (pendência do operacional); e a aba Retorno_Extensão.
+ * totais), exceto Shopee ainda sem "Sim" na Entrada_Lista (pendência do operacional); e as abas Retorno_Extensão
+ * (Shopee) e Retorno_Extensão_Amazon (seção "retornoAmazon", dez/2026: mesmo JSON, mesma sincronização).
  * As regras de tela (status finais, colunas do quadro Shopee...) vão em config; a tela aplica.
  * Travas: quem regera ou grava a base segura a trava do script (minutos); gravar no registro e nas abas
  * das ações manuais usa a trava curta do documento (comTravaRegistro_), para o painel funcionar durante
@@ -33,6 +35,8 @@ const PAINEL_DADOS = {
   PARCEIROS_SEM_CORTE: ['SHOPEE'], // finalizados sem "Sim" na Entrada_Lista continuam (pendência do operacional)
   // DataProtocoloAbertura (dez/2026): cruzada com os cartões "Em transporte" da Shopee (js/DadosPainel)
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
+  // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave
+  COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao'],
   PEDACO: 45000,              // caracteres por célula (limite do Sheets: 50 mil)
   MAX_LINHAS_EDICAO: 300,     // edição maior que isso (ex.: colar um bloco) pede regeneração em vez de registrar linha a linha
   VERSAO_PROP: 'PAINEL_JSON_VERSAO',
@@ -181,7 +185,8 @@ function regerarPainelDados_(motivo) {
   for (let i = 0; i < b64.length; i += PAINEL_DADOS.PEDACO) pedacos.push(b64.slice(i, i + PAINEL_DADOS.PEDACO));
   const meta = {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
-    bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length, motivo: motivo || ''
+    bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length,
+    linhasRetornoAmazon: dados.retornoAmazon.linhas.length, motivo: motivo || ''
   };
 
   // grava o bloco novo por cima e só depois limpa o que sobrou (quem lê no meio vê o bloco antigo ou o novo)
@@ -203,7 +208,8 @@ function regerarPainelDados_(motivo) {
   try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador manterPainelDados não criado: ' + mensagemErro_(e)); }
 
   return 'Painel_JSON regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) da base + ' + meta.linhasRetorno +
-    ' da Retorno_Extensão, ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
+    ' da Retorno_Extensão + ' + meta.linhasRetornoAmazon +
+    ' da Retorno_Extensão_Amazon, ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
     dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.';
 }
 
@@ -248,15 +254,12 @@ function montarJsonPainel_() {
   const atendimento = {};
   const mapaAtendimento = lerAtendimentoShopee_().mapa;
   Object.keys(mapaAtendimento).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapaAtendimento[k]); });
+  const atendimentoAmazon = {};
+  const mapaAtendimentoAmazon = lerAtendimentoMarketplace_(ATENDIMENTO_AMAZON).mapa;
+  Object.keys(mapaAtendimentoAmazon).forEach(function (k) { atendimentoAmazon[k] = publicoAtendimento_(mapaAtendimentoAmazon[k]); });
 
-  const abaRet = obterAbaRetornoExtensao_(true);
-  const ret = abaRet ? contextoRetornoPainel_(abaRet) : null;
-  const linhasRet = [];
-  if (ret && ret.total) {
-    abaRet.getRange(2, 1, ret.total, ret.largura).getValues().forEach(function (r) {
-      if (ret.pos[0] >= 0 && String(r[ret.pos[0]]).trim()) linhasRet.push(registroRetornoPainel_(r, ret, fuso));
-    });
-  }
+  const retorno = secaoRetornoPainel_(RETORNO_EXTENSAO, PAINEL_DADOS.COLUNAS_RETORNO, fuso);
+  const retornoAmazon = secaoRetornoPainel_(RETORNO_EXTENSAO_AMAZON, PAINEL_DADOS.COLUNAS_RETORNO_AMAZON, fuso);
 
   return {
     formato: PAINEL_DADOS.FORMATO,
@@ -268,17 +271,21 @@ function montarJsonPainel_() {
       rotulos: ROTULOS_ACOMPANHAMENTO_OUT,
       kanban: KANBAN_SHOPEE,
       pendente: REGRA_PENDENTE_SHOPEE,
-      parceiroShopee: PARCEIRO_SHOPEE
+      parceiroShopee: PARCEIRO_SHOPEE,
+      amazon: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON } // vista Amazon (gs/Amazon)
     },
     base: { colunas: COLUNAS_ACOMPANHAMENTO_OUT, chave: 'Protocolo', linhas: linhas },
-    retorno: { existe: !!abaRet, colunas: PAINEL_DADOS.COLUNAS_RETORNO, chave: 'Pedido_Shopee', linhas: linhasRet },
+    retorno: retorno.secao,
+    retornoAmazon: retornoAmazon.secao,
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
     atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
+    atendimentoAmazon: atendimentoAmazon, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
     duplicidades: duplicidades, // { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }
     totais: { finalizadosFora: fora, finalizadosForaPorParceiro: foraPorParceiro },
     faltando: {
       base: COLUNAS_ACOMPANHAMENTO_OUT.filter(function (_, k) { return ctx.pos[k] < 0; }),
-      retorno: abaRet ? PAINEL_DADOS.COLUNAS_RETORNO.filter(function (_, k) { return ret.pos[k] < 0; }) : PAINEL_DADOS.COLUNAS_RETORNO.slice()
+      retorno: retorno.faltando,
+      retornoAmazon: retornoAmazon.faltando
     }
   };
 }
@@ -356,14 +363,39 @@ function contextoBasePainel_(aba) {
   };
 }
 
-function contextoRetornoPainel_(aba) {
+// colunas: PAINEL_DADOS.COLUNAS_RETORNO (padrão, Shopee) ou COLUNAS_RETORNO_AMAZON
+function contextoRetornoPainel_(aba, colunas) {
+  const nomes = colunas || PAINEL_DADOS.COLUNAS_RETORNO;
   const largura = aba.getLastColumn();
   const cabecalho = largura ? aba.getRange(1, 1, 1, largura).getValues()[0].map(normalizarTexto_) : [];
   return {
     largura: largura,
     total: Math.max(0, aba.getLastRow() - 1),
-    pos: PAINEL_DADOS.COLUNAS_RETORNO.map(function (n) { return cabecalho.indexOf(normalizarTexto_(n)); })
+    pos: nomes.map(function (n) { return cabecalho.indexOf(normalizarTexto_(n)); })
   };
+}
+
+// Seção de uma aba de retorno no JSON: { secao: { existe, colunas, chave, linhas }, faltando: [colunas] }
+function secaoRetornoPainel_(cfg, colunas, fuso) {
+  const aba = obterAbaRetornoExtensao_(true, cfg);
+  const ctx = aba ? contextoRetornoPainel_(aba, colunas) : null;
+  const linhas = [];
+  if (ctx && ctx.total) {
+    aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
+      if (ctx.pos[0] >= 0 && String(r[ctx.pos[0]]).trim()) linhas.push(registroRetornoPainel_(r, ctx, fuso));
+    });
+  }
+  return {
+    secao: { existe: !!aba, colunas: colunas, chave: colunas[0], linhas: linhas },
+    faltando: aba ? colunas.filter(function (_, k) { return ctx.pos[k] < 0; }) : colunas.slice()
+  };
+}
+
+// Aba de retorno editada → conjunto do registro e colunas do painel (null se não for uma delas)
+function retornoDaAbaPainel_(nomeNormalizado) {
+  if (nomeNormalizado === normalizarTexto_(RETORNO_EXTENSAO.aba)) return { conjunto: 'retorno', colunas: PAINEL_DADOS.COLUNAS_RETORNO };
+  if (nomeNormalizado === normalizarTexto_(RETORNO_EXTENSAO_AMAZON.aba)) return { conjunto: 'retornoAmazon', colunas: PAINEL_DADOS.COLUNAS_RETORNO_AMAZON };
+  return null;
 }
 
 /** 'fora' (sem parceiro), 'antigo' (finalizado há mais de 25 dias: só no total) ou 'incluir'. */
@@ -426,15 +458,17 @@ function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao) {
   return registrarAlteracoes_(entradas, origem);
 }
 
-function registrarLinhasRetorno_(aba, primeira, qtd, origem) {
+// tipo: { conjunto, colunas } de retornoDaAbaPainel_ (padrão: Retorno_Extensão da Shopee)
+function registrarLinhasRetorno_(aba, primeira, qtd, origem, tipo) {
   if (qtd <= 0) return [];
+  const t = tipo || { conjunto: 'retorno', colunas: PAINEL_DADOS.COLUNAS_RETORNO };
   const fuso = aba.getParent().getSpreadsheetTimeZone();
-  const ctx = contextoRetornoPainel_(aba);
+  const ctx = contextoRetornoPainel_(aba, t.colunas);
   if (ctx.pos[0] < 0) return [];
   const entradas = [];
   aba.getRange(primeira, 1, qtd, ctx.largura).getValues().forEach(function (r) {
     const chave = chavePainel_(r[ctx.pos[0]], fuso);
-    if (chave) entradas.push(['retorno', 'gravar', chave, registroRetornoPainel_(r, ctx, fuso)]);
+    if (chave) entradas.push([t.conjunto, 'gravar', chave, registroRetornoPainel_(r, ctx, fuso)]);
   });
   return registrarAlteracoes_(entradas, origem);
 }
@@ -515,7 +549,7 @@ function marcarPainelPendente_() {
 /* ---------- Edição manual (gatilho simples) ---------- */
 
 /**
- * Edição manual na aba base ou na Retorno_Extensão: registra as linhas editadas (chegam aos painéis em até 30 s).
+ * Edição manual na aba base ou numa aba de retorno (Shopee/Amazon): registra as linhas editadas (chegam aos painéis em até 30 s).
  * Cabeçalho editado, bloco grande ou trava ocupada: marca pendente e a manutenção regera o JSON.
  * (Gravações feitas pelo próprio script não disparam onEdit; elas registram ou regeram direto.)
  */
@@ -525,8 +559,8 @@ function onEdit(e) {
     const aba = e.range.getSheet();
     const nome = normalizarTexto_(aba.getName());
     const ehBase = nome === normalizarTexto_(CONFIG.PLANILHA.ABA);
-    const ehRetorno = nome === normalizarTexto_(RETORNO_EXTENSAO.aba);
-    if (!ehBase && !ehRetorno) return;
+    const retorno = ehBase ? null : retornoDaAbaPainel_(nome);
+    if (!ehBase && !retorno) return;
 
     const primeira = Math.max(2, e.range.getRow());
     const qtd = e.range.getLastRow() - primeira + 1;
@@ -537,7 +571,7 @@ function onEdit(e) {
     // trava curta do registro (não a do script): edição durante o tracking também é registrada
     comTravaRegistro_(3000, function () {
       if (ehBase) registrarLinhasBase_(aba, primeira, qtd, 'edicao', true);
-      else registrarLinhasRetorno_(aba, primeira, qtd, 'edicao');
+      else registrarLinhasRetorno_(aba, primeira, qtd, 'edicao', retorno);
     });
   } catch (erro) {
     marcarPainelPendente_(); // gatilho simples: nunca interrompe a edição

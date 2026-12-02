@@ -11,13 +11,16 @@
  *   (conjunto "manual"); finalizado manualmente conta como finalizado. Duplicidades vêm prontas do servidor.
  * - Atendimento Shopee (tick do Pendente): mapa Pedido_Shopee -> { situacao, comentario, por, em } (conjunto
  *   "atendimento"); o cartão vai para Finalizados (doPendente). acaoAtendimento(pedidoShopee, acao, comentario).
- * Telas: DadosPainel.assinar(fn) -> fn(motivo) a cada mudança; telaAcompanhamento() e telaShopee() devolvem
+ * - Amazon (dez/2026): seção retornoAmazon (aba Retorno_Extensão_Amazon, chave Pedido_Amazon) e atendimentoAmazon
+ *   (conjuntos "retornoAmazon" / "atendimentoAmazon"); telaAmazon() no mesmo formato de telaShopee().
+ * Telas: DadosPainel.assinar(fn) -> fn(motivo) a cada mudança; telaAcompanhamento(), telaShopee() e telaAmazon() devolvem
  * os dados já no formato de cada tela (as regras vêm do servidor em config); acaoManual(protocolo, acao).
  */
 (function () {
   var INTERVALO = 30000;
   var LOCAL = 'malha-painel-dados';
-  var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null, b64: '', alteracoes: [], repetir: false,
+  var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
+    retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false };
   var ouvintes = [];
 
@@ -38,7 +41,9 @@
 
   function aplicar(alteracoes) {
     (alteracoes || []).forEach(function (a) {
-      var num = a[0], mapa = a[1] === 'retorno' ? st.retorno : a[1] === 'manual' ? st.manual : a[1] === 'atendimento' ? st.atendimento : st.base;
+      var mapas = { base: st.base, retorno: st.retorno, manual: st.manual, atendimento: st.atendimento,
+        retornoAmazon: st.retornoAmazon, atendimentoAmazon: st.atendimentoAmazon };
+      var num = a[0], mapa = mapas[a[1]];
       if (num <= st.ultimoNum || !mapa) return;
       if (a[2] === 'remover') mapa.delete(a[3]);
       else { try { mapa.set(a[3], JSON.parse(a[4])); } catch (e) { /* registro ilegível: fica para o próximo JSON */ } }
@@ -53,6 +58,9 @@
     st.retorno = indexar(st.dados.retorno);
     st.manual = new Map(Object.keys(st.dados.manual || {}).map(function (k) { return [k, st.dados.manual[k]]; }));
     st.atendimento = new Map(Object.keys(st.dados.atendimento || {}).map(function (k) { return [k, st.dados.atendimento[k]]; }));
+    // Amazon: JSON gerado por um PainelDados antigo não tem as seções (a tela avisa)
+    st.retornoAmazon = indexar(st.dados.retornoAmazon);
+    st.atendimentoAmazon = new Map(Object.keys(st.dados.atendimentoAmazon || {}).map(function (k) { return [k, st.dados.atendimentoAmazon[k]]; }));
     st.versao = versao;
     st.ultimoNum = ultimoNum;
     st.alteracoes = [];
@@ -297,6 +305,95 @@
     };
   }
 
+  // Vista Amazon (dez/2026; regras provisórias de gs/Amazon em config.amazon). Mesmo formato de telaShopee():
+  // cartão "retorno" com statusSolicitacao = statusDevolucao, situacao = noPayloadTracking, link = linkAmazon.
+  function telaAmazon() {
+    var d = st.dados, cfgGeral = d.config, cfg = cfgGeral.amazon || null;
+    var secao = d.retornoAmazon || { existe: false, colunas: [], linhas: [] };
+    var faltaServidor = !cfg || !d.retornoAmazon;
+    var ib = {}; d.base.colunas.forEach(function (c, i) { ib[c] = i; });
+    var ir = {}; secao.colunas.forEach(function (c, i) { ir[c] = i; });
+    var v = function (l, idx, nome) { var i = idx[nome]; return i == null ? '' : (l[i] == null ? '' : String(l[i])); };
+    var kanban = cfg ? cfg.kanban : cfgGeral.kanban;
+    var parceiro = norm(cfg ? cfg.parceiro : 'AMAZON');
+
+    var base = Array.from(st.base.values()).map(function (l) {
+      return {
+        protocolo: v(l, ib, 'Protocolo'), pedido: v(l, ib, 'Pedido'), autorizacao: v(l, ib, 'Autorização Postagem'),
+        convertido: v(l, ib, 'Código convertido'), status: v(l, ib, 'Status tracking'), dataOcorrencia: v(l, ib, 'Data Ocorrencia'),
+        cidade: v(l, ib, 'cidade ultima interação'), previsao: v(l, ib, 'Data Prevista Entrega'), parceiro: v(l, ib, 'Parceiro_Nome'),
+        entradaLista: v(l, ib, 'Entrada_Lista'), assistencia: v(l, ib, 'Assistencia_Tecnica'), pedidoParceiro: v(l, ib, 'Pedido_Parceiro')
+      };
+    });
+    var tracking = function (l) {
+      return l ? { status: l.status, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao,
+        codigo: l.convertido || l.autorizacao, autorizacao: l.autorizacao, protocolo: l.protocolo, pedido: l.pedido } : null;
+    };
+    // linha da base por Pedido_Parceiro: a de Data Ocorrencia mais recente (empate: a última)
+    var porParceiro = {};
+    base.forEach(function (l) {
+      l.ordem = ms(l.dataOcorrencia);
+      var k = chave(l.pedidoParceiro);
+      if (k && (!porParceiro[k] || l.ordem >= porParceiro[k].ordem)) porParceiro[k] = l;
+    });
+
+    var cartoes = [], foraDoQuadro = 0;
+    var regra = (cfg && cfg.pendente) || { campos: {}, finalizadosAtendimento: [] };
+    var exigidos = Object.keys(regra.campos || {});
+    var encerrados = {};
+    (regra.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
+    var retPorAmazon = {};
+    Array.from(st.retornoAmazon ? st.retornoAmazon.values() : []).forEach(function (r) {
+      var l = { amazon: v(r, ir, 'Pedido_Amazon'), situacao: v(r, ir, 'noPayloadTracking'), link: v(r, ir, 'linkAmazon'),
+        statusSolicitacao: v(r, ir, 'statusDevolucao') };
+      if (!l.amazon) return;
+      if (!retPorAmazon[chave(l.amazon)]) retPorAmazon[chave(l.amazon)] = l;
+      var naRegra = exigidos.length > 0 && exigidos.every(function (c) { return norm(v(r, ir, c)) === norm(regra.campos[c]); });
+      if (!naRegra) { foraDoQuadro++; return; }
+      var b = porParceiro[chave(l.amazon)] || null;
+      var atendimento = st.atendimentoAmazon ? st.atendimentoAmazon.get(chave(l.amazon)) || null : null;
+      cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.amazon,
+        pedido: b ? b.pedido : '', pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, link: l.link,
+        tracking: tracking(b), atendido: !!encerrados[norm(l.statusSolicitacao)] });
+    });
+
+    base.forEach(function (l) {
+      if (norm(l.parceiro) !== parceiro) return;
+      var manual = manualDe(l.protocolo);
+      var coluna = manual ? 'finalizados' : !finalizado(l.status) ? 'transporte' : norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
+      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
+        manual: manual, duplicidade: duplicidadeDe(l.protocolo),
+        assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
+        codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
+      // "Em transporte": status da devolução da Retorno_Extensão_Amazon (Pedido_Parceiro = Pedido_Amazon)
+      if (coluna === 'transporte') {
+        var ret = retPorAmazon[chave(l.pedidoParceiro)] || null;
+        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; }
+      }
+      cartoes.push(cartao);
+    });
+
+    var foraAmazon = 0;
+    Object.keys(d.totais.finalizadosForaPorParceiro || {}).forEach(function (p) {
+      if (norm(p) === parceiro) foraAmazon += d.totais.finalizadosForaPorParceiro[p];
+    });
+
+    return {
+      colunas: kanban.map(function (c) {
+        return { id: c.id, titulo: c.titulo, definida: c.definida, totalFora: c.id === 'finalizados' ? foraAmazon : 0 };
+      }),
+      cartoes: cartoes,
+      foraDoQuadro: foraDoQuadro,
+      faltando: d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; })
+        .concat(faltaServidor
+          ? ['Retorno_Extensão_Amazon (os dados do painel são de uma versão antiga: substitua os scripts PainelDados e Amazon e rode "Regerar dados do painel")']
+          : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return 'Retorno_Extensão_Amazon: ' + c; }) : [])),
+      abaRetorno: faltaServidor || secao.existe,
+      atualizadoEm: d.geradoEm,
+      diasFinalizados: d.diasFinalizados
+    };
+  }
+
   /* ---------- Ciclo ---------- */
 
   function horaConferida() {
@@ -337,29 +434,35 @@
       });
     },
     // tick do Pendente: acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora e confere com o servidor
-    acaoAtendimento: function (pedidoShopee, acao, comentario) {
+    // marketplace: 'shopee' (padrão) ou 'amazon'
+    acaoAtendimento: function (pedido, acao, comentario, marketplace) {
+      var amazon = marketplace === 'amazon';
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
-        google.script.run.withSuccessHandler(function (texto) {
+        var executar = google.script.run.withSuccessHandler(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
-          if (st.atendimento) {
-            if (r.atendimento) st.atendimento.set(chave(pedidoShopee), r.atendimento); else st.atendimento.delete(chave(pedidoShopee));
+          var mapa = amazon ? st.atendimentoAmazon : st.atendimento;
+          if (mapa) {
+            if (r.atendimento) mapa.set(chave(pedido), r.atendimento); else mapa.delete(chave(pedido));
           }
           avisar('dados');
           sincronizar();
           ok(r.msg);
-        }).withFailureHandler(erro).painelAtendimentoShopee(pedidoShopee, acao, comentario || '');
+        }).withFailureHandler(erro);
+        if (amazon) executar.painelAtendimentoAmazon(pedido, acao, comentario || '');
+        else executar.painelAtendimentoShopee(pedido, acao, comentario || '');
       });
     },
-    // finalização em massa (vista Shopee): { pedidosShopee: [...], protocolos: [...], comentario }. Promise<resultado>
+    // finalização em massa: { marketplace ('shopee'|'amazon'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }
     finalizarEmMassa: function (pedido) {
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
         google.script.run.withSuccessHandler(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
-          Object.keys(r.atendimento || {}).forEach(function (k) { if (st.atendimento) st.atendimento.set(k, r.atendimento[k]); });
+          var mapa = pedido.marketplace === 'amazon' ? st.atendimentoAmazon : st.atendimento;
+          Object.keys(r.atendimento || {}).forEach(function (k) { if (mapa) mapa.set(k, r.atendimento[k]); });
           Object.keys(r.manual || {}).forEach(function (k) { if (st.manual) st.manual.set(k, r.manual[k]); });
           avisar('dados');
           sincronizar();
@@ -368,7 +471,8 @@
       });
     },
     telaAcompanhamento: telaAcompanhamento,
-    telaShopee: telaShopee
+    telaShopee: telaShopee,
+    telaAmazon: telaAmazon
   };
 
   // começa logo ao abrir o painel (qualquer vista): cópia local na hora + conferência; depois a cada 30 s

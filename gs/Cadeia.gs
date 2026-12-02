@@ -39,10 +39,12 @@ function executarCadeiaCompleta(e) {
     gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg });
     return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia parou (relatórios e tracking não foram iniciados).';
   }
-  // aba Retorno_Extensão (JSON da extensão Shopee): rápida; erro vira alerta e a cadeia segue
-  const ret = importarRetornoExtensao_();
-  avancarCadeia_('importacao', ret.ok ? null : ret.msg);
-  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' Em seguida, sozinho: relatórios do Drive → tracking → Payload_Tracking (acompanhe no painel, vista Cruzamentos).';
+  // abas Retorno_Extensão (Shopee) e Retorno_Extensão_Amazon (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
+  const ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
+  const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
+  const alertas = [ret, retAmazon].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
+  avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
+  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' Em seguida, sozinho: relatórios do Drive → tracking → Payload_Tracking (acompanhe no painel, vista Cruzamentos).';
 }
 
 /**
