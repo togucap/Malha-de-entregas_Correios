@@ -103,6 +103,7 @@
       receber(r).then(function (mudou) {
         st.carregando = false;
         st.erro = '';
+        st.falhas = 0;
         st.conferidoEm = new Date();
         avisar(mudou ? 'dados' : 'conferido');
         if (st.repetir) { st.repetir = false; sincronizar(); }
@@ -110,10 +111,22 @@
     }).withFailureHandler(falhar).painelDadosSincronizar(st.versao, st.ultimoNum);
   }
 
+  // falha passageira (ex.: DEADLINE_EXCEEDED do armazenamento do Google): tenta de novo em 3 s e 8 s sem avisar;
+  // só depois mostra o aviso (com dados na tela, deixa claro que eles continuam valendo)
+  var ESPERAS_NOVA_TENTATIVA = [3000, 8000];
   function falhar(e) {
     st.carregando = false;
     st.repetir = false;
-    st.erro = 'Não foi possível ler os dados do painel: ' + (e && e.message ? e.message : e);
+    st.falhas = (st.falhas || 0) + 1;
+    if (st.falhas <= ESPERAS_NOVA_TENTATIVA.length) {
+      setTimeout(sincronizar, ESPERAS_NOVA_TENTATIVA[st.falhas - 1]);
+      return;
+    }
+    var motivo = e && e.message ? e.message : String(e);
+    st.erro = st.pronto
+      ? 'Não foi possível conferir os dados com o servidor agora (' + motivo + '). A tela continua com os dados de ' +
+        (st.dados ? st.dados.geradoEm : '') + '; nova tentativa em 30 s.'
+      : 'Não foi possível ler os dados do painel: ' + motivo;
     avisar('erro');
   }
 

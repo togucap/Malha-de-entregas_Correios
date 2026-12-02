@@ -54,6 +54,11 @@ const PAINEL_DADOS = {
  *   { tipo: 'completo', versao, ultimoNum, meta, dados (base64 gzip), alteracoes }
  */
 function painelDadosSincronizar(versaoCliente, ultimoNumCliente) {
+  // o armazenamento do Google às vezes falha por instantes (DEADLINE_EXCEEDED): tenta de novo antes de desistir
+  return comNovaTentativa_(function () { return sincronizarPainel_(versaoCliente, ultimoNumCliente); });
+}
+
+function sincronizarPainel_(versaoCliente, ultimoNumCliente) {
   const props = PropertiesService.getScriptProperties();
   let versao = props.getProperty(PAINEL_DADOS.VERSAO_PROP);
   if (!versao) { // primeira vez: monta o JSON agora
@@ -78,10 +83,39 @@ function painelDadosSincronizar(versaoCliente, ultimoNumCliente) {
 
 // Navegador sem DecompressionStream: o servidor devolve o JSON já descomprimido
 function painelDadosTexto() {
+  return comNovaTentativa_(textoPainel_);
+}
+
+function textoPainel_() {
   const versao = PropertiesService.getScriptProperties().getProperty(PAINEL_DADOS.VERSAO_PROP);
   if (!versao) throw new Error('Os dados do painel ainda não foram gerados.');
   const snap = lerJsonPainel_(versao);
   return Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(snap.dados), 'application/x-gzip')).getDataAsString('UTF-8');
+}
+
+/**
+ * Erros passageiros do armazenamento do Google (Propriedades, Cache, leitura da planilha): "DEADLINE_EXCEEDED",
+ * "erro no servidor durante a leitura do armazenamento", "Service invoked too many times" etc. Tenta de novo
+ * (até 3 vezes, esperando 0,5 s e 1 s); outros erros sobem na hora.
+ */
+function comNovaTentativa_(fn, vezes) {
+  const total = vezes || 3;
+  let ultimo = null;
+  for (let i = 0; i < total; i++) {
+    try {
+      return fn();
+    } catch (e) {
+      ultimo = e;
+      if (!erroPassageiro_(e) || i === total - 1) throw e;
+      Utilities.sleep(500 * (i + 1));
+    }
+  }
+  throw ultimo;
+}
+
+function erroPassageiro_(e) {
+  return /DEADLINE_EXCEEDED|armazenamento|storage|too many times|muitas vezes|timed? ?out|tempo limite|try again|tente novamente|internal error|erro interno|unexpected error|erro inesperado/i
+    .test(mensagemErro_(e));
 }
 
 /* ---------- Menu e acionador ---------- */
