@@ -98,27 +98,58 @@
 
   /* ---------- Conferência com o servidor ---------- */
 
+  // a conferência nunca fica presa: sem resposta em LIMITE_ESPERA, desiste (a resposta atrasada é descartada) e tenta de novo
+  var LIMITE_ESPERA = 90000;
   function sincronizar() {
     if (st.carregando) { st.repetir = true; return; } // confere de novo ao terminar a conferência em curso
     if (!temServidor()) {
-      if (!temServidor()) { st.erro = 'Abra o painel pelo Apps Script (menu Correios › Abrir painel ou App da Web).'; avisar('erro'); }
+      st.erro = 'Abra o painel pelo Apps Script (menu Correios › Abrir painel ou App da Web).'; avisar('erro');
       return;
     }
     st.carregando = true;
+    var pedido = st.pedido = (st.pedido || 0) + 1;
+    function vale() { return st.pedido === pedido; }
+    var vigia = setTimeout(function () {
+      if (!vale()) return;
+      st.pedido++;
+      st.falhas = ESPERAS_NOVA_TENTATIVA.length; // já esperou demais: avisa agora (nova tentativa em 30 s)
+      falhar(new Error('o servidor não respondeu em ' + (LIMITE_ESPERA / 1000) + ' s'));
+    }, LIMITE_ESPERA);
     avisar('carregando');
-    google.script.run.withSuccessHandler(function (texto) {
-      var r;
-      try { r = JSON.parse(texto); } catch (e) { return falhar(e); }
-      receber(r).then(function (mudou) {
-        st.carregando = false;
-        st.erro = '';
-        st.falhas = 0;
-        st.conferidoEm = new Date();
-        avisar(mudou ? 'dados' : 'conferido');
-        conferirFormato();
-        if (st.repetir) { st.repetir = false; sincronizar(); }
-      }).catch(falhar);
-    }).withFailureHandler(falhar).painelDadosSincronizar(st.versao, st.ultimoNum);
+    try {
+      google.script.run.withSuccessHandler(function (texto) {
+        if (!vale()) return;
+        clearTimeout(vigia);
+        var r;
+        try { r = JSON.parse(texto); } catch (e) { return falharLocal(e); }
+        receber(r).then(function (mudou) {
+          st.carregando = false;
+          st.erro = '';
+          st.falhas = 0;
+          st.conferidoEm = new Date();
+          avisar(mudou ? 'dados' : 'conferido');
+          conferirFormato();
+          if (st.repetir) { st.repetir = false; sincronizar(); }
+        }).catch(falharLocal);
+      }).withFailureHandler(function (e) {
+        if (!vale()) return;
+        clearTimeout(vigia);
+        falhar(e);
+      }).painelDadosSincronizar(st.versao, st.ultimoNum);
+    } catch (e) { // função ausente no servidor que atende o painel
+      clearTimeout(vigia);
+      falhar(e);
+    }
+  }
+
+  // erro ao abrir os dados no navegador (não no servidor): descarta a cópia local para a próxima conferência
+  // trazer o JSON inteiro de novo
+  function falharLocal(e) {
+    console.error('DadosPainel: erro ao abrir os dados no navegador', e);
+    try { localStorage.removeItem(LOCAL); } catch (x) { /* bloqueado */ }
+    st.versao = '';
+    st.ultimoNum = 0;
+    falhar(new Error('erro ao abrir os dados neste navegador: ' + (e && e.message ? e.message : e)));
   }
 
   // Dados gerados por um PainelDados antigo (sem a vista Amazon): pede ao servidor que regere, uma vez por abertura.
@@ -127,17 +158,21 @@
     if (!st.dados || Number(st.dados.codigo || 0) >= CODIGO_DADOS || st.formato) return;
     st.formato = { estado: 'pedindo', msg: '' };
     avisar('dados');
-    google.script.run.withSuccessHandler(function (texto) {
-      var r;
-      try { r = JSON.parse(texto); } catch (e) { r = { ok: false, msg: String(texto) }; }
-      st.formato = { estado: r.ok ? 'ok' : 'erro', msg: r.msg || '' };
-      avisar('dados');
-      if (r.ok) sincronizar(); // traz os dados novos (regerados agora ou por outra execução)
-    }).withFailureHandler(function (e) {
+    function semFuncao(e) {
       st.formato = { estado: 'erro', msg: 'o servidor que atende este painel não tem o script PainelDados novo (' +
-        (e && e.message ? e.message : e) + '). Se o painel foi aberto pelo link do App da Web, crie uma nova versão da implantação' };
+        (e && e.message ? e.message : e) + '). Pelo link /exec do App da Web, crie uma nova versão da implantação; ' +
+        'pelo /dev ou pelo menu, confira se o PainelDados foi salvo e recarregue a página' };
       avisar('dados');
-    }).painelDadosAtualizarFormato();
+    }
+    try {
+      google.script.run.withSuccessHandler(function (texto) {
+        var r;
+        try { r = JSON.parse(texto); } catch (e) { r = { ok: false, msg: String(texto) }; }
+        st.formato = { estado: r.ok ? 'ok' : 'erro', msg: r.msg || '' };
+        avisar('dados');
+        if (r.ok) sincronizar(); // traz os dados novos (regerados agora ou por outra execução)
+      }).withFailureHandler(semFuncao).painelDadosAtualizarFormato();
+    } catch (e) { semFuncao(e); } // google.script.run sem a função: o servidor não a tem
   }
 
   // falha passageira (ex.: DEADLINE_EXCEEDED do armazenamento do Google): tenta de novo em 3 s e 8 s sem avisar;
@@ -161,27 +196,28 @@
 
   // Promise<true se os dados mudaram>
   function receber(r) {
-    if (r.tipo === 'nada') return Promise.resolve(false);
-    if (r.tipo === 'alteracoes') {
-      aplicar(r.alteracoes);
-      guardar();
-      return Promise.resolve(true);
-    }
-    // JSON novo
-    return descomprimir(r.dados).then(function (texto) {
-      abrirJson(texto, r.versao, r.meta.ultimoNum, r.dados);
-      st.ultimoNumJson = r.meta.ultimoNum;
-      aplicar(r.alteracoes);
-      guardar();
-      return true;
-    }).catch(function () {
-      // navegador sem DecompressionStream: pede o texto pronto ao servidor (sem cópia local)
-      return new Promise(function (ok, erro) {
-        google.script.run.withSuccessHandler(function (texto) {
-          abrirJson(texto, r.versao, r.meta.ultimoNum, '');
-          aplicar(r.alteracoes);
-          ok(true);
-        }).withFailureHandler(erro).painelDadosTexto();
+    return Promise.resolve().then(function () { // erro em qualquer passo vira rejeição (nunca deixa a conferência presa)
+      if (!r || !r.tipo) throw new Error('resposta inesperada do servidor');
+      if (r.tipo === 'nada') return false;
+      if (r.tipo === 'alteracoes') {
+        aplicar(r.alteracoes);
+        guardar();
+        return true;
+      }
+      // JSON novo
+      return descomprimir(r.dados).then(function (texto) {
+        return texto;
+      }, function () {
+        // navegador sem DecompressionStream: pede o texto pronto ao servidor (sem cópia local)
+        return new Promise(function (ok, erro) {
+          google.script.run.withSuccessHandler(ok).withFailureHandler(erro).painelDadosTexto();
+        }).then(function (texto) { r.dados = ''; return texto; });
+      }).then(function (texto) {
+        abrirJson(texto, r.versao, r.meta.ultimoNum, r.dados);
+        st.ultimoNumJson = r.meta.ultimoNum;
+        aplicar(r.alteracoes);
+        guardar();
+        return true;
       });
     });
   }
@@ -410,7 +446,8 @@
           ? ['Retorno_Extensão_Amazon (dados de ' + d.geradoEm + ' sem a Amazon: ' + d.erroAmazon + '; corrija e rode "Regerar dados do painel")']
           : faltaServidor
           ? ['Retorno_Extensão_Amazon (os dados do painel, gerados em ' + d.geradoEm + ', são de uma versão antiga' +
-            (!st.formato || st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
+            (!st.formato ? (st.erro ? '; ' + st.erro : '; buscando os dados novos no servidor…')
+              : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
               : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
               : '; regeneração automática: ' + st.formato.msg) + ')']
           : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return 'Retorno_Extensão_Amazon: ' + c; }) : [])),
@@ -439,7 +476,7 @@
     textoAtualizacao: function () {
       if (!st.dados) return '';
       return 'Dados de ' + st.dados.geradoEm + (st.alteracoes.length ? ' + ' + st.alteracoes.length + ' alteração(ões)' : '') +
-        (st.conferidoEm ? ' · conferido às ' + horaConferida() : '');
+        (st.carregando ? ' · conferindo com o servidor…' : st.conferidoEm ? ' · conferido às ' + horaConferida() : '');
     },
     finalizado: function (s) { return st.dados ? finalizado(s) : false; },
     // acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora para quem fez e confere com o servidor
