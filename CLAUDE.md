@@ -155,7 +155,8 @@ Pastas no GitHub: `gs/` (servidor), `html/` (páginas), `css/` e `js/` (estilos 
   - **Em transporte / Entregue / Finalizados** — aba base com `Parceiro_Nome` = "AMAZON" (`PARCEIRO_AMAZON`), mesma regra da Shopee. "Em transporte" com linha na Retorno_Extensão_Amazon (`Pedido_Parceiro` = `Pedido_Amazon`) mostra o `statusDevolucao` (chip; na janela "Status da devolução").
 - Campo do cartão `statusSolicitacao` = `statusDevolucao`, `situacao` = `noPayloadTracking`, `link` = `linkAmazon` (a tela e os filtros são os da Shopee). Filtros: Status tracking, **Status da devolução**, Possível duplicidade, Entrada na lista, Assistência técnica (sem Prazo/Contestação, que a Amazon não tem). Janela: "Status da devolução", "No Payload_Tracking" e o link **"Abrir na Amazon"** (só `https://sellercentral.amazon.com[.br]/…`).
 - Finalizar em massa manda `{ marketplace: 'amazon', pedidosRetorno, protocolos, comentario }`.
-- Painel_JSON gerado por um `PainelDados` antigo (sem `retornoAmazon`/`config.amazon`) → aviso na tela pedindo para substituir os scripts e regerar.
+- Painel_JSON gerado por um `PainelDados` antigo (sem `retornoAmazon`/`config.amazon`) → aviso na tela com a data dos dados, pedindo para substituir os scripts e regerar.
+- A seção Amazon é montada à parte (`secaoAmazonPainel_`): script `Amazon`/`RetornoExtensao`/`EstadoManual` ausente ou antigo, ou outro erro, **não derruba o painel** (Shopee e Acompanhamento seguem); o JSON leva `erroAmazon` (também na meta e no toast do "Regerar dados do painel") e a vista Amazon mostra o motivo.
 - `PARCEIROS_SEM_CORTE` continua só com SHOPEE: os finalizados da Amazon com mais de 25 dias saem do quadro mesmo sem "Sim" na Entrada_Lista (decidir junto com as regras definitivas).
 
 ### Dados do painel (`gs/PainelDados.gs` + `js/DadosPainel`)

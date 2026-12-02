@@ -186,7 +186,7 @@ function regerarPainelDados_(motivo) {
   const meta = {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
     bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length,
-    linhasRetornoAmazon: dados.retornoAmazon.linhas.length, motivo: motivo || ''
+    linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '', motivo: motivo || ''
   };
 
   // grava o bloco novo por cima e só depois limpa o que sobrou (quem lê no meio vê o bloco antigo ou o novo)
@@ -209,7 +209,8 @@ function regerarPainelDados_(motivo) {
 
   return 'Painel_JSON regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) da base + ' + meta.linhasRetorno +
     ' da Retorno_Extensão + ' + meta.linhasRetornoAmazon +
-    ' da Retorno_Extensão_Amazon, ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
+    ' da Retorno_Extensão_Amazon' + (dados.erroAmazon ? ' (vista Amazon sem dados: ' + dados.erroAmazon + ')' : '') +
+    ', ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
     dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.';
 }
 
@@ -254,12 +255,10 @@ function montarJsonPainel_() {
   const atendimento = {};
   const mapaAtendimento = lerAtendimentoShopee_().mapa;
   Object.keys(mapaAtendimento).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapaAtendimento[k]); });
-  const atendimentoAmazon = {};
-  const mapaAtendimentoAmazon = lerAtendimentoMarketplace_(ATENDIMENTO_AMAZON).mapa;
-  Object.keys(mapaAtendimentoAmazon).forEach(function (k) { atendimentoAmazon[k] = publicoAtendimento_(mapaAtendimentoAmazon[k]); });
 
   const retorno = secaoRetornoPainel_(RETORNO_EXTENSAO, PAINEL_DADOS.COLUNAS_RETORNO, fuso);
-  const retornoAmazon = secaoRetornoPainel_(RETORNO_EXTENSAO_AMAZON, PAINEL_DADOS.COLUNAS_RETORNO_AMAZON, fuso);
+  // Amazon: problema aqui (ex.: script Amazon/EstadoManual/RetornoExtensao faltando ou antigo) não derruba o painel inteiro
+  const amazon = secaoAmazonPainel_(fuso);
 
   return {
     formato: PAINEL_DADOS.FORMATO,
@@ -272,20 +271,21 @@ function montarJsonPainel_() {
       kanban: KANBAN_SHOPEE,
       pendente: REGRA_PENDENTE_SHOPEE,
       parceiroShopee: PARCEIRO_SHOPEE,
-      amazon: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON } // vista Amazon (gs/Amazon)
+      amazon: amazon.config // vista Amazon (gs/Amazon); null se a seção falhou
     },
     base: { colunas: COLUNAS_ACOMPANHAMENTO_OUT, chave: 'Protocolo', linhas: linhas },
     retorno: retorno.secao,
-    retornoAmazon: retornoAmazon.secao,
+    retornoAmazon: amazon.retorno,
+    erroAmazon: amazon.erro,    // '' ou o motivo de a vista Amazon estar sem dados (a tela mostra)
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
     atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
-    atendimentoAmazon: atendimentoAmazon, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
+    atendimentoAmazon: amazon.atendimento, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
     duplicidades: duplicidades, // { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }
     totais: { finalizadosFora: fora, finalizadosForaPorParceiro: foraPorParceiro },
     faltando: {
       base: COLUNAS_ACOMPANHAMENTO_OUT.filter(function (_, k) { return ctx.pos[k] < 0; }),
       retorno: retorno.faltando,
-      retornoAmazon: retornoAmazon.faltando
+      retornoAmazon: amazon.faltando
     }
   };
 }
@@ -391,10 +391,29 @@ function secaoRetornoPainel_(cfg, colunas, fuso) {
   };
 }
 
+// Seção da vista Amazon: { config, retorno, atendimento, faltando, erro }. Em erro, devolve tudo vazio e o motivo
+function secaoAmazonPainel_(fuso) {
+  try {
+    const faltam = [['Amazon', typeof KANBAN_AMAZON], ['RetornoExtensao', typeof RETORNO_EXTENSAO_AMAZON], ['EstadoManual', typeof ATENDIMENTO_AMAZON]]
+      .filter(function (p) { return p[1] === 'undefined'; }).map(function (p) { return p[0]; });
+    if (faltam.length) throw new Error('script(s) ' + faltam.join(', ') + ' ausente(s) ou de versão antiga no projeto');
+    const atendimento = {};
+    const mapa = lerAtendimentoMarketplace_(ATENDIMENTO_AMAZON).mapa;
+    Object.keys(mapa).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapa[k]); });
+    const ret = secaoRetornoPainel_(RETORNO_EXTENSAO_AMAZON, PAINEL_DADOS.COLUNAS_RETORNO_AMAZON, fuso);
+    return { config: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON },
+      retorno: ret.secao, atendimento: atendimento, faltando: ret.faltando, erro: '' };
+  } catch (e) {
+    const erro = mensagemErro_(e);
+    console.warn('Painel_JSON: vista Amazon sem dados: ' + erro);
+    return { config: null, retorno: null, atendimento: {}, faltando: [], erro: erro };
+  }
+}
+
 // Aba de retorno editada → conjunto do registro e colunas do painel (null se não for uma delas)
 function retornoDaAbaPainel_(nomeNormalizado) {
   if (nomeNormalizado === normalizarTexto_(RETORNO_EXTENSAO.aba)) return { conjunto: 'retorno', colunas: PAINEL_DADOS.COLUNAS_RETORNO };
-  if (nomeNormalizado === normalizarTexto_(RETORNO_EXTENSAO_AMAZON.aba)) return { conjunto: 'retornoAmazon', colunas: PAINEL_DADOS.COLUNAS_RETORNO_AMAZON };
+  if (typeof RETORNO_EXTENSAO_AMAZON !== 'undefined' && nomeNormalizado === normalizarTexto_(RETORNO_EXTENSAO_AMAZON.aba)) return { conjunto: 'retornoAmazon', colunas: PAINEL_DADOS.COLUNAS_RETORNO_AMAZON };
   return null;
 }
 

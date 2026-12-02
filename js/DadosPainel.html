@@ -385,8 +385,10 @@
       cartoes: cartoes,
       foraDoQuadro: foraDoQuadro,
       faltando: d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; })
-        .concat(faltaServidor
-          ? ['Retorno_Extensão_Amazon (os dados do painel são de uma versão antiga: substitua os scripts PainelDados e Amazon e rode "Regerar dados do painel")']
+        .concat(d.erroAmazon
+          ? ['Retorno_Extensão_Amazon (dados de ' + d.geradoEm + ' sem a Amazon: ' + d.erroAmazon + '; corrija e rode "Regerar dados do painel")']
+          : faltaServidor
+          ? ['Retorno_Extensão_Amazon (os dados do painel, gerados em ' + d.geradoEm + ', são de uma versão antiga: confira se os scripts PainelDados, Amazon, EstadoManual e RetornoExtensao foram substituídos e salvos, rode "Regerar dados do painel" e veja a mensagem que aparece no canto da planilha)']
           : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return 'Retorno_Extensão_Amazon: ' + c; }) : [])),
       abaRetorno: faltaServidor || secao.existe,
       atualizadoEm: d.geradoEm,
