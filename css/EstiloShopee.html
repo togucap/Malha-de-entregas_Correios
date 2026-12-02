@@ -10,6 +10,17 @@
 
 #avisoShopee { margin-bottom: 12px; }
 
+/* seletor "Coluna": ver o quadro inteiro ou uma coluna só */
+.shopee-colunas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.shopee-colunas .campo-rotulo { margin: 0; }
+.shopee-colunas-opcoes { flex-wrap: wrap; max-width: 100%; }
+.shopee-colunas-opcoes button { white-space: nowrap; }
+
+/* uma coluna só: largura toda, cartões em grade */
+.kanban.kanban-foco { grid-template-columns: minmax(0, 1fr); }
+.kanban.kanban-foco .kanban-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
+.kanban.kanban-foco .kanban-vazio { grid-column: 1 / -1; }
+
 /* a barra do Acompanhamento usa áreas nomeadas para .campo-busca/.acoes-filtro; aqui não */
 .barra-shopee .campo-busca, .barra-shopee .acoes-filtro { grid-area: auto; }
 

@@ -22,6 +22,8 @@
  * - Clique no cartão: janela com os dados de tracking (Data Ocorrencia, cidade, Data Prevista Entrega) e o
  *   botão "Consultar tracking em tempo real", que abre a janela de histórico (js/HistoricoTracking).
  * - Pesquisa no navegador (sem acento/maiúsculas, parte do texto) no título e no Pedido; 50 cartões por coluna.
+ * - Coluna (segmentado acima do quadro): "Todas" ou uma coluna só; com uma coluna, o quadro mostra só ela (largura toda,
+ *   cartões em grade) e os filtros em cascata oferecem só as opções dos cartões dela (estado.colunaFoco).
  * - Copiar em massa: botão no cabeçalho de cada coluna → "Pedido" ou "Pedido parceiro" de todos os cartões que a
  *   coluna mostra agora (pesquisa, filtros e switch; não só os 50 desenhados), um por linha, sem repetir.
  * - Finalizar em massa: janela para colar pedidos; conferência no navegador (Pendente → atendimento; Em transporte →
@@ -33,7 +35,7 @@
   var POR_VEZ = 50;
   var VAZIO = '\u0000vazio';
   var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null,
-    atendidos: false, doPendente: false, tick: null, copiarAberto: null, porColuna: {}, massa: null };
+    atendidos: false, doPendente: false, tick: null, copiarAberto: null, porColuna: {}, massa: null, colunaFoco: null };
   var COPIAR = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
   var TITULO_ATENDIDOS = 'Finalizados atendimento';
   var TITULO_DO_PENDENTE = 'Finalizados do Pendente';
@@ -158,7 +160,8 @@
       }
       return true;
     };
-    var naVisaoAtual = naPesquisa.filter(naVisao);
+    // opções dos filtros: só a coluna escolhida no seletor "Coluna" (Todas = o quadro inteiro)
+    var naVisaoAtual = naPesquisa.filter(function (c) { return naVisao(c) && (!estado.colunaFoco || c.coluna === estado.colunaFoco); });
     todos.forEach(function (f) {
       if (!f.raiz.querySelector('[data-menu]').hidden) return;
       montarFiltro(f.raiz, naVisaoAtual.filter(function (c) { return passa(c, f.raiz); }));
@@ -181,22 +184,30 @@
       marcados[id] = filtrados.filter(function (c) { return c.coluna === id && SWITCHES[id].marca(c); }).length;
     });
     var outros = estado.atendidos ? 0 : marcados.pendente;
-    var total = d.cartoes.filter(naVisao).length;
     var porColuna = {};
     d.colunas.forEach(function (c) { porColuna[c.id] = []; });
     lista.forEach(function (c) { if (porColuna[c.coluna]) porColuna[c.coluna].push(c); });
     estado.porColuna = porColuna;
+    desenharSeletorColunas(d, lista.length, porColuna);
+    // uma coluna só: resumo e quadro só dela
+    var foco = estado.colunaFoco && porColuna[estado.colunaFoco] ? estado.colunaFoco : null;
+    var colunas = foco ? d.colunas.filter(function (c) { return c.id === foco; }) : d.colunas;
+    var noFoco = function (c) { return !foco || c.coluna === foco; };
+    var total = d.cartoes.filter(function (c) { return naVisao(c) && noFoco(c); }).length;
+    lista = lista.filter(noFoco);
+    if (foco && foco !== 'pendente') outros = 0;
 
-    var foco = guardarFoco();
-    $('infoShopee').textContent = (termo
+    var focoTeclado = guardarFoco();
+    $('infoShopee').textContent = (foco ? 'Só ' + (colunas[0] || {}).titulo + ': ' : '') + (termo
       ? numero(lista.length) + ' de ' + numero(total) + ' cartão(ões) na pesquisa/filtros'
       : numero(total) + ' cartão(ões) no quadro') +
       (estado.atendidos ? ' · Pendente mostrando os finalizados no atendimento'
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
-      (estado.doPendente ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
+      (estado.doPendente && (!foco || foco === 'finalizados') ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão fora da regra (origem/situação)' : '');
 
-    $('kanbanShopee').innerHTML = d.colunas.map(function (col) {
+    $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
+    $('kanbanShopee').innerHTML = colunas.map(function (col) {
       var itens = porColuna[col.id];
       var limite = estado.limite[col.id] || POR_VEZ;
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
@@ -221,7 +232,7 @@
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
-    devolverFoco(foco);
+    devolverFoco(focoTeclado);
   }
 
   // o quadro é redesenhado (dados novos a cada 30 s, switch, tick): o foco e o texto do comentário continuam onde estavam
@@ -240,6 +251,34 @@
     if (!el) return;
     el.focus();
     if (foco.inicio != null && el.setSelectionRange) try { el.setSelectionRange(foco.inicio, foco.fim); } catch (e) { /* sem seleção */ }
+  }
+
+  /* ---------- Seletor "Coluna" ---------- */
+
+  // "Todas" + uma opção por coluna, com quantos cartões passam na pesquisa e nos filtros
+  function desenharSeletorColunas(d, totalLista, porColuna) {
+    var opcoes = [{ id: '', titulo: 'Todas', qtd: totalLista }].concat(d.colunas.map(function (c) {
+      return { id: c.id, titulo: c.titulo, qtd: (porColuna[c.id] || []).length };
+    }));
+    var atual = estado.colunaFoco || '';
+    var tinhaFoco = document.activeElement && document.activeElement.hasAttribute('data-coluna-foco')
+      ? document.activeElement.getAttribute('data-coluna-foco') : null;
+    $('colunasShopee').innerHTML = opcoes.map(function (o) {
+      var ativo = o.id === atual;
+      return '<button type="button" class="' + (ativo ? 'ativo' : '') + '" data-coluna-foco="' + o.id + '" aria-pressed="' + ativo + '">' +
+        escapar(o.titulo) + ' <span class="numero">' + numero(o.qtd) + '</span></button>';
+    }).join('');
+    if (tinhaFoco != null) {
+      var b = document.querySelector('#colunasShopee [data-coluna-foco="' + tinhaFoco + '"]');
+      if (b) b.focus();
+    }
+  }
+
+  function escolherColuna(id) {
+    estado.colunaFoco = id || null;
+    estado.copiarAberto = null;
+    estado.limite = {};
+    aplicar(true); // remonta as opções dos filtros só com a coluna escolhida
   }
 
   /* ---------- Copiar em massa ---------- */
@@ -684,6 +723,10 @@
       }
       var b = e.target.closest('[data-cartao]');
       if (b) abrirDetalhes(estado.dados.cartoes[Number(b.getAttribute('data-cartao'))], b);
+    });
+    $('colunasShopee').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-coluna-foco]');
+      if (b) escolherColuna(b.getAttribute('data-coluna-foco'));
     });
     // tick: abre o painel no cartão (a gravação só acontece em Finalizar/Desfazer)
     $('kanbanShopee').addEventListener('change', function (e) {
