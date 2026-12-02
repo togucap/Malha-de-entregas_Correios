@@ -51,6 +51,7 @@
       dicaDesligar: 'Voltar para os finalizados da base', vazio: 'Nenhum pedido finalizado pelo Pendente de atendimento.' }
   };
 
+  var OCORRENCIA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>';
   var CALENDARIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
   var RELOGIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
 
@@ -436,6 +437,8 @@
       if (c.prazo) extras.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
       if (c.contestacao) extras.push(chipContestacao(c.contestacao));
       if (c.abertura) extras.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
+      // pendente com linha na base: data da última ocorrência do tracking
+      if (c.tracking && c.tracking.dataOcorrencia) extras.push(ultimaOcorrencia(c.tracking.dataOcorrencia));
       if (extras.length) partes.push('<div class="kanban-linha">' + extras.join('') + '</div>');
       var a = c.atendimentoManual;
       if (a) {
@@ -443,7 +446,8 @@
         if (a.comentario) partes.push('<p class="kanban-comentario" title="' + escapar(a.comentario) + '">' + escapar(a.comentario) + '</p>');
       }
     } else {
-      partes.push('<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span></div>');
+      partes.push('<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span>' +
+        (c.dataOcorrencia ? ultimaOcorrencia(c.dataOcorrencia) : '') + '</div>');
       partes.push('<div class="kanban-linha kanban-indicadores">' +
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>');
@@ -471,6 +475,12 @@
       '<label class="kanban-tick" title="' + dica + '"><input type="checkbox" data-tick="' + k + '"' + (marcado ? ' checked' : '') +
       (t && t.salvando ? ' disabled' : '') + ' aria-label="' + escapar(dica + ': pedido Shopee ' + c.titulo) + '"></label>' +
       painelTick(c) + '</li>';
+  }
+
+  // "Data Ocorrencia" da base (último evento do tracking) no cartão
+  function ultimaOcorrencia(data) {
+    return '<span class="kanban-prazo" title="Data da última ocorrência do tracking (Data Ocorrencia)">' + OCORRENCIA +
+      'Últ. ocorrência ' + escapar(data) + '</span>';
   }
 
   // contestação da devolução: "Prazo final" em laranja (pede ação), demais em azul (informação)
