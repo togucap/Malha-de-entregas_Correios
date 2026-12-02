@@ -18,6 +18,7 @@
  */
 (function () {
   var INTERVALO = 30000;
+  var CODIGO_DADOS = 2; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
@@ -114,9 +115,29 @@
         st.falhas = 0;
         st.conferidoEm = new Date();
         avisar(mudou ? 'dados' : 'conferido');
+        conferirFormato();
         if (st.repetir) { st.repetir = false; sincronizar(); }
       }).catch(falhar);
     }).withFailureHandler(falhar).painelDadosSincronizar(st.versao, st.ultimoNum);
+  }
+
+  // Dados gerados por um PainelDados antigo (sem a vista Amazon): pede ao servidor que regere, uma vez por abertura.
+  // O resultado (ou o erro, ex.: função inexistente = servidor com o PainelDados antigo) aparece na vista Amazon.
+  function conferirFormato() {
+    if (!st.dados || Number(st.dados.codigo || 0) >= CODIGO_DADOS || st.formato) return;
+    st.formato = { estado: 'pedindo', msg: '' };
+    avisar('dados');
+    google.script.run.withSuccessHandler(function (texto) {
+      var r;
+      try { r = JSON.parse(texto); } catch (e) { r = { ok: false, msg: String(texto) }; }
+      st.formato = { estado: r.ok ? 'ok' : 'erro', msg: r.msg || '' };
+      avisar('dados');
+      if (r.ok) sincronizar(); // traz os dados novos (regerados agora ou por outra execução)
+    }).withFailureHandler(function (e) {
+      st.formato = { estado: 'erro', msg: 'o servidor que atende este painel não tem o script PainelDados novo (' +
+        (e && e.message ? e.message : e) + '). Se o painel foi aberto pelo link do App da Web, crie uma nova versão da implantação' };
+      avisar('dados');
+    }).painelDadosAtualizarFormato();
   }
 
   // falha passageira (ex.: DEADLINE_EXCEEDED do armazenamento do Google): tenta de novo em 3 s e 8 s sem avisar;
@@ -388,7 +409,10 @@
         .concat(d.erroAmazon
           ? ['Retorno_Extensão_Amazon (dados de ' + d.geradoEm + ' sem a Amazon: ' + d.erroAmazon + '; corrija e rode "Regerar dados do painel")']
           : faltaServidor
-          ? ['Retorno_Extensão_Amazon (os dados do painel, gerados em ' + d.geradoEm + ', são de uma versão antiga: confira se os scripts PainelDados, Amazon, EstadoManual e RetornoExtensao foram substituídos e salvos, rode "Regerar dados do painel" e veja a mensagem que aparece no canto da planilha)']
+          ? ['Retorno_Extensão_Amazon (os dados do painel, gerados em ' + d.geradoEm + ', são de uma versão antiga' +
+            (!st.formato || st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
+              : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
+              : '; regeneração automática: ' + st.formato.msg) + ')']
           : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return 'Retorno_Extensão_Amazon: ' + c; }) : [])),
       abaRetorno: faltaServidor || secao.existe,
       atualizadoEm: d.geradoEm,

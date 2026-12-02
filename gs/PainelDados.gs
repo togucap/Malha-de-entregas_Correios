@@ -46,7 +46,10 @@ const PAINEL_DADOS = {
   MANUTENCAO: 'manterPainelDados',
   MANUTENCAO_MIN: 30,
   CACHE_TTL_S: 6 * 60 * 60,
-  FORMATO: 1
+  FORMATO: 1,
+  // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
+  CODIGO: 2
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -83,6 +86,51 @@ function sincronizarPainel_(versaoCliente, ultimoNumCliente) {
     return JSON.stringify({ tipo: 'alteracoes', versao: versao, ultimoNum: seq, alteracoes: lerAlteracoesPainel_(Number(ultimoNumCliente || 0)) });
   }
   return JSON.stringify({ tipo: 'nada', versao: versao, ultimoNum: seq });
+}
+
+/**
+ * Chamada pelo navegador quando os dados recebidos são de um PainelDados antigo (sem a vista Amazon): regera
+ * na hora, se ainda for preciso. Devolve JSON { ok, regerado, msg } — msg com o resumo ou o motivo do erro
+ * (ex.: outro processo segurando a trava), que a tela mostra. Se esta função não existir no servidor, o
+ * navegador sabe que o PainelDados que atende o painel é o antigo.
+ */
+function painelDadosAtualizarFormato() {
+  try {
+    const aba = obterAbaPainel_(PAINEL_DADOS.ABA_JSON, null);
+    let meta = {};
+    try { meta = JSON.parse(String(aba.getRange(1, 1).getValue() || '{}')); } catch (e) { meta = {}; }
+    if (Number(meta.codigo || 0) >= PAINEL_DADOS.CODIGO) {
+      return JSON.stringify({ ok: true, regerado: false, msg: 'Os dados já são da versão atual (gerados em ' + meta.geradoEm + ').' });
+    }
+    return JSON.stringify({ ok: true, regerado: true, msg: regerarPainelDadosComTrava_('dados de versão antiga (painel)', 25000) });
+  } catch (e) {
+    return JSON.stringify({ ok: false, regerado: false, msg: mensagemErro_(e) });
+  }
+}
+
+/** Para rodar no editor (Executar): mostra no registro o que o painel precisa e regera os dados. */
+function diagnosticarPainel() {
+  const linhas = [];
+  [['script Amazon (KANBAN_AMAZON)', typeof KANBAN_AMAZON], ['script RetornoExtensao (RETORNO_EXTENSAO_AMAZON)', typeof RETORNO_EXTENSAO_AMAZON],
+    ['script EstadoManual (ATENDIMENTO_AMAZON)', typeof ATENDIMENTO_AMAZON]].forEach(function (p) {
+    linhas.push(p[0] + ': ' + (p[1] === 'undefined' ? 'FALTANDO ou versão antiga' : 'ok'));
+  });
+  const abaAmazon = typeof RETORNO_EXTENSAO_AMAZON === 'undefined' ? null : obterAbaRetornoExtensao_(true, RETORNO_EXTENSAO_AMAZON);
+  linhas.push('aba Retorno_Extensão_Amazon: ' + (abaAmazon ? Math.max(0, abaAmazon.getLastRow() - 1) + ' linha(s)' : 'não existe (rode "Importar Retorno_Extensão (Amazon)")'));
+  try {
+    const meta = JSON.parse(String(obterAbaPainel_(PAINEL_DADOS.ABA_JSON, null).getRange(1, 1).getValue() || '{}'));
+    linhas.push('Painel_JSON atual: gerado em ' + meta.geradoEm + ', código ' + (meta.codigo || 'antigo') + (meta.erroAmazon ? ', erro Amazon: ' + meta.erroAmazon : ''));
+  } catch (e) {
+    linhas.push('Painel_JSON atual: ilegível (' + mensagemErro_(e) + ')');
+  }
+  try {
+    linhas.push('Regeneração: ' + regerarPainelDadosComTrava_('diagnóstico', 30000));
+  } catch (e) {
+    linhas.push('Regeneração FALHOU: ' + mensagemErro_(e) + (e && e.stack ? '\n' + e.stack : ''));
+  }
+  const texto = linhas.join('\n');
+  console.log(texto);
+  return texto;
 }
 
 // Navegador sem DecompressionStream: o servidor devolve o JSON já descomprimido
@@ -186,7 +234,7 @@ function regerarPainelDados_(motivo) {
   const meta = {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
     bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length,
-    linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '', motivo: motivo || ''
+    codigo: PAINEL_DADOS.CODIGO, linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '', motivo: motivo || ''
   };
 
   // grava o bloco novo por cima e só depois limpa o que sobrou (quem lê no meio vê o bloco antigo ou o novo)
@@ -262,6 +310,7 @@ function montarJsonPainel_() {
 
   return {
     formato: PAINEL_DADOS.FORMATO,
+    codigo: PAINEL_DADOS.CODIGO,
     geradoEm: Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm'),
     diasFinalizados: PAINEL_DADOS.DIAS_FINALIZADOS,
     config: {

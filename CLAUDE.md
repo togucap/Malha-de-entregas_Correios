@@ -157,6 +157,7 @@ Pastas no GitHub: `gs/` (servidor), `html/` (páginas), `css/` e `js/` (estilos 
 - Finalizar em massa manda `{ marketplace: 'amazon', pedidosRetorno, protocolos, comentario }`.
 - Painel_JSON gerado por um `PainelDados` antigo (sem `retornoAmazon`/`config.amazon`) → aviso na tela com a data dos dados, pedindo para substituir os scripts e regerar.
 - A seção Amazon é montada à parte (`secaoAmazonPainel_`): script `Amazon`/`RetornoExtensao`/`EstadoManual` ausente ou antigo, ou outro erro, **não derruba o painel** (Shopee e Acompanhamento seguem); o JSON leva `erroAmazon` (também na meta e no toast do "Regerar dados do painel") e a vista Amazon mostra o motivo.
+- **Dados de versão antiga se corrigem sozinhos**: o JSON e a meta levam `codigo` (`PAINEL_DADOS.CODIGO` = 2; `CODIGO_DADOS` em `js/DadosPainel`). O navegador que recebe dados com código menor chama uma vez por abertura `painelDadosAtualizarFormato()` (regera se a meta ainda for antiga, trava de 25 s) e mostra na vista Amazon o resultado ou o erro — "função não encontrada" = o servidor que atende o painel (ex.: implantação antiga do App da Web) não tem o `PainelDados` novo. Diagnóstico no editor: executar `diagnosticarPainel()` (scripts presentes, aba Amazon, meta atual e regeneração, com o erro completo no registro).
 - `PARCEIROS_SEM_CORTE` continua só com SHOPEE: os finalizados da Amazon com mais de 25 dias saem do quadro mesmo sem "Sim" na Entrada_Lista (decidir junto com as regras definitivas).
 
 ### Dados do painel (`gs/PainelDados.gs` + `js/DadosPainel`)
