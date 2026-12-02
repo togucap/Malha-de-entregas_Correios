@@ -119,14 +119,139 @@ function publicoManual_(m) {
 }
 
 function registrarEvento_(protocolo, pedido, acao, usuario, origem, comentario) {
+  registrarEventos_([[protocolo, pedido, acao, usuario, origem, comentario]]);
+}
+
+// Várias linhas de uma vez: [[protocolo, pedido, ação, usuário, origem, comentário], …]
+function registrarEventos_(eventos) {
+  if (!eventos.length) return;
   const cab = ESTADO_MANUAL.CABECALHO_EVENTOS;
   const aba = obterAbaPainel_(ESTADO_MANUAL.ABA_EVENTOS, cab);
   const titulo = aba.getRange(1, cab.length); // aba criada antes da coluna Comentário: completa o cabeçalho
   if (!titulo.getValue()) titulo.setValue(cab[cab.length - 1]).setFontWeight('bold');
-  const linha = aba.getLastRow() + 1;
-  garantirLinhas_(aba, linha);
+  const inicio = aba.getLastRow() + 1;
+  garantirLinhas_(aba, inicio + eventos.length - 1);
   const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm:ss');
-  aba.getRange(linha, 1, 1, cab.length).setValues([[quando, protocolo || '', pedido || '', acao, usuario, origem || '', comentario || '']]);
+  aba.getRange(inicio, 1, eventos.length, cab.length).setValues(eventos.map(function (e) {
+    return [quando, e[0] || '', e[1] || '', e[2], e[3], e[4] || '', e[5] || ''];
+  }));
+}
+
+/* ---------- Finalização em massa (vista Shopee) ---------- */
+
+const FINALIZACAO_MASSA = { MAX: 1000, ACAO_BASE: 'Forçar finalizado (em massa)', ACAO_PENDENTE: 'Finalizar atendimento (Shopee, em massa)' };
+
+/**
+ * Chamada pelo painel com JSON { pedidosShopee: [...], protocolos: [...], comentario }:
+ *   pedidosShopee = cartões do "Pendente de atendimento" (atendimento finalizado, aba Atendimento_Shopee);
+ *   protocolos    = cartões de "Em transporte" (finalizado manualmente, aba Estado_Manual; sai do tracking).
+ * Uma trava, leituras e gravações em bloco. Devolve JSON { ok, msg, atendimento: {PEDIDO: reg}, manual: {PROT: reg},
+ * jaEstavam, naoEncontrados }. Comentário opcional vai para a aba Eventos (e para o atendimento do Pendente).
+ */
+function painelFinalizarEmMassa(entrada) {
+  const dados = typeof entrada === 'string' ? JSON.parse(entrada) : (entrada || {});
+  const unicos = function (lista) {
+    const vistos = {};
+    return (lista || []).map(function (v) { return String(v == null ? '' : v).trim().toUpperCase(); })
+      .filter(function (v) { if (!v || vistos[v]) return false; vistos[v] = true; return true; });
+  };
+  const pedidos = unicos(dados.pedidosShopee);
+  const protocolos = unicos(dados.protocolos);
+  if (!pedidos.length && !protocolos.length) throw new Error('Nenhum pedido para finalizar.');
+  if (pedidos.length + protocolos.length > FINALIZACAO_MASSA.MAX) throw new Error('Máximo de ' + FINALIZACAO_MASSA.MAX + ' itens por vez.');
+  const comentario = String(dados.comentario == null ? '' : dados.comentario).replace(/\s+/g, ' ').trim().slice(0, ATENDIMENTO_SHOPEE.MAX_COMENTARIO);
+  const usuario = usuarioAtual_();
+
+  return comTravaRegistro_(30000, function () {
+    const ss = obterAba_().getParent();
+    const fuso = ss.getSpreadsheetTimeZone();
+    const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
+    const alteracoes = [], eventos = [], resultado = { atendimento: {}, manual: {}, jaEstavam: [], naoEncontrados: [] };
+
+    // Pendente de atendimento: pedido precisa estar na Retorno_Extensão
+    if (pedidos.length) {
+      const naRetorno = pedidosDaRetornoExtensao_();
+      const est = lerAtendimentoShopee_();
+      const linhas = [];
+      pedidos.forEach(function (k) {
+        if (est.mapa[k]) { resultado.jaEstavam.push(k); return; }
+        if (!naRetorno[k]) { resultado.naoEncontrados.push(k); return; }
+        const reg = { situacao: ATENDIMENTO_SHOPEE.FINALIZADO, comentario: comentario, por: usuario, em: quando };
+        linhas.push([k, reg.situacao, comentario, usuario, quando]);
+        eventos.push(['', k, FINALIZACAO_MASSA.ACAO_PENDENTE, usuario, 'painel', comentario]);
+        alteracoes.push(['atendimento', 'gravar', k, reg]);
+        resultado.atendimento[k] = reg;
+      });
+      if (linhas.length) {
+        const ini = est.aba.getLastRow() + 1;
+        garantirLinhas_(est.aba, ini + linhas.length - 1);
+        est.aba.getRange(ini, 1, linhas.length, 5).setValues(linhas);
+      }
+    }
+
+    // Em transporte: protocolo precisa estar na base
+    if (protocolos.length) {
+      const naBase = protocolosDaBase_(fuso);
+      const est = lerEstadoManual_();
+      const linhas = [];
+      protocolos.forEach(function (k) {
+        if (est.mapa[k]) { resultado.jaEstavam.push(k); return; }
+        if (!(k in naBase)) { resultado.naoEncontrados.push(k); return; }
+        const reg = { situacao: ESTADO_MANUAL.FINALIZADO, por: usuario, em: quando };
+        linhas.push([k, reg.situacao, usuario, quando]);
+        eventos.push([k, naBase[k], FINALIZACAO_MASSA.ACAO_BASE, usuario, 'painel', comentario]);
+        alteracoes.push(['manual', 'gravar', k, reg]);
+        resultado.manual[k] = reg;
+      });
+      if (linhas.length) {
+        const ini = est.aba.getLastRow() + 1;
+        garantirLinhas_(est.aba, ini + linhas.length - 1);
+        est.aba.getRange(ini, 1, linhas.length, 4).setValues(linhas);
+      }
+    }
+
+    registrarEventos_(eventos);
+    if (alteracoes.length) registrarAlteracoes_(alteracoes, 'painel');
+    const nPend = Object.keys(resultado.atendimento).length, nProt = Object.keys(resultado.manual).length;
+    resultado.ok = true;
+    resultado.msg = 'Finalização em massa: ' + nPend + ' pedido(s) do Pendente de atendimento e ' + nProt + ' protocolo(s) de Em transporte finalizados.' +
+      (resultado.jaEstavam.length ? ' ' + resultado.jaEstavam.length + ' já estavam finalizados.' : '') +
+      (resultado.naoEncontrados.length ? ' ' + resultado.naoEncontrados.length + ' não encontrados na planilha.' : '');
+    return JSON.stringify(resultado);
+  });
+}
+
+// { PEDIDO_SHOPEE: true } da aba Retorno_Extensão
+function pedidosDaRetornoExtensao_() {
+  const mapa = {};
+  const aba = obterAbaRetornoExtensao_(true);
+  if (!aba) return mapa;
+  const col = indiceColuna_(aba, 'Pedido_Shopee');
+  const total = aba.getLastRow() - 1;
+  if (!col || total <= 0) return mapa;
+  aba.getRange(2, col, total, 1).getDisplayValues().forEach(function (r) {
+    const k = String(r[0]).trim().toUpperCase();
+    if (k) mapa[k] = true;
+  });
+  return mapa;
+}
+
+// { PROTOCOLO: pedido } da aba base
+function protocolosDaBase_(fuso) {
+  const mapa = {};
+  const aba = obterAba_();
+  const colProt = indiceColuna_(aba, CONFIG.PLANILHA.COL_PROTOCOLO);
+  if (!colProt) throw new Error('Coluna "' + CONFIG.PLANILHA.COL_PROTOCOLO + '" não encontrada na ' + aba.getName() + '.');
+  const colPed = indiceColuna_(aba, 'Pedido');
+  const total = aba.getLastRow() - 1;
+  if (total <= 0) return mapa;
+  const prot = aba.getRange(2, colProt, total, 1).getValues();
+  const ped = colPed ? aba.getRange(2, colPed, total, 1).getValues() : null;
+  prot.forEach(function (r, i) {
+    const k = chavePainel_(r[0], fuso);
+    if (k && !(k in mapa)) mapa[k] = ped ? valorParaTela_(ped[i][0], fuso, false) : '';
+  });
+  return mapa;
 }
 
 /* ---------- Atendimento Shopee (tick do cartão "Pendente de atendimento") ---------- */

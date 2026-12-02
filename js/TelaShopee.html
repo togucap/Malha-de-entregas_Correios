@@ -22,6 +22,10 @@
  * - Clique no cartão: janela com os dados de tracking (Data Ocorrencia, cidade, Data Prevista Entrega) e o
  *   botão "Consultar tracking em tempo real", que abre a janela de histórico (js/HistoricoTracking).
  * - Pesquisa no navegador (sem acento/maiúsculas, parte do texto) no título e no Pedido; 50 cartões por coluna.
+ * - Copiar em massa: botão no cabeçalho de cada coluna → "Pedido" ou "Pedido parceiro" de todos os cartões que a
+ *   coluna mostra agora (pesquisa, filtros e switch; não só os 50 desenhados), um por linha, sem repetir.
+ * - Finalizar em massa: janela para colar pedidos; conferência no navegador (Pendente → atendimento; Em transporte →
+ *   protocolos; outras colunas e não encontrados só listados) e uma chamada só (DadosPainel.finalizarEmMassa).
  * Depende de js/StatusVisual (window.classeStatus) e js/HistoricoTracking.
  */
 (function () {
@@ -29,7 +33,8 @@
   var POR_VEZ = 50;
   var VAZIO = '\u0000vazio';
   var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null,
-    atendidos: false, doPendente: false, tick: null };
+    atendidos: false, doPendente: false, tick: null, copiarAberto: null, porColuna: {}, massa: null };
+  var COPIAR = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
   var TITULO_ATENDIDOS = 'Finalizados atendimento';
   var TITULO_DO_PENDENTE = 'Finalizados do Pendente';
   var MAX_COMENTARIO = 500;
@@ -103,7 +108,6 @@
     if (d.faltando.length) avisos.push('Coluna(s) não encontrada(s): ' + d.faltando.join(', ') + '.');
     estado.avisos = avisos.join(' ');
     avisar(estado.avisos);
-    estado.termo = null; // força montar as opções dos filtros (contagens novas; marcados continuam)
     aplicar(manter);
   }
 
@@ -115,40 +119,51 @@
     return !s || s.marca(c) === estado[s.prop];
   }
 
-  // opções de cada filtro: valores dos cartões que passam na pesquisa, com contagem ("(vazio)" no fim)
-  function montarFiltros(naPesquisa) {
-    filtros().forEach(function (raiz) {
-      var campo = raiz.getAttribute('data-campo');
-      var contagem = {};
-      naPesquisa.forEach(function (c) {
-        var v = valorCampo(c, campo);
-        var k = v === '' ? VAZIO : v;
-        contagem[k] = (contagem[k] || 0) + 1;
-      });
-      FiltroMultiplo.preencher(raiz, Object.keys(contagem).sort(function (a, b) {
-        if (a === VAZIO) return 1;
-        if (b === VAZIO) return -1;
-        return a.localeCompare(b, 'pt-BR', { numeric: true });
-      }).map(function (v) { return { valor: v, rotulo: v === VAZIO ? '(vazio)' : v, qtd: contagem[v] }; }));
+  // opções de um filtro, com contagem ("(vazio)" no fim); valor marcado que sumiu fica na lista com 0 (não some sem aviso)
+  function montarFiltro(raiz, cartoes) {
+    var campo = raiz.getAttribute('data-campo');
+    var contagem = {};
+    cartoes.forEach(function (c) {
+      var v = valorCampo(c, campo);
+      var k = v === '' ? VAZIO : v;
+      contagem[k] = (contagem[k] || 0) + 1;
     });
+    FiltroMultiplo.selecionados(raiz).forEach(function (v) { if (!(v in contagem)) contagem[v] = 0; });
+    FiltroMultiplo.preencher(raiz, Object.keys(contagem).sort(function (a, b) {
+      if (a === VAZIO) return 1;
+      if (b === VAZIO) return -1;
+      return a.localeCompare(b, 'pt-BR', { numeric: true });
+    }).map(function (v) { return { valor: v, rotulo: v === VAZIO ? '(vazio)' : v, qtd: contagem[v] }; }));
   }
 
-  // pesquisa + filtros; as opções dos filtros só são remontadas quando a pesquisa muda
+  /*
+   * Pesquisa + filtros. Filtros em cascata: as opções de cada filtro vêm dos cartões da visão atual que passam na
+   * pesquisa e nos OUTROS filtros (ex.: Contestação "Prazo final" → Status da solicitação só com os status desses
+   * pedidos). O filtro com o menu aberto não é remontado (é o que a pessoa está mexendo; as opções dele não
+   * dependem dele mesmo).
+   */
   function aplicar(manterLimite) {
     if (!estado.dados) return;
     var termo = normalizar($('buscaShopee').value);
     var naPesquisa = termo ? estado.dados.cartoes.filter(function (c) { return c.busca.indexOf(termo) >= 0; }) : estado.dados.cartoes;
-    // opções dos filtros só com os cartões da visão atual da coluna Pendente (o switch remonta)
-    if (termo !== estado.termo) { estado.termo = termo; montarFiltros(naPesquisa.filter(naVisao)); }
-    var ativos = filtros().map(function (raiz) {
+    var todos = filtros().map(function (raiz) {
       var conjunto = {};
       FiltroMultiplo.selecionados(raiz).forEach(function (v) { conjunto[v === VAZIO ? '' : v] = true; });
-      return { campo: raiz.getAttribute('data-campo'), conjunto: conjunto, vazio: !Object.keys(conjunto).length };
-    }).filter(function (f) { return !f.vazio; });
-    estado.filtrados = !ativos.length ? naPesquisa : naPesquisa.filter(function (c) {
-      for (var k = 0; k < ativos.length; k++) if (!ativos[k].conjunto[valorCampo(c, ativos[k].campo)]) return false;
-      return true;
+      return { raiz: raiz, campo: raiz.getAttribute('data-campo'), conjunto: conjunto, vazio: !Object.keys(conjunto).length };
     });
+    var ativos = todos.filter(function (f) { return !f.vazio; });
+    var passa = function (c, exceto) {
+      for (var k = 0; k < ativos.length; k++) {
+        if (ativos[k].raiz !== exceto && !ativos[k].conjunto[valorCampo(c, ativos[k].campo)]) return false;
+      }
+      return true;
+    };
+    var naVisaoAtual = naPesquisa.filter(naVisao);
+    todos.forEach(function (f) {
+      if (!f.raiz.querySelector('[data-menu]').hidden) return;
+      montarFiltro(f.raiz, naVisaoAtual.filter(function (c) { return passa(c, f.raiz); }));
+    });
+    estado.filtrados = !ativos.length ? naPesquisa : naPesquisa.filter(function (c) { return passa(c, null); });
     estado.comFiltro = !!termo || ativos.length > 0;
     if (manterLimite !== true) estado.limite = {};
     desenhar();
@@ -170,6 +185,7 @@
     var porColuna = {};
     d.colunas.forEach(function (c) { porColuna[c.id] = []; });
     lista.forEach(function (c) { if (porColuna[c.coluna]) porColuna[c.coluna].push(c); });
+    estado.porColuna = porColuna;
 
     var foco = guardarFoco();
     $('infoShopee').textContent = (termo
@@ -194,7 +210,8 @@
       return '<section class="kanban-coluna' + (itens.length ? ' com-itens' : '') + (ligado ? ' vendo-alternativa' : '') +
         '" data-coluna="' + escapar(col.id) + '" aria-label="' + escapar(titulo) + '">' +
         '<header class="kanban-cabecalho"><h2 class="kanban-titulo">' + escapar(titulo) + '</h2>' +
-        '<span class="contador kanban-contador">' + numero(itens.length) + '</span></header>' +
+        '<span class="kanban-cabecalho-dir"><span class="contador kanban-contador">' + numero(itens.length) + '</span>' +
+        menuCopiar(col.id, titulo, itens) + '</span></header>' +
         (sw ? '<div class="kanban-alternar"><button type="button" class="interruptor" role="switch" data-alternar="' + col.id + '"' +
           ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
           '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
@@ -211,7 +228,7 @@
   function guardarFoco() {
     var el = document.activeElement;
     if (!el || !$('kanbanShopee').contains(el)) return null;
-    var attrs = ['data-alternar', 'data-tick', 'data-tick-comentario', 'data-tick-confirmar', 'data-tick-cancelar', 'data-cartao'];
+    var attrs = ['data-alternar', 'data-copiar-abrir', 'data-copiar-campo', 'data-tick', 'data-tick-comentario', 'data-tick-confirmar', 'data-tick-cancelar', 'data-cartao'];
     for (var i = 0; i < attrs.length; i++) {
       if (el.hasAttribute(attrs[i])) return { seletor: '[' + attrs[i] + '="' + el.getAttribute(attrs[i]) + '"]', inicio: el.selectionStart, fim: el.selectionEnd };
     }
@@ -225,12 +242,79 @@
     if (foco.inicio != null && el.setSelectionRange) try { el.setSelectionRange(foco.inicio, foco.fim); } catch (e) { /* sem seleção */ }
   }
 
+  /* ---------- Copiar em massa ---------- */
+
+  // valores distintos e preenchidos do campo nos cartões da coluna (na ordem da coluna)
+  function valoresDistintos(cartoes, campo) {
+    var vistos = {}, valores = [];
+    cartoes.forEach(function (c) {
+      var v = String(c[campo] == null ? '' : c[campo]).trim();
+      if (v && !vistos[v]) { vistos[v] = true; valores.push(v); }
+    });
+    return valores;
+  }
+
+  function menuCopiar(id, titulo, itens) {
+    var aberto = estado.copiarAberto === id;
+    var opcoes = aberto ? [['pedido', 'Pedido'], ['pedidoParceiro', 'Pedido parceiro']].map(function (o) {
+      var n = valoresDistintos(itens, o[0]).length;
+      return '<button type="button" role="menuitem" class="kanban-copiar-opcao" data-copiar-campo="' + o[0] + '" data-copiar-coluna="' + id + '"' +
+        (n ? '' : ' disabled') + '><span>' + o[1] + '</span><span class="kanban-copiar-qtd">' + numero(n) + '</span></button>';
+    }).join('') : '';
+    return '<span class="kanban-copiar">' +
+      '<button type="button" class="btn btn-fantasma btn-icone kanban-copiar-botao" data-copiar-abrir="' + id + '" aria-haspopup="menu" aria-expanded="' + aberto + '"' +
+      ' title="Copiar os pedidos desta coluna (com a pesquisa e os filtros atuais)" aria-label="Copiar pedidos da coluna ' + escapar(titulo) + '">' + COPIAR + '</button>' +
+      (aberto ? '<span class="kanban-copiar-menu" role="menu"><span class="kanban-copiar-rotulo">Copiar da coluna (' + numero(itens.length) + ' cartão(ões))</span>' + opcoes + '</span>' : '') +
+      '</span>';
+  }
+
+  // cópia dentro do clique: execCommand (funciona no iframe do Apps Script) e, se falhar, a API de área de transferência
+  function copiarTexto(texto) {
+    var area = document.createElement('textarea');
+    area.value = texto;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '0';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(area);
+    if (ok) return Promise.resolve(true);
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(texto).then(function () { return true; }, function () { return false; });
+    return Promise.resolve(false);
+  }
+
+  function mostrarAcao(texto, focar) {
+    var aviso = $('acaoShopee');
+    aviso.textContent = texto;
+    aviso.hidden = !texto;
+    if (focar && texto) aviso.focus();
+  }
+
+  function copiarColuna(id, campo) {
+    var valores = valoresDistintos(estado.porColuna[id] || [], campo);
+    var col = (estado.dados.colunas.filter(function (x) { return x.id === id; })[0] || {});
+    var sw = SWITCHES[id], nome = sw && estado[sw.prop] ? sw.titulo : col.titulo;
+    var rotulo = campo === 'pedido' ? 'Pedido' : 'Pedido parceiro';
+    var promessa = valores.length ? copiarTexto(valores.join('\n')) : Promise.resolve(false);
+    estado.copiarAberto = null;
+    desenhar();
+    var botao = document.querySelector('#kanbanShopee [data-copiar-abrir="' + id + '"]');
+    if (botao) botao.focus();
+    promessa.then(function (ok) {
+      mostrarAcao(!valores.length ? 'Nenhum "' + rotulo + '" para copiar em ' + nome + '.'
+        : ok ? numero(valores.length) + ' ' + rotulo + '(s) de ' + nome + ' copiado(s), um por linha.'
+        : 'Não foi possível copiar automaticamente (o navegador bloqueou a área de transferência).');
+    });
+  }
+
   function alternar(id) {
     var sw = SWITCHES[id];
     if (!sw) return;
     estado[sw.prop] = !estado[sw.prop];
     estado.limite[id] = 0;
-    estado.termo = null; // remonta as opções dos filtros com a visão nova
     aplicar(true);
   }
 
@@ -462,6 +546,112 @@
     HistoricoTracking.abrir({ codigo: t.codigo, protocolo: t.protocolo, autorizacao: t.autorizacao, contexto: contexto, origem: estado.origem });
   }
 
+  /* ---------- Finalização em massa ---------- */
+
+  function chaveMassa(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+
+  /*
+   * Confere os pedidos colados com os cartões do quadro (todos, sem pesquisa/filtros):
+   * Pendente de atendimento → pedidosShopee; Em transporte → protocolos (todos do pedido);
+   * demais colunas → fora (só listados); sem cartão → não encontrados.
+   */
+  function analisarMassa(texto) {
+    var tokens = [], vistos = {};
+    String(texto || '').split(/[\s,;]+/).forEach(function (t) {
+      var k = chaveMassa(t);
+      if (k && !vistos[k]) { vistos[k] = true; tokens.push(k); }
+    });
+    var pend = {}, transp = {}, outros = {};
+    var nomes = {};
+    estado.dados.colunas.forEach(function (c) { nomes[c.id] = c.titulo; });
+    estado.dados.cartoes.forEach(function (c) {
+      var alvo = c.tipo === 'retorno' && c.coluna === 'pendente' ? pend : c.tipo === 'base' && c.coluna === 'transporte' ? transp : null;
+      [c.titulo, c.pedido, c.pedidoParceiro].forEach(function (v) {
+        var k = chaveMassa(v);
+        if (!k) return;
+        if (alvo) (alvo[k] = alvo[k] || []).push(c);
+        else if (!outros[k]) outros[k] = c.atendimentoManual ? TITULO_DO_PENDENTE : nomes[c.coluna] || c.coluna;
+      });
+    });
+    var r = { tokens: tokens, pedidosShopee: [], protocolos: [], noPendente: 0, emTransporte: 0, fora: [], naoEncontrados: [] };
+    var pedidosVistos = {}, protVistos = {};
+    tokens.forEach(function (t) {
+      var p = pend[t] || [], tr = transp[t] || [];
+      if (p.length) r.noPendente++;
+      if (tr.length) r.emTransporte++;
+      p.forEach(function (c) { var k = chaveMassa(c.titulo); if (!pedidosVistos[k]) { pedidosVistos[k] = true; r.pedidosShopee.push(k); } });
+      tr.forEach(function (c) { var k = chaveMassa(c.protocolo); if (k && !protVistos[k]) { protVistos[k] = true; r.protocolos.push(k); } });
+      if (!p.length && !tr.length) {
+        if (outros[t]) r.fora.push(t + ' (' + outros[t] + ')'); else r.naoEncontrados.push(t);
+      }
+    });
+    return r;
+  }
+
+  function listaCurta(itens) {
+    var max = 15;
+    return escapar(itens.slice(0, max).join(', ')) + (itens.length > max ? ' e mais ' + numero(itens.length - max) : '');
+  }
+
+  function conferirMassa() {
+    if (!estado.dados) return;
+    var r = analisarMassa($('massaPedidos').value);
+    estado.massa = r;
+    var total = r.pedidosShopee.length + r.protocolos.length;
+    var partes = [];
+    if (r.tokens.length) {
+      partes.push('<p class="massa-linha"><strong>' + numero(r.tokens.length) + '</strong> pedido(s) colado(s).</p>');
+      partes.push('<p class="massa-linha massa-ok">' + numero(r.noPendente) + ' no Pendente de atendimento → finalizar atendimento de ' +
+        numero(r.pedidosShopee.length) + ' cartão(ões).</p>');
+      partes.push('<p class="massa-linha massa-ok">' + numero(r.emTransporte) + ' em Em transporte → "Forçar finalizado" em ' +
+        numero(r.protocolos.length) + ' protocolo(s).</p>');
+      if (r.fora.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.fora.length) + ' em outras colunas (não serão finalizados): ' + listaCurta(r.fora) + '</p>');
+      if (r.naoEncontrados.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.naoEncontrados.length) + ' não encontrado(s) no quadro: ' + listaCurta(r.naoEncontrados) + '</p>');
+    }
+    $('massaResumo').innerHTML = partes.join('');
+    $('massaConfirmar').disabled = !total;
+    $('massaConfirmar').textContent = total ? 'Finalizar ' + numero(total) + ' item(ns)' : 'Finalizar';
+  }
+
+  function abrirMassa() {
+    estado.massaOrigem = document.activeElement;
+    $('massaErro').hidden = true;
+    $('massaFundo').hidden = false;
+    document.body.style.overflow = 'hidden';
+    conferirMassa();
+    $('massaPedidos').focus();
+  }
+
+  function fecharMassa() {
+    if ($('massaFundo').hidden || estado.massaSalvando) return;
+    $('massaFundo').hidden = true;
+    document.body.style.overflow = '';
+    if (estado.massaOrigem && estado.massaOrigem.focus) estado.massaOrigem.focus();
+  }
+
+  function confirmarMassa() {
+    var r = estado.massa;
+    if (!r || !(r.pedidosShopee.length + r.protocolos.length) || !window.DadosPainel) return;
+    var botao = $('massaConfirmar');
+    estado.massaSalvando = true;
+    botao.disabled = true;
+    botao.textContent = 'Finalizando…';
+    $('massaErro').hidden = true;
+    DadosPainel.finalizarEmMassa({ pedidosShopee: r.pedidosShopee, protocolos: r.protocolos, comentario: $('massaComentario').value })
+      .then(function (res) {
+        estado.massaSalvando = false;
+        $('massaPedidos').value = '';
+        $('massaComentario').value = '';
+        fecharMassa();
+        mostrarAcao(res.msg, true);
+      }).catch(function (e) {
+        estado.massaSalvando = false;
+        $('massaErro').textContent = 'Não foi possível finalizar: ' + (e && e.message ? e.message : e);
+        $('massaErro').hidden = false;
+        conferirMassa();
+      });
+  }
+
   /* ---------- Eventos ---------- */
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -470,6 +660,17 @@
     $('limparShopee').addEventListener('click', function () { $('buscaShopee').value = ''; filtros().forEach(FiltroMultiplo.limpar); aplicar(); });
     $('atualizarShopee').addEventListener('click', carregar);
     $('kanbanShopee').addEventListener('click', function (e) {
+      var opcao = e.target.closest('[data-copiar-campo]');
+      if (opcao) { copiarColuna(opcao.getAttribute('data-copiar-coluna'), opcao.getAttribute('data-copiar-campo')); return; }
+      var abrirCopia = e.target.closest('[data-copiar-abrir]');
+      if (abrirCopia) {
+        var idCopia = abrirCopia.getAttribute('data-copiar-abrir');
+        estado.copiarAberto = estado.copiarAberto === idCopia ? null : idCopia;
+        desenhar();
+        var primeira = estado.copiarAberto && document.querySelector('#kanbanShopee [data-copiar-campo]:not([disabled])');
+        (primeira || document.querySelector('#kanbanShopee [data-copiar-abrir="' + idCopia + '"]')).focus();
+        return;
+      }
       var sw = e.target.closest('[data-alternar]');
       if (sw) { alternar(sw.getAttribute('data-alternar')); return; }
       if (e.target.closest('[data-tick-confirmar]')) { salvarTick(); return; }
@@ -501,11 +702,30 @@
       if (e.key === 'Escape') { e.stopPropagation(); fecharTick(); }
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); salvarTick(); }
     });
+    document.addEventListener('click', function (e) {
+      if (estado.copiarAberto && !e.target.closest('.kanban-copiar')) { estado.copiarAberto = null; desenhar(); }
+    });
+    $('kanbanShopee').addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !estado.copiarAberto || !e.target.closest('.kanban-copiar')) return;
+      e.stopPropagation();
+      var id = estado.copiarAberto;
+      estado.copiarAberto = null;
+      desenhar();
+      var b = document.querySelector('#kanbanShopee [data-copiar-abrir="' + id + '"]');
+      if (b) b.focus();
+    });
+    // finalização em massa
+    var esperaMassa;
+    $('massaShopee').addEventListener('click', abrirMassa);
+    $('massaPedidos').addEventListener('input', function () { clearTimeout(esperaMassa); esperaMassa = setTimeout(conferirMassa, 200); });
+    $('massaConfirmar').addEventListener('click', confirmarMassa);
+    document.querySelectorAll('[data-fechar-massa]').forEach(function (b) { b.addEventListener('click', fecharMassa); });
+    $('massaFundo').addEventListener('click', function (e) { if (e.target === $('massaFundo')) fecharMassa(); });
     $('shopeeConsultar').addEventListener('click', consultarAgora);
     $('shopeeManual').addEventListener('click', acaoManual);
     document.querySelector('[data-fechar-shopee]').addEventListener('click', function () { fecharDetalhes(); });
     $('shopeeFundo').addEventListener('click', function (e) { if (e.target === $('shopeeFundo')) fecharDetalhes(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') fecharDetalhes(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { fecharDetalhes(); fecharMassa(); } });
   });
 
   // dados compartilhados (js/DadosPainel): cópia local na hora e conferência a cada 30 s

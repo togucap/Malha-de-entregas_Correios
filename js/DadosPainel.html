@@ -237,7 +237,8 @@
       var b = porParceiro[chave(l.shopee)] || porPedido[chave(l.pedido)] || null;
       // tick do Pendente (atendimento finalizado à mão): o cartão vai para Finalizados, visto pelo switch "Finalizados do Pendente"
       var atendimento = st.atendimento ? st.atendimento.get(chave(l.shopee)) || null : null;
-      cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.shopee, pedido: l.pedido, prazo: l.prazo,
+      cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.shopee, pedido: l.pedido,
+        pedidoParceiro: l.shopee, prazo: l.prazo,
         statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, abertura: l.abertura, tracking: tracking(b),
         atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
@@ -247,7 +248,7 @@
       if (norm(l.parceiro) !== parceiro) return;
       var manual = manualDe(l.protocolo);
       var coluna = manual ? 'finalizados' : !finalizado(l.status) ? 'transporte' : norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
-      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, status: l.status,
+      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
@@ -336,6 +337,21 @@
           sincronizar();
           ok(r.msg);
         }).withFailureHandler(erro).painelAtendimentoShopee(pedidoShopee, acao, comentario || '');
+      });
+    },
+    // finalização em massa (vista Shopee): { pedidosShopee: [...], protocolos: [...], comentario }. Promise<resultado>
+    finalizarEmMassa: function (pedido) {
+      return new Promise(function (ok, erro) {
+        if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        google.script.run.withSuccessHandler(function (texto) {
+          var r;
+          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          Object.keys(r.atendimento || {}).forEach(function (k) { if (st.atendimento) st.atendimento.set(k, r.atendimento[k]); });
+          Object.keys(r.manual || {}).forEach(function (k) { if (st.manual) st.manual.set(k, r.manual[k]); });
+          avisar('dados');
+          sincronizar();
+          ok(r);
+        }).withFailureHandler(erro).painelFinalizarEmMassa(JSON.stringify(pedido));
       });
     },
     telaAcompanhamento: telaAcompanhamento,
