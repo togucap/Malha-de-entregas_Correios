@@ -22,6 +22,14 @@
  * - Clique no cartão: janela com os dados de tracking (Data Ocorrencia, cidade, Data Prevista Entrega) e o
  *   botão "Consultar tracking em tempo real", que abre a janela de histórico (js/HistoricoTracking).
  * - Pesquisa no navegador (sem acento/maiúsculas, parte do texto) no título e no Pedido; 50 cartões por coluna.
+ *   Consulta em massa (js/ConsultaMassa): 2+ pedidos colados/separados por vírgula, ponto e vírgula, linha ou espaço
+ *   → só os cartões cujo Pedido, Pedido parceiro ou título é exatamente um deles; o resumo lista os não encontrados.
+ * - Seleção (Em transporte e Entregue; estado.sel por protocolo): caixinha no cartão + "Selecionar todos" no topo da
+ *   coluna; com seleção, barra com "Copiar pedidos" (Pedido / Pedido parceiro), "Marcar como conferido" / "Remover
+ *   conferido" (só Em transporte; DadosPainel.conferir) e "Finalizar" (Forçar finalizado com comentário opcional,
+ *   DadosPainel.finalizarEmMassa). Valem só os selecionados que a coluna mostra agora.
+ * - Conferido (Em transporte): borda verde, chip "Conferido" e "Conferido em dd/MM/aaaa"; switch "Conferidos" só
+ *   filtra (ligado = só os conferidos, o mais antigo primeiro).
  * - Coluna (segmentado acima do quadro): "Todas" ou uma coluna só; com uma coluna, o quadro mostra só ela (em coluna,
  *   cartões um embaixo do outro, até 560 px de largura) e os filtros em cascata oferecem só as opções dos cartões dela (estado.colunaFoco).
  * - Copiar em massa: botão no cabeçalho de cada coluna → "Pedido" ou "Pedido parceiro" de todos os cartões que a
@@ -32,10 +40,13 @@
  */
 (function () {
   var VISTA = 'shopee';
+  var MARKETPLACE = 'shopee';
   var POR_VEZ = 50;
   var VAZIO = '\u0000vazio';
   var estado = { dados: null, carregado: false, carregando: false, limite: {}, aberto: null, origem: null,
-    atendidos: false, doPendente: false, tick: null, copiarAberto: null, porColuna: {}, massa: null, colunaFoco: null };
+    atendidos: false, doPendente: false, tick: null, copiarAberto: null, porColuna: {}, massa: null, colunaFoco: null,
+    // seleção dos cartões da base (Em transporte e Entregue) por protocolo; ação em curso; switch "Conferidos"; consulta em massa
+    sel: { transporte: {}, entregue: {} }, selAcao: null, conferidos: false, consulta: null };
   var COPIAR = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
   var TITULO_ATENDIDOS = 'Finalizados atendimento';
   var TITULO_DO_PENDENTE = 'Finalizados do Pendente';
@@ -48,8 +59,18 @@
       dicaDesligar: 'Voltar para os pendentes de atendimento', vazio: 'Nenhum pedido com atendimento finalizado.' },
     finalizados: { prop: 'doPendente', titulo: TITULO_DO_PENDENTE, marca: function (c) { return c.tipo === 'retorno'; },
       dicaLigar: 'Mostrar os pedidos finalizados pelo tick da coluna Pendente de atendimento',
-      dicaDesligar: 'Voltar para os finalizados da base', vazio: 'Nenhum pedido finalizado pelo Pendente de atendimento.' }
+      dicaDesligar: 'Voltar para os finalizados da base', vazio: 'Nenhum pedido finalizado pelo Pendente de atendimento.' },
+    // "Conferidos" (dez/2026): só filtra (desligado = todos, conferidos com borda verde); ligado = só os conferidos,
+    // o conferido há mais tempo primeiro
+    transporte: { prop: 'conferidos', titulo: 'Conferidos', tituloColuna: 'Em transporte · conferidos', soFiltra: true,
+      marca: function (c) { return !!c.conferido; },
+      dicaLigar: 'Mostrar só os pedidos conferidos (o conferido há mais tempo primeiro)',
+      dicaDesligar: 'Mostrar todos os pedidos em transporte', vazio: 'Nenhum pedido conferido.' }
   };
+
+  // colunas com caixinha de seleção nos cartões da base (copiar, finalizar; "Marcar como conferido" só em Em transporte)
+  var SELECAO = { transporte: { conferir: true }, entregue: { conferir: false } };
+  var ICONE_CONFERIDO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
 
   var OCORRENCIA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>';
   var CALENDARIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
@@ -105,7 +126,10 @@
         codigo: c.codigo, autorizacao: c.autorizacao, protocolo: c.protocolo, pedido: c.pedido };
       c.busca = normalizar(c.titulo + ' ' + c.pedido);
       c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
+      c.chaves = [c.titulo, c.pedido, c.pedidoParceiro].map(cm().chave).filter(Boolean); // consulta em massa (valor exato)
+      c.conferidoMs = c.conferido ? msData(c.conferido.em) : 0;
     });
+    podarSelecao(d);
     var avisos = [];
     if (!d.abaRetorno) avisos.push('A aba Retorno_Extensão_Shopee não foi encontrada (menu Correios › "Importar Retorno_Extensão (Shopee)").');
     if (d.faltando.length) avisos.push('Coluna(s) não encontrada(s): ' + d.faltando.join(', ') + '.');
@@ -117,9 +141,12 @@
   /* ---------- Quadro ---------- */
 
   // coluna com switch: desligado = só os cartões sem a marca; ligado = só os com a marca
+  // switch que só filtra (Conferidos): desligado = todos os cartões
   function naVisao(c) {
     var s = SWITCHES[c.coluna];
-    return !s || s.marca(c) === estado[s.prop];
+    if (!s) return true;
+    if (s.soFiltra && !estado[s.prop]) return true;
+    return s.marca(c) === estado[s.prop];
   }
 
   // opções de um filtro, com contagem ("(vazio)" no fim); valor marcado que sumiu fica na lista com 0 (não some sem aviso)
@@ -147,8 +174,12 @@
    */
   function aplicar(manterLimite) {
     if (!estado.dados) return;
-    var termo = normalizar($('buscaShopee').value);
-    var naPesquisa = termo ? estado.dados.cartoes.filter(function (c) { return c.busca.indexOf(termo) >= 0; }) : estado.dados.cartoes;
+    var texto = $('buscaShopee').value;
+    var lista = cm().termos(texto); // consulta em massa: lista de pedidos (Pedido ou pedido do parceiro, valor exato)
+    var termo = lista ? '' : normalizar(texto);
+    var naPesquisa = lista ? estado.dados.cartoes.filter(function (c) { return c.chaves.some(function (k) { return lista.conjunto[k]; }); })
+      : termo ? estado.dados.cartoes.filter(function (c) { return c.busca.indexOf(termo) >= 0; }) : estado.dados.cartoes;
+    estado.consulta = lista ? resumoConsulta(lista) : null;
     var todos = filtros().map(function (raiz) {
       var conjunto = {};
       FiltroMultiplo.selecionados(raiz).forEach(function (v) { conjunto[v === VAZIO ? '' : v] = true; });
@@ -168,7 +199,7 @@
       montarFiltro(f.raiz, naVisaoAtual.filter(function (c) { return passa(c, f.raiz); }));
     });
     estado.filtrados = !ativos.length ? naPesquisa : naPesquisa.filter(function (c) { return passa(c, null); });
-    estado.comFiltro = !!termo || ativos.length > 0;
+    estado.comFiltro = !!termo || !!lista || ativos.length > 0;
     if (manterLimite !== true) estado.limite = {};
     desenhar();
   }
@@ -188,6 +219,10 @@
     var porColuna = {};
     d.colunas.forEach(function (c) { porColuna[c.id] = []; });
     lista.forEach(function (c) { if (porColuna[c.coluna]) porColuna[c.coluna].push(c); });
+    // "Conferidos": o conferido há mais tempo primeiro
+    if (estado.conferidos && porColuna.transporte) {
+      porColuna.transporte.sort(function (a, b) { return (a.conferidoMs - b.conferidoMs) || (a.i - b.i); });
+    }
     estado.porColuna = porColuna;
     desenharSeletorColunas(d, lista.length, porColuna);
     // uma coluna só: resumo e quadro só dela
@@ -199,12 +234,14 @@
     if (foco && foco !== 'pendente') outros = 0;
 
     var focoTeclado = guardarFoco();
-    $('infoShopee').textContent = (foco ? 'Só ' + (colunas[0] || {}).titulo + ': ' : '') + (termo
+    $('infoShopee').textContent = (estado.consulta ? textoConsulta(estado.consulta) + ' · ' : '') +
+      (foco ? 'Só ' + (colunas[0] || {}).titulo + ': ' : '') + (termo
       ? numero(lista.length) + ' de ' + numero(total) + ' cartão(ões) na pesquisa/filtros'
       : numero(total) + ' cartão(ões) no quadro') +
       (estado.atendidos ? ' · Pendente mostrando os finalizados no atendimento'
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
       (estado.doPendente && (!foco || foco === 'finalizados') ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
+      (estado.conferidos && (!foco || foco === 'transporte') ? ' · Em transporte mostrando só os conferidos (o mais antigo primeiro)' : '') +
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Shopee fora da regra (origem/situação)' : '');
 
     $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
@@ -214,7 +251,7 @@
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
       var sw = SWITCHES[col.id];
       var ligado = !!(sw && estado[sw.prop]);
-      var titulo = ligado ? sw.titulo : col.titulo;
+      var titulo = ligado ? (sw.tituloColuna || sw.titulo) : col.titulo;
       var textoVazio = !col.definida ? 'Regra desta coluna ainda não definida.'
         : termo ? 'Nenhum pedido da pesquisa/filtros nesta coluna.'
         : ligado ? sw.vazio : 'Nenhum pedido nesta coluna.';
@@ -228,11 +265,14 @@
           ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
           '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
           '<span class="interruptor-numero">' + numero(marcados[col.id]) + '</span></button></div>' : '') +
+        barraSelecao(col.id, titulo, itens) +
         (col.totalFora && !ligado ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
+    // "Selecionar todos" com parte selecionada
+    document.querySelectorAll('#kanbanShopee [data-sel-parcial]').forEach(function (el) { el.indeterminate = true; });
     devolverFoco(focoTeclado);
   }
 
@@ -240,7 +280,8 @@
   function guardarFoco() {
     var el = document.activeElement;
     if (!el || !$('kanbanShopee').contains(el)) return null;
-    var attrs = ['data-alternar', 'data-copiar-abrir', 'data-copiar-campo', 'data-tick', 'data-tick-comentario', 'data-tick-confirmar', 'data-tick-cancelar', 'data-cartao'];
+    var attrs = ['data-alternar', 'data-copiar-abrir', 'data-copiar-campo', 'data-tick', 'data-tick-comentario', 'data-tick-confirmar', 'data-tick-cancelar',
+      'data-sel', 'data-sel-todos', 'data-sel-acao', 'data-sel-comentario', 'data-sel-confirmar', 'data-sel-cancelar', 'data-sel-limpar', 'data-cartao'];
     for (var i = 0; i < attrs.length; i++) {
       if (el.hasAttribute(attrs[i])) return { seletor: '[' + attrs[i] + '="' + el.getAttribute(attrs[i]) + '"]', inicio: el.selectionStart, fim: el.selectionEnd };
     }
@@ -294,17 +335,22 @@
     return valores;
   }
 
-  function menuCopiar(id, titulo, itens) {
+  // rotuloBotao: botão com texto (seleção: id "sel-<coluna>"); sem ele, o ícone do cabeçalho da coluna
+  function menuCopiar(id, titulo, itens, rotuloBotao) {
     var aberto = estado.copiarAberto === id;
     var opcoes = aberto ? [['pedido', 'Pedido'], ['pedidoParceiro', 'Pedido parceiro']].map(function (o) {
       var n = valoresDistintos(itens, o[0]).length;
       return '<button type="button" role="menuitem" class="kanban-copiar-opcao" data-copiar-campo="' + o[0] + '" data-copiar-coluna="' + id + '"' +
         (n ? '' : ' disabled') + '><span>' + o[1] + '</span><span class="kanban-copiar-qtd">' + numero(n) + '</span></button>';
     }).join('') : '';
-    return '<span class="kanban-copiar">' +
-      '<button type="button" class="btn btn-fantasma btn-icone kanban-copiar-botao" data-copiar-abrir="' + id + '" aria-haspopup="menu" aria-expanded="' + aberto + '"' +
-      ' title="Copiar os pedidos desta coluna (com a pesquisa e os filtros atuais)" aria-label="Copiar pedidos da coluna ' + escapar(titulo) + '">' + COPIAR + '</button>' +
-      (aberto ? '<span class="kanban-copiar-menu" role="menu"><span class="kanban-copiar-rotulo">Copiar da coluna (' + numero(itens.length) + ' cartão(ões))</span>' + opcoes + '</span>' : '') +
+    var botao = rotuloBotao
+      ? '<button type="button" class="btn btn-secundario btn-compacto kanban-copiar-sel" data-copiar-abrir="' + id + '" aria-haspopup="menu" aria-expanded="' + aberto + '"' +
+        ' title="Copiar os pedidos selecionados">' + COPIAR + '<span>' + escapar(rotuloBotao) + '</span></button>'
+      : '<button type="button" class="btn btn-fantasma btn-icone kanban-copiar-botao" data-copiar-abrir="' + id + '" aria-haspopup="menu" aria-expanded="' + aberto + '"' +
+        ' title="Copiar os pedidos desta coluna (com a pesquisa e os filtros atuais)" aria-label="Copiar pedidos da coluna ' + escapar(titulo) + '">' + COPIAR + '</button>';
+    return '<span class="kanban-copiar">' + botao +
+      (aberto ? '<span class="kanban-copiar-menu" role="menu"><span class="kanban-copiar-rotulo">' + (rotuloBotao ? 'Copiar dos selecionados (' : 'Copiar da coluna (') +
+        numero(itens.length) + ' cartão(ões))</span>' + opcoes + '</span>' : '') +
       '</span>';
   }
 
@@ -334,9 +380,10 @@
   }
 
   function copiarColuna(id, campo) {
-    var valores = valoresDistintos(estado.porColuna[id] || [], campo);
-    var col = (estado.dados.colunas.filter(function (x) { return x.id === id; })[0] || {});
-    var sw = SWITCHES[id], nome = sw && estado[sw.prop] ? sw.titulo : col.titulo;
+    var doSel = id.indexOf('sel-') === 0, idCol = doSel ? id.slice(4) : id; // "sel-<coluna>" = selecionados da coluna
+    var valores = valoresDistintos(doSel ? selecionadosDe(idCol) : estado.porColuna[id] || [], campo);
+    var col = (estado.dados.colunas.filter(function (x) { return x.id === idCol; })[0] || {});
+    var sw = SWITCHES[idCol], nome = (doSel ? 'selecionados de ' : '') + (sw && estado[sw.prop] ? (sw.tituloColuna || sw.titulo) : col.titulo);
     var rotulo = campo === 'pedido' ? 'Pedido' : 'Pedido parceiro';
     var promessa = valores.length ? copiarTexto(valores.join('\n')) : Promise.resolve(false);
     estado.copiarAberto = null;
@@ -356,6 +403,186 @@
     estado[sw.prop] = !estado[sw.prop];
     estado.limite[id] = 0;
     aplicar(true);
+  }
+
+  /* ---------- Consulta em massa (campo de pesquisa; js/ConsultaMassa) ---------- */
+
+  // sem js/ConsultaMassa, a pesquisa continua só por parte do texto
+  function cm() {
+    return window.ConsultaMassa || { termos: function () { return null; }, ligar: function () {},
+      chave: function (v) { return String(v == null ? '' : v).trim().toUpperCase(); } };
+  }
+
+  // pedidos da lista com cartão no quadro (qualquer coluna ou switch) e os que não têm
+  function resumoConsulta(lista) {
+    var achados = {};
+    estado.dados.cartoes.forEach(function (c) { c.chaves.forEach(function (k) { if (lista.conjunto[k]) achados[k] = true; }); });
+    return { total: lista.termos.length, encontrados: Object.keys(achados).length,
+      naoEncontrados: lista.termos.filter(function (k) { return !achados[k]; }) };
+  }
+
+  function textoConsulta(r) {
+    var max = 10, n = r.naoEncontrados;
+    return 'Consulta de ' + numero(r.total) + ' pedido(s): ' + numero(r.encontrados) + ' no quadro' +
+      (n.length ? ', ' + numero(n.length) + ' não encontrado(s): ' + n.slice(0, max).join(', ') + (n.length > max ? ' e mais ' + numero(n.length - max) : '') +
+        ' (finalizados há mais de ' + (estado.dados.diasFinalizados || 25) + ' dias não ficam no quadro)' : '');
+  }
+
+  // "dd/MM/aaaa[ HH:mm]" -> ms (0 sem data)
+  function msData(texto) {
+    var m = String(texto || '').match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+    return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : 0;
+  }
+
+  /* ---------- Seleção (Em transporte e Entregue): copiar, marcar como conferido, finalizar ---------- */
+
+  function chaveProt(c) { return String(c.protocolo || '').trim().toUpperCase(); }
+
+  // dados novos: sai da seleção o protocolo que não está mais na coluna
+  function podarSelecao(d) {
+    Object.keys(SELECAO).forEach(function (id) {
+      var naColuna = {};
+      d.cartoes.forEach(function (c) { if (c.tipo === 'base' && c.coluna === id) naColuna[chaveProt(c)] = true; });
+      Object.keys(estado.sel[id]).forEach(function (k) { if (!naColuna[k]) delete estado.sel[id][k]; });
+    });
+    var a = estado.selAcao;
+    if (a && !a.salvando && !Object.keys(estado.sel[a.coluna]).length) estado.selAcao = null;
+  }
+
+  // selecionados que a coluna mostra agora (pesquisa, filtros e switch): só eles entram nas ações
+  function selecionadosDe(id) {
+    var sel = estado.sel[id] || {};
+    return (estado.porColuna[id] || []).filter(function (c) { return sel[chaveProt(c)]; });
+  }
+
+  // barra da coluna: "Selecionar todos" (todos os cartões que a coluna mostra, não só os desenhados) e as ações
+  function barraSelecao(id, titulo, itens) {
+    var cfg = SELECAO[id];
+    if (!cfg || !itens.length) return '';
+    var sel = selecionadosDe(id);
+    var tudo = sel.length === itens.length;
+    var a = estado.selAcao && estado.selAcao.coluna === id ? estado.selAcao : null;
+    var ocupado = !!(a && a.salvando);
+    var botao = function (tipo, rotulo, dica) {
+      return '<button type="button" class="btn btn-secundario btn-compacto" data-sel-acao="' + id + ':' + tipo + '" title="' + escapar(dica) + '"' +
+        (ocupado ? ' disabled' : '') + (tipo === 'finalizar' ? ' aria-expanded="' + !!(a && a.confirmando) + '"' : '') + '>' +
+        (ocupado && a.tipo === tipo ? 'Salvando…' : rotulo) + '</button>';
+    };
+    var acoes = !sel.length ? '' : '<div class="kanban-selecao-acoes">' + menuCopiar('sel-' + id, titulo, sel, 'Copiar pedidos') +
+      (cfg.conferir ? botao('conferir', 'Marcar como conferido', 'Marca os selecionados como conferidos hoje (borda verde e data)') : '') +
+      (cfg.conferir && sel.some(function (c) { return c.conferido; }) ? botao('remover', 'Remover conferido', 'Tira a marca de conferido dos selecionados') : '') +
+      botao('finalizar', 'Finalizar', 'Forçar finalizado nos protocolos selecionados (saem do tracking)') +
+      '<button type="button" class="btn btn-fantasma btn-compacto" data-sel-limpar="' + id + '"' + (ocupado ? ' disabled' : '') + '>Limpar seleção</button></div>';
+    return '<div class="kanban-selecao">' +
+      '<label class="kanban-selecao-todos"><input type="checkbox" data-sel-todos="' + id + '"' + (tudo ? ' checked' : '') +
+      (sel.length && !tudo ? ' data-sel-parcial' : '') + (ocupado ? ' disabled' : '') + '><span>' +
+      (sel.length ? numero(sel.length) + ' de ' + numero(itens.length) + ' selecionado(s)' : 'Selecionar todos (' + numero(itens.length) + ')') + '</span></label>' +
+      acoes + (a ? painelSelecao(a, sel) : '') + '</div>';
+  }
+
+  // confirmação do "Finalizar" (com comentário opcional) e erro da última ação
+  function painelSelecao(a, sel) {
+    var erro = a.erro ? '<p class="kanban-tick-erro" role="alert">' + escapar(a.erro) + '</p>' : '';
+    if (a.tipo !== 'finalizar' || !a.confirmando) return erro;
+    var id = 'selComentarioShopee' + a.coluna;
+    return '<div class="kanban-tick-painel kanban-selecao-painel">' +
+      '<p class="kanban-tick-texto">Forçar finalizado em ' + numero(sel.length) + ' protocolo(s)? Saem do tracking e vão para Finalizados ' +
+      '(pode ser desfeito na janela de cada cartão).</p>' +
+      '<label class="campo-rotulo" for="' + id + '">Comentário (opcional)</label>' +
+      '<textarea class="textarea kanban-tick-comentario" id="' + id + '" rows="2" maxlength="' + MAX_COMENTARIO + '" data-sel-comentario="' + a.coluna + '"' +
+      (a.salvando ? ' disabled' : '') + '>' + escapar(a.comentario) + '</textarea>' + erro +
+      '<div class="kanban-tick-acoes"><button type="button" class="btn btn-brand btn-compacto" data-sel-confirmar="' + a.coluna + '"' + (a.salvando ? ' disabled' : '') + '>' +
+      (a.salvando ? 'Finalizando…' : 'Finalizar ' + numero(sel.length)) + '</button>' +
+      '<button type="button" class="btn btn-fantasma btn-compacto" data-sel-cancelar="' + a.coluna + '"' + (a.salvando ? ' disabled' : '') + '>Cancelar</button></div></div>';
+  }
+
+  function ocupadoSel() { return !!(estado.selAcao && estado.selAcao.salvando); }
+
+  function alternarSel(c, marcar) {
+    if (ocupadoSel()) return;
+    var mapa = estado.sel[c.coluna];
+    if (marcar) mapa[chaveProt(c)] = true; else delete mapa[chaveProt(c)];
+    if (estado.selAcao && !Object.keys(mapa).length) estado.selAcao = null;
+    desenhar();
+  }
+
+  function selecionarTodos(id, marcar) {
+    if (ocupadoSel()) return;
+    estado.sel[id] = {};
+    if (marcar) (estado.porColuna[id] || []).forEach(function (c) { estado.sel[id][chaveProt(c)] = true; });
+    else estado.selAcao = null;
+    desenhar();
+  }
+
+  function limparSelecao(id) {
+    if (ocupadoSel()) return;
+    estado.sel[id] = {};
+    estado.selAcao = null;
+    desenhar();
+    var todos = document.querySelector('#kanbanShopee [data-sel-todos="' + id + '"]');
+    if (todos) todos.focus();
+  }
+
+  function fecharSelecaoAcao() {
+    var a = estado.selAcao;
+    if (!a || a.salvando) return;
+    estado.selAcao = null;
+    desenhar();
+    var b = document.querySelector('#kanbanShopee [data-sel-acao="' + a.coluna + ':finalizar"]');
+    if (b) b.focus();
+  }
+
+  // conferir / remover: na hora; finalizar: abre a confirmação (botão de novo fecha) e grava em "Finalizar N"
+  function executarSelecao(id, tipo, confirmado) {
+    var sel = selecionadosDe(id);
+    if (!sel.length || !window.DadosPainel || ocupadoSel()) return;
+    var a = estado.selAcao && estado.selAcao.coluna === id ? estado.selAcao : null;
+    if (tipo === 'finalizar' && !confirmado) {
+      if (a && a.confirmando) { fecharSelecaoAcao(); return; }
+      estado.selAcao = { coluna: id, tipo: 'finalizar', confirmando: true, comentario: '', salvando: false, erro: '' };
+      desenhar();
+      var campo = document.querySelector('#kanbanShopee [data-sel-comentario="' + id + '"]');
+      if (campo) campo.focus();
+      return;
+    }
+    var vistos = {};
+    var protocolos = sel.map(chaveProt).filter(function (k) { if (!k || vistos[k]) return false; vistos[k] = true; return true; });
+    if (!a || a.tipo !== tipo) a = { coluna: id, tipo: tipo, confirmando: tipo === 'finalizar', comentario: '' };
+    a.salvando = true;
+    a.erro = '';
+    estado.selAcao = a;
+    desenhar();
+    var promessa = tipo === 'finalizar'
+      ? DadosPainel.finalizarEmMassa({ marketplace: MARKETPLACE, protocolos: protocolos, comentario: a.comentario }).then(function (r) {
+        var n = Object.keys(r.manual || {}).length;
+        return { msg: n + ' protocolo(s) finalizado(s) manualmente: estão em Finalizados.' +
+          (r.jaEstavam && r.jaEstavam.length ? ' ' + r.jaEstavam.length + ' já estavam finalizados.' : '') +
+          (r.naoEncontrados && r.naoEncontrados.length ? ' ' + r.naoEncontrados.length + ' não encontrado(s) na planilha.' : '') };
+      })
+      : DadosPainel.conferir(protocolos, tipo);
+    promessa.then(function (r) {
+      estado.selAcao = null;
+      estado.sel[id] = {};
+      desenhar();
+      mostrarAcao(r.msg, true);
+    }).catch(function (e) {
+      a.salvando = false;
+      a.erro = 'Não foi possível salvar: ' + (e && e.message ? e.message : e);
+      desenhar();
+    });
+  }
+
+  function itemSelecionavel(c, k, botao) {
+    var marcado = !!estado.sel[c.coluna][chaveProt(c)];
+    return '<li class="kanban-item' + (marcado ? ' selecionado' : '') + '">' + botao +
+      '<label class="kanban-tick" title="Selecionar"><input type="checkbox" data-sel="' + k + '"' + (marcado ? ' checked' : '') +
+      (ocupadoSel() ? ' disabled' : '') + ' aria-label="' + escapar('Selecionar o pedido ' + c.titulo) + '"></label></li>';
+  }
+
+  // marca "Conferido" (verde) + a data em que foi conferido
+  function linhaConferido(f) {
+    return '<div class="kanban-linha"><span class="chip chip-sucesso" title="' + escapar('Por ' + f.por + ' em ' + f.em) + '">Conferido</span>' +
+      '<span class="kanban-prazo" title="Data em que foi marcado como conferido">' + ICONE_CONFERIDO + 'Conferido em ' + escapar(String(f.em || '').slice(0, 10)) + '</span></div>';
   }
 
   /* ---------- Tick do Pendente (finalizar atendimento com comentário) ---------- */
@@ -462,11 +689,14 @@
       if (c.manual) marcas.push('<span class="chip chip-divergencia" title="' + escapar('Por ' + c.manual.por + ' em ' + c.manual.em) + '">Finalizado manualmente</span>');
       if (c.duplicidade) marcas.push('<span class="chip chip-divergencia" title="' + escapar('O protocolo ' + c.duplicidade + ' do mesmo pedido já foi resolvido') + '">Possível duplicidade</span>');
       if (marcas.length) partes.push('<div class="kanban-linha">' + marcas.join('') + '</div>');
+      if (c.conferido) partes.push(linhaConferido(c.conferido));
     }
     var rotulo = (c.tipo === 'retorno' ? 'Pedido Shopee ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
-    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' ? ' com-tick' : '') + '" data-cartao="' + k + '" aria-label="' + escapar(rotulo) + '">' +
+    var selecionavel = c.tipo === 'base' && !!SELECAO[c.coluna];
+    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' || selecionavel ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
+      '" data-cartao="' + k + '" aria-label="' + escapar(rotulo + (c.conferido ? ' (conferido em ' + c.conferido.em + ')' : '')) + '">' +
       '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button>';
-    if (c.tipo !== 'retorno') return '<li>' + botao + '</li>';
+    if (c.tipo !== 'retorno') return selecionavel ? itemSelecionavel(c, k, botao) : '<li>' + botao + '</li>';
     // tick no canto: marcado = atendimento finalizado (ou finalização sendo preenchida); fora do botão do cartão
     var t = estado.tick && estado.tick.pedido === c.titulo ? estado.tick : null;
     var marcado = c.atendimentoManual ? !(t && t.acao === 'desfazer') : !!(t && t.acao === 'finalizar');
@@ -518,6 +748,7 @@
           dado('Comentário', c.atendimentoManual.comentario) : '')
       : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
+        (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
         (c.retorno ? dado('Prazo (Retorno_Extensão_Shopee)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
 
     $('shopeeTracking').innerHTML = t
@@ -706,6 +937,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     var espera;
     $('buscaShopee').addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
+    cm().ligar($('buscaShopee')); // colar uma coluna de pedidos = consulta em massa
     $('limparShopee').addEventListener('click', function () { $('buscaShopee').value = ''; filtros().forEach(FiltroMultiplo.limpar); aplicar(); });
     $('atualizarShopee').addEventListener('click', carregar);
     $('kanbanShopee').addEventListener('click', function (e) {
@@ -722,6 +954,13 @@
       }
       var sw = e.target.closest('[data-alternar]');
       if (sw) { alternar(sw.getAttribute('data-alternar')); return; }
+      var acaoSel = e.target.closest('[data-sel-acao]');
+      if (acaoSel) { var partesSel = acaoSel.getAttribute('data-sel-acao').split(':'); executarSelecao(partesSel[0], partesSel[1]); return; }
+      var confirmarSel = e.target.closest('[data-sel-confirmar]');
+      if (confirmarSel) { executarSelecao(confirmarSel.getAttribute('data-sel-confirmar'), 'finalizar', true); return; }
+      if (e.target.closest('[data-sel-cancelar]')) { fecharSelecaoAcao(); return; }
+      var limparSel = e.target.closest('[data-sel-limpar]');
+      if (limparSel) { limparSelecao(limparSel.getAttribute('data-sel-limpar')); return; }
       if (e.target.closest('[data-tick-confirmar]')) { salvarTick(); return; }
       if (e.target.closest('[data-tick-cancelar]')) { fecharTick(); return; }
       var mais = e.target.closest('[data-mais]');
@@ -740,6 +979,10 @@
     });
     // tick: abre o painel no cartão (a gravação só acontece em Finalizar/Desfazer)
     $('kanbanShopee').addEventListener('change', function (e) {
+      var selCaixa = e.target.closest('[data-sel]');
+      if (selCaixa) { alternarSel(estado.dados.cartoes[Number(selCaixa.getAttribute('data-sel'))], selCaixa.checked); return; }
+      var selTodos = e.target.closest('[data-sel-todos]');
+      if (selTodos) { selecionarTodos(selTodos.getAttribute('data-sel-todos'), selTodos.checked); return; }
       var caixa = e.target.closest('[data-tick]');
       if (!caixa) return;
       var c = estado.dados.cartoes[Number(caixa.getAttribute('data-tick'))];
@@ -749,6 +992,13 @@
     });
     $('kanbanShopee').addEventListener('input', function (e) {
       if (e.target.hasAttribute('data-tick-comentario') && estado.tick) estado.tick.comentario = e.target.value;
+      if (e.target.hasAttribute('data-sel-comentario') && estado.selAcao) estado.selAcao.comentario = e.target.value;
+    });
+    // confirmação do "Finalizar" da seleção: Esc cancela, Ctrl+Enter grava
+    $('kanbanShopee').addEventListener('keydown', function (e) {
+      if (!estado.selAcao || !e.target.closest('.kanban-selecao-painel')) return;
+      if (e.key === 'Escape') { e.stopPropagation(); fecharSelecaoAcao(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); executarSelecao(estado.selAcao.coluna, 'finalizar', true); }
     });
     $('kanbanShopee').addEventListener('keydown', function (e) {
       if (!estado.tick || !e.target.closest('.kanban-tick-painel, .kanban-tick')) return;

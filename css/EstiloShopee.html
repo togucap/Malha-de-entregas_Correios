@@ -45,6 +45,21 @@
 .kanban-coluna[data-coluna="finalizados"] { --kanban-cor: var(--text-support); }
 .kanban-coluna[data-coluna="pendente"].vendo-alternativa { --kanban-cor: var(--text-support); }
 .kanban-coluna[data-coluna="finalizados"].vendo-alternativa { --kanban-cor: var(--violet); }
+.kanban-coluna[data-coluna="transporte"].vendo-alternativa { --kanban-cor: var(--emerald); }
+/* conferido (Em transporte): borda verde; selecionado: borda laranja (vale mais que a verde enquanto selecionado) */
+.kanban-cartao.conferido, .kanban-cartao.conferido:hover { border-color: var(--emerald); }
+.kanban-item.selecionado .kanban-cartao { border-color: var(--brand-accent); background: var(--bg-elevated); }
+/* barra de seleção da coluna (Em transporte e Entregue): selecionar todos + ações */
+.kanban-selecao { display: flex; flex-direction: column; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border-color); }
+.kanban-selecao-todos { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-support); cursor: pointer; }
+.kanban-selecao-todos input { width: 16px; height: 16px; margin: 0; accent-color: var(--brand-accent); cursor: pointer; }
+.kanban-selecao-todos input:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
+.kanban-selecao-acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.kanban-selecao .kanban-copiar-menu { left: 0; right: auto; }
+.kanban-copiar-sel { display: inline-flex; align-items: center; gap: 6px; }
+.kanban-copiar-sel .icone { width: 14px; height: 14px; }
+.kanban-copiar-sel[aria-expanded="true"] { border-color: var(--brand-accent); color: var(--brand-accent); }
+.kanban-selecao-painel { border-top: 1px solid var(--brand-accent); border-radius: 8px; }
 
 /* tick do Pendente: caixinha no canto do cartão (fora do botão) + painel de comentário/confirmação no cartão */
 .kanban-item { position: relative; }

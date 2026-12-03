@@ -1,0 +1,52 @@
+<script>
+/*
+ * Consulta em massa pelo campo de pesquisa (Acompanhamento - OUT, Shopee, Amazon; dez/2026).
+ * - Lista = 2 ou mais termos separados por linha, vírgula, ponto e vírgula, tabulação ou espaço, e (havendo vírgula/ponto
+ *   e vírgula) ou todos com algum número. Ex.: "250101ABC, 250102DEF" ou "4293792 4293793". "Mercado Livre" continua
+ *   pesquisa comum (parte do texto). Mesma regra no servidor (termosMassaPainel_, gs/PainelDados).
+ * - Na lista, cada termo vale o pedido inteiro (sem acento/maiúsculas): Pedido (KBM) ou pedido do parceiro.
+ * - Colar uma coluna do Excel/Sheets no campo: o navegador apagaria as quebras de linha (campo de uma linha), então
+ *   ligar(campo) troca as quebras por ", " ao colar.
+ * window.ConsultaMassa: termos(texto) -> null | { termos: [CHAVE], conjunto: { CHAVE: true } }; chave(valor); ligar(campo).
+ */
+(function () {
+  function chave(v) {
+    return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+  }
+
+  function termos(texto) {
+    var t = String(texto == null ? '' : texto);
+    var vistos = {}, lista = [];
+    t.split(/[\s,;]+/).forEach(function (p) {
+      var k = chave(p);
+      if (k && !vistos[k]) { vistos[k] = true; lista.push(k); }
+    });
+    if (lista.length < 2) return null;
+    if (!/[,;]/.test(t) && !lista.every(function (k) { return /\d/.test(k); })) return null;
+    return { termos: lista, conjunto: vistos };
+  }
+
+  // colar várias linhas (coluna de planilha) num campo de uma linha: junta com ", " em vez de grudar os pedidos
+  function ligar(campo) {
+    if (!campo) return;
+    campo.addEventListener('paste', function (e) {
+      var dados = e.clipboardData || window.clipboardData;
+      var texto = dados ? dados.getData('text') : '';
+      if (!/[\r\n\t]/.test(texto)) return;
+      e.preventDefault();
+      var lista = texto.split(/[\r\n\t]+/).map(function (p) { return p.trim(); }).filter(Boolean).join(', ');
+      var ini = campo.selectionStart == null ? campo.value.length : campo.selectionStart;
+      var fim = campo.selectionEnd == null ? ini : campo.selectionEnd;
+      var antes = campo.value.slice(0, ini), depois = campo.value.slice(fim);
+      if (antes.trim() && !/[,;\s]$/.test(antes)) lista = ', ' + lista;
+      if (depois.trim() && !/^[,;\s]/.test(depois)) lista += ', ';
+      campo.value = antes + lista + depois;
+      var pos = (antes + lista).length;
+      try { campo.setSelectionRange(pos, pos); } catch (x) { /* campo sem seleção */ }
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  window.ConsultaMassa = { termos: termos, chave: chave, ligar: ligar };
+})();
+</script>

@@ -13,15 +13,17 @@
  *   "atendimento"); o cartão vai para Finalizados (doPendente). acaoAtendimento(pedidoShopee, acao, comentario).
  * - Amazon (dez/2026): seção retornoAmazon (aba Retorno_Extensão_Amazon, chave Pedido_Amazon) e atendimentoAmazon
  *   (conjuntos "retornoAmazon" / "atendimentoAmazon"); telaAmazon() no mesmo formato de telaShopee().
+ * - Conferido (dez/2026): mapa Protocolo -> { situacao, por, em } (conjunto "conferido"); só os cartões da coluna
+ *   "Em transporte" levam a marca (c.conferido). conferir(protocolos, 'conferir' | 'remover').
  * Telas: DadosPainel.assinar(fn) -> fn(motivo) a cada mudança; telaAcompanhamento(), telaShopee() e telaAmazon() devolvem
  * os dados já no formato de cada tela (as regras vêm do servidor em config); acaoManual(protocolo, acao).
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 5; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 6; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
-    retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
+    retornoAmazon: null, atendimentoAmazon: null, conferido: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false };
   var ouvintes = [];
 
@@ -43,7 +45,7 @@
   function aplicar(alteracoes) {
     (alteracoes || []).forEach(function (a) {
       var mapas = { base: st.base, retorno: st.retorno, manual: st.manual, atendimento: st.atendimento,
-        retornoAmazon: st.retornoAmazon, atendimentoAmazon: st.atendimentoAmazon };
+        retornoAmazon: st.retornoAmazon, atendimentoAmazon: st.atendimentoAmazon, conferido: st.conferido };
       var num = a[0], mapa = mapas[a[1]];
       if (num <= st.ultimoNum || !mapa) return;
       if (a[2] === 'remover') mapa.delete(a[3]);
@@ -62,6 +64,7 @@
     // Amazon: JSON gerado por um PainelDados antigo não tem as seções (a tela avisa)
     st.retornoAmazon = indexar(st.dados.retornoAmazon);
     st.atendimentoAmazon = new Map(Object.keys(st.dados.atendimentoAmazon || {}).map(function (k) { return [k, st.dados.atendimentoAmazon[k]]; }));
+    st.conferido = new Map(Object.keys(st.dados.conferido || {}).map(function (k) { return [k, st.dados.conferido[k]]; }));
     st.versao = versao;
     st.ultimoNum = ultimoNum;
     st.alteracoes = [];
@@ -251,6 +254,8 @@
 
   // finalizado manualmente vale como finalizado, seja qual for o status
   function manualDe(protocolo) { return st.manual ? st.manual.get(chave(protocolo)) || null : null; }
+  // marca "Conferido" (só na coluna Em transporte)
+  function conferidoDe(protocolo) { return st.conferido ? st.conferido.get(chave(protocolo)) || null : null; }
   function duplicidadeDe(protocolo) {
     if (manualDe(protocolo)) return '';
     var d = st.dados.duplicidades || {};
@@ -358,6 +363,7 @@
       if (coluna === 'transporte') {
         var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
         if (ret) { cartao.retorno = true; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
+        cartao.conferido = conferidoDe(l.protocolo);
       }
       cartoes.push(cartao);
     });
@@ -456,6 +462,7 @@
       if (coluna === 'transporte') {
         var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
+        cartao.conferido = conferidoDe(l.protocolo);
       }
       cartoes.push(cartao);
     });
@@ -561,6 +568,23 @@
           sincronizar();
           ok(r);
         }).withFailureHandler(erro).painelFinalizarEmMassa(JSON.stringify(pedido));
+      });
+    },
+    // conferido (coluna Em transporte): acao = 'conferir' | 'remover'. Promise<resposta>. Mostra na hora e confere com o servidor
+    conferir: function (protocolos, acao) {
+      return new Promise(function (ok, erro) {
+        if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        google.script.run.withSuccessHandler(function (texto) {
+          var r;
+          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          if (st.conferido) {
+            Object.keys(r.conferido || {}).forEach(function (k) { st.conferido.set(k, r.conferido[k]); });
+            (r.removidos || []).forEach(function (k) { st.conferido.delete(k); });
+          }
+          avisar('dados');
+          sincronizar();
+          ok(r);
+        }).withFailureHandler(erro).painelConferir(JSON.stringify({ protocolos: protocolos, acao: acao }));
       });
     },
     telaAcompanhamento: telaAcompanhamento,

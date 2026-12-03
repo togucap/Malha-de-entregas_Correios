@@ -14,6 +14,9 @@
  *   (data-campo="duplicidade", Sim/Não).
  * - Pesquisa: com termo, mostra os resultados das duas visões (em aberto e finalizados) juntos;
  *   cada botão da visão mostra quantos resultados tem com a pesquisa e os filtros atuais.
+ * - Consulta em massa (dez/2026, js/ConsultaMassa): lista de pedidos no campo de pesquisa (colar uma coluna, ou separar
+ *   por vírgula/espaço) mostra só esses pedidos, pelo valor exato do Pedido ou do Pedido_Parceiro; o resumo diz quantos
+ *   não foram achados e "Buscar nos finalizados antigos" procura os que faltam.
  * - Filtros: js/FiltroMultiplo (seleção múltipla; nenhum marcado = todos). As opções de cada filtro
  *   vêm das linhas da visão atual (com pesquisa, das duas). Toda mudança chama aplicarFiltrosGlobais().
  * - Última coluna: botão "Histórico" (js/HistoricoTracking) com o Código convertido ou, se vazio,
@@ -24,6 +27,8 @@
   var POR_PAGINA = 500;
   // colunas pesquisadas pelo campo de busca
   var BUSCA = ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'];
+  // consulta em massa (lista de pedidos): valor exato nestas colunas
+  var BUSCA_LISTA = ['Pedido', 'Pedido_Parceiro'];
   // códigos e identificadores em fonte mono
   var MONO = ['Protocolo', 'Pedido', 'Autorização Postagem', 'Código convertido', 'Pedido_Parceiro'];
   var VAZIO = '__vazio__';
@@ -50,6 +55,15 @@
   // linhas consideradas: as da visão atual; com pesquisa, as das duas visões
   function noEscopo(l) { return estado.pesquisando || naVisao(l); }
   function termoBusca() { return normalizar($('buscaOut').value); }
+  // sem js/ConsultaMassa, a pesquisa continua só por parte do texto
+  function cm() {
+    return window.ConsultaMassa || { termos: function () { return null; }, ligar: function () {},
+      chave: function (v) { return String(v == null ? '' : v).trim().toUpperCase(); } };
+  }
+  function listaBusca() { return cm().termos($('buscaOut').value); }
+  function chavesLinha(v) {
+    return BUSCA_LISTA.map(indice).filter(function (i) { return i >= 0; }).map(function (i) { return cm().chave(v[i]); }).filter(Boolean);
+  }
 
   /* ---------- Carregamento ---------- */
 
@@ -80,7 +94,8 @@
     var busca = BUSCA.map(indice);
     estado.linhas = d.linhas.map(function (v, k) {
       return { v: v, finalizada: !!(d.finalizadas && d.finalizadas[k]),
-        manual: d.manuais ? d.manuais[k] : null, duplicidade: d.duplicidades ? d.duplicidades[k] : '', busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')) };
+        manual: d.manuais ? d.manuais[k] : null, duplicidade: d.duplicidades ? d.duplicidades[k] : '', busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')),
+        chaves: chavesLinha(v) };
     });
     juntarAntigos();
     estado.pesquisando = !!termoBusca();
@@ -129,7 +144,7 @@
         termo: termo, total: r.total, limite: r.limite,
         linhas: r.linhas.map(function (v) {
           return { v: v, finalizada: true, antigo: true, manual: (r.manuais || {})[chaveLinha(v)] || null, duplicidade: '',
-            busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')) };
+            busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')), chaves: chavesLinha(v) };
         })
       };
       juntarAntigos();
@@ -187,7 +202,8 @@
 
   // linha passa na pesquisa e nos filtros marcados (independente da visão)
   function criterios() {
-    var termo = termoBusca();
+    var lista = listaBusca();
+    var termo = lista ? '' : termoBusca();
     var ativos = filtros().map(function (raiz) {
       var marcados = FiltroMultiplo.selecionados(raiz);
       var conjunto = {};
@@ -196,6 +212,7 @@
     }).filter(function (f) { return !f.vazio; });
 
     return function (l) {
+      if (lista && !l.chaves.some(function (k) { return lista.conjunto[k]; })) return false;
       if (termo && l.busca.indexOf(termo) < 0) return false;
       for (var k = 0; k < ativos.length; k++) {
         if (!ativos[k].conjunto[ativos[k].valor(l)]) return false;
@@ -225,6 +242,7 @@
     if (manterLimite !== true) estado.limite = POR_PAGINA;
     estado.naOutraVisao = estado.pesquisando ? 0 : estado.visao === 'aberto' ? finalizados : abertos;
     estado.qtd = { abertos: abertos, finalizados: finalizados };
+    estado.consulta = resumoConsulta();
     desenharLinhas();
   }
   window.aplicarFiltrosGlobais = aplicar;
@@ -304,14 +322,18 @@
     $('vazioTextoOut').textContent = naOutraVisao
       ? naOutraVisao.toLocaleString('pt-BR') + ' resultado(s) na visão "' + outra + '".'
       : 'Ajuste a pesquisa ou os filtros.';
-    var descricao = estado.pesquisando
+    var descricao = estado.consulta ? ' na consulta (' + estado.qtd.abertos.toLocaleString('pt-BR') + ' em aberto, ' +
+        estado.qtd.finalizados.toLocaleString('pt-BR') + ' finalizado(s))'
+      : estado.pesquisando
       ? ' na pesquisa (' + estado.qtd.abertos.toLocaleString('pt-BR') + ' em aberto, ' +
         estado.qtd.finalizados.toLocaleString('pt-BR') + ' finalizado(s))'
       : ' ' + nomeVisao;
-    $('infoOut').textContent = achadas.toLocaleString('pt-BR') + ' protocolo(s)' + descricao +
+    $('infoOut').textContent = (estado.consulta ? textoConsulta(estado.consulta) + ' · ' : '') + achadas.toLocaleString('pt-BR') + ' protocolo(s)' + descricao +
       (achadas > visiveis.length ? ' · mostrando ' + visiveis.length.toLocaleString('pt-BR') : '') + textoAntigos() + textoBuscaAntigos();
     // botão: com pesquisa (3+ caracteres), havendo finalizados fora do painel e sem busca feita para este termo
-    $('antigosOut').hidden = !(estado.pesquisando && termoBusca().length >= 3 && totalAntigos() > 0 && !estado.antigos);
+    // consulta em massa: só se faltar algum pedido da lista
+    var podeAntigos = estado.consulta ? estado.consulta.naoEncontrados.length > 0 : termoBusca().length >= 3;
+    $('antigosOut').hidden = !(estado.pesquisando && podeAntigos && totalAntigos() > 0 && !estado.antigos);
     if (!achadas && !$('antigosOut').hidden) $('vazioTextoOut').textContent = 'Nada nos últimos ' + (estado.dias || 25) + ' dias. Use "Buscar nos finalizados antigos" para procurar nos mais antigos.';
     $('maisOut').hidden = achadas <= visiveis.length;
   }
@@ -324,6 +346,23 @@
     var total = 0;
     Object.keys(estado.fora).forEach(function (p) { if (!escolhidos.length || escolhidos.indexOf(p) >= 0) total += estado.fora[p]; });
     return total ? ' · mais ' + total.toLocaleString('pt-BR') + ' finalizado(s) há mais de ' + estado.dias + ' dias (só no total)' : '';
+  }
+
+  // consulta em massa: pedidos da lista achados no painel (e nos antigos já buscados) e os que faltam
+  function resumoConsulta() {
+    var lista = listaBusca();
+    if (!lista) return null;
+    var achados = {};
+    estado.linhas.forEach(function (l) { l.chaves.forEach(function (k) { if (lista.conjunto[k]) achados[k] = true; }); });
+    return { total: lista.termos.length, encontrados: Object.keys(achados).length,
+      naoEncontrados: lista.termos.filter(function (k) { return !achados[k]; }) };
+  }
+
+  function textoConsulta(r) {
+    var max = 10, n = r.naoEncontrados;
+    return 'Consulta de ' + r.total.toLocaleString('pt-BR') + ' pedido(s): ' + r.encontrados.toLocaleString('pt-BR') + ' encontrado(s)' +
+      (n.length ? ', ' + n.length.toLocaleString('pt-BR') + ' não encontrado(s): ' + n.slice(0, max).join(', ') +
+        (n.length > max ? ' e mais ' + (n.length - max).toLocaleString('pt-BR') : '') : '');
   }
 
   function textoBuscaAntigos() {
@@ -339,6 +378,7 @@
   var espera;
   document.addEventListener('DOMContentLoaded', function () {
     $('buscaOut').addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
+    cm().ligar($('buscaOut')); // colar uma coluna de pedidos = consulta em massa
     document.querySelectorAll('[data-vista="' + VISTA + '"] [data-visao]').forEach(function (b) {
       b.addEventListener('click', function () { trocarVisao(b.getAttribute('data-visao')); });
     });

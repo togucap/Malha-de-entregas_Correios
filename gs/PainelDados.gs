@@ -48,9 +48,9 @@ const PAINEL_DADOS = {
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
   // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
-  // 5 = config.entrega: expirado/cancelado direto para Finalizados). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 5
+  CODIGO: 6
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -275,6 +275,7 @@ function montarJsonPainel_() {
   // duplicidade: mesmo Pedido em outro protocolo já resolvido (entregue com "Sim" na Entrada_Lista, ou finalizado manualmente)
   const resolvidoPorPedido = {};
   const candidatos = [];
+  const noPainel = {}; // protocolos com linha no JSON (o conferido só vai para esses)
   if (ctx.total) {
     aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
       const s = situacaoNoPainel_(r, ctx, limite);
@@ -287,6 +288,7 @@ function montarJsonPainel_() {
       const semEntrega = ctx.iStatus >= 0 && statusFinalizado_(r[ctx.iStatus]) && !statusEntregue_(r[ctx.iStatus]);
       if (s === 'incluir') {
         linhas.push(registroBasePainel_(r, ctx, fuso));
+        if (chave) noPainel[chave] = true;
         if (!resolvido && !semEntrega && chave && pedido) candidatos.push([chave, pedido]);
       } else if (s === 'antigo') {
         fora++;
@@ -306,6 +308,20 @@ function montarJsonPainel_() {
   const atendimento = {};
   const mapaAtendimento = lerAtendimentoShopee_().mapa;
   Object.keys(mapaAtendimento).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapaAtendimento[k]); });
+
+  // conferido (coluna "Em transporte" dos kanbans; gs/EstadoManual): só dos protocolos que estão no painel
+  // EstadoManual antigo (sem lerConferidos_) ou erro na aba: painel segue sem as marcas, com aviso no registro
+  const conferido = {};
+  let mapaConferido = {};
+  try {
+    if (typeof lerConferidos_ !== 'function') throw new Error('script EstadoManual de versão antiga (sem lerConferidos_)');
+    mapaConferido = lerConferidos_().mapa;
+  } catch (e) {
+    console.warn('Painel_JSON: conferidos não lidos: ' + (e && e.message ? e.message : e));
+  }
+  Object.keys(mapaConferido).forEach(function (k) {
+    if (noPainel[k]) conferido[k] = { situacao: mapaConferido[k].situacao, por: mapaConferido[k].por, em: mapaConferido[k].em };
+  });
 
   const retorno = secaoRetornoPainel_(RETORNO_EXTENSAO, PAINEL_DADOS.COLUNAS_RETORNO, fuso);
   // Amazon: problema aqui (ex.: script Amazon/EstadoManual/RetornoExtensao faltando ou antigo) não derruba o painel inteiro
@@ -333,6 +349,7 @@ function montarJsonPainel_() {
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
     atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
     atendimentoAmazon: amazon.atendimento, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
+    conferido: conferido,       // { PROTOCOLO: { situacao, por, em } } (marca "Conferido" da coluna Em transporte)
     duplicidades: duplicidades, // { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }
     totais: { finalizadosFora: fora, finalizadosForaPorParceiro: foraPorParceiro },
     faltando: {
@@ -349,17 +366,22 @@ const BUSCA_ANTIGOS = {
   // mesmas colunas da pesquisa da tela Acompanhamento - OUT (js/TelaAcompanhamento, BUSCA)
   CAMPOS: ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'],
   LIMITE: 300,
-  MINIMO: 3
+  MINIMO: 3,
+  // consulta em massa (lista de pedidos): só Pedido e Pedido_Parceiro, valor exato
+  CAMPOS_LISTA: ['Pedido', 'Pedido_Parceiro'],
+  LIMITE_LISTA: 1000
 };
 
 /**
  * Chamada pela tela Acompanhamento - OUT (google.script.run): procura o termo (parte do texto, sem acento/
  * maiúsculas) nos finalizados que ficaram fora do Painel_JSON pelo corte de 25 dias. Só lê a base (sem trava).
+ * Lista de pedidos (consulta em massa, termosMassaPainel_): valor exato no Pedido ou no Pedido_Parceiro, até LIMITE_LISTA.
  * Devolve JSON em texto: { linhas: [registro nas colunas do painel], total, limite, manuais: { PROTOCOLO: … } }.
  */
 function painelBuscarAntigos(termo) {
   const alvo = normalizarBuscaPainel_(termo);
-  if (alvo.length < BUSCA_ANTIGOS.MINIMO) {
+  const lista = termosMassaPainel_(termo); // lista de pedidos: valor exato no Pedido ou no Pedido_Parceiro
+  if (!lista && alvo.length < BUSCA_ANTIGOS.MINIMO) {
     throw new Error('Digite pelo menos ' + BUSCA_ANTIGOS.MINIMO + ' caracteres para buscar nos finalizados antigos.');
   }
   const aba = obterAba_();
@@ -368,6 +390,13 @@ function painelBuscarAntigos(termo) {
   const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
   const campos = BUSCA_ANTIGOS.CAMPOS.map(function (c) { return COLUNAS_ACOMPANHAMENTO_OUT.indexOf(c); }).filter(function (i) { return i >= 0; });
   const iProt = COLUNAS_ACOMPANHAMENTO_OUT.indexOf('Protocolo');
+  const camposLista = BUSCA_ANTIGOS.CAMPOS_LISTA.map(function (c) { return COLUNAS_ACOMPANHAMENTO_OUT.indexOf(c); }).filter(function (i) { return i >= 0; });
+  const conjunto = {};
+  (lista || []).forEach(function (t) { conjunto[t] = true; });
+  const passa = lista
+    ? function (reg) { return camposLista.some(function (i) { return conjunto[chaveMassaPainel_(reg[i])]; }); }
+    : function (reg) { return normalizarBuscaPainel_(campos.map(function (i) { return reg[i]; }).join(' ')).indexOf(alvo) >= 0; };
+  const maximo = lista ? BUSCA_ANTIGOS.LIMITE_LISTA : BUSCA_ANTIGOS.LIMITE;
   const linhas = [];
   const manuais = {};
   let total = 0;
@@ -375,15 +404,32 @@ function painelBuscarAntigos(termo) {
     aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
       if (situacaoNoPainel_(r, ctx, limite) !== 'antigo') return;
       const reg = registroBasePainel_(r, ctx, fuso);
-      if (normalizarBuscaPainel_(campos.map(function (i) { return reg[i]; }).join(' ')).indexOf(alvo) < 0) return;
+      if (!passa(reg)) return;
       total++;
-      if (linhas.length >= BUSCA_ANTIGOS.LIMITE) return;
+      if (linhas.length >= maximo) return;
       linhas.push(reg);
       const chave = iProt >= 0 ? String(reg[iProt]).trim().toUpperCase() : '';
       if (chave && ctx.manual[chave]) manuais[chave] = publicoManual_(ctx.manual[chave]);
     });
   }
-  return JSON.stringify({ linhas: linhas, total: total, limite: BUSCA_ANTIGOS.LIMITE, manuais: manuais });
+  return JSON.stringify({ linhas: linhas, total: total, limite: maximo, manuais: manuais });
+}
+
+/**
+ * Consulta em massa (mesma regra de js/ConsultaMassa): 2 ou mais termos separados por linha, vírgula, ponto e
+ * vírgula, tabulação ou espaço, e (havendo vírgula/ponto e vírgula) ou todos com algum número. Devolve os termos
+ * (chaveMassaPainel_, sem repetir) ou null (pesquisa comum, parte do texto).
+ */
+function termosMassaPainel_(texto) {
+  const t = String(texto == null ? '' : texto);
+  const vistos = {};
+  const termos = t.split(/[\s,;]+/).map(chaveMassaPainel_).filter(function (k) { if (!k || vistos[k]) return false; vistos[k] = true; return true; });
+  if (termos.length < 2) return null;
+  return /[,;]/.test(t) || termos.every(function (k) { return /\d/.test(k); }) ? termos : null;
+}
+
+function chaveMassaPainel_(v) {
+  return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
 }
 
 // Igual à normalização da pesquisa no navegador: sem acento, minúsculas, sem espaços nas pontas

@@ -25,6 +25,12 @@
  *
  * Atendimento Amazon (dez/2026): o mesmo, pelo Pedido_Amazon da aba Retorno_Extensão_Amazon, na aba oculta
  * Atendimento_Amazon (conjunto "atendimentoAmazon"); painelAtendimentoAmazon. Os dois usam atendimentoMarketplace_.
+ *
+ * Conferido (dez/2026): marca dos cartões da coluna "Em transporte" dos kanbans (Shopee, Amazon e os próximos),
+ * pelo Protocolo, com a data em que foi conferido:
+ *   Conferidos (aba oculta)  uma linha por protocolo: Protocolo, Situação ("Conferido"), Por, Em.
+ * Marcar de novo atualiza a data; "remover" apaga a linha. Sem efeito no tracking nem no Payload_Tracking.
+ * Chega aos outros painéis pelo Registro_Alteracoes (conjunto "conferido").
  */
 
 const ESTADO_MANUAL = {
@@ -358,6 +364,95 @@ function lerAtendimentoMarketplace_(cfg) {
 
 function publicoAtendimento_(a) {
   return a ? { situacao: a.situacao, comentario: a.comentario, por: a.por, em: a.em } : null;
+}
+
+/* ---------- Conferido (coluna "Em transporte" dos kanbans) ---------- */
+
+const CONFERIDO = {
+  ABA: 'Conferidos',
+  CABECALHO: ['Protocolo', 'Situação', 'Por', 'Em'],
+  SITUACAO: 'Conferido',
+  CONJUNTO: 'conferido',  // Registro_Alteracoes
+  MAX: 1000,
+  ACOES: { conferir: 'Marcar como conferido', remover: 'Remover conferido' }
+};
+
+/**
+ * Chamada pelo painel com JSON { protocolos: [...], acao: 'conferir' | 'remover' } (seleção da coluna "Em transporte").
+ * Conferir grava (ou atualiza para agora) a data; remover apaga. Trava curta do registro; a aba é regravada em bloco.
+ * Devolve JSON { ok, msg, conferido: { PROTOCOLO: { situacao, por, em } }, removidos: [...], naoEncontrados: [...] }.
+ */
+function painelConferir(entrada) {
+  const dados = typeof entrada === 'string' ? JSON.parse(entrada) : (entrada || {});
+  const acao = dados.acao;
+  if (!CONFERIDO.ACOES[acao]) throw new Error('Ação desconhecida: ' + acao);
+  const vistos = {};
+  const protocolos = (dados.protocolos || []).map(function (v) { return String(v == null ? '' : v).trim().toUpperCase(); })
+    .filter(function (v) { if (!v || vistos[v]) return false; vistos[v] = true; return true; });
+  if (!protocolos.length) throw new Error('Nenhum protocolo selecionado.');
+  if (protocolos.length > CONFERIDO.MAX) throw new Error('Máximo de ' + CONFERIDO.MAX + ' protocolos por vez.');
+  const usuario = usuarioAtual_();
+
+  return comTravaRegistro_(30000, function () {
+    const fuso = obterAba_().getParent().getSpreadsheetTimeZone();
+    const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
+    const naBase = protocolosDaBase_(fuso);
+    const est = lerConferidos_();
+    const alteracoes = [], eventos = [], resultado = { conferido: {}, removidos: [], naoEncontrados: [] };
+    protocolos.forEach(function (k) {
+      if (acao === 'conferir') {
+        if (!(k in naBase)) { resultado.naoEncontrados.push(k); return; }
+        const reg = { situacao: CONFERIDO.SITUACAO, por: usuario, em: quando };
+        est.mapa[k] = reg;
+        resultado.conferido[k] = reg;
+        alteracoes.push([CONFERIDO.CONJUNTO, 'gravar', k, reg]);
+      } else {
+        if (!est.mapa[k]) return;
+        delete est.mapa[k];
+        resultado.removidos.push(k);
+        alteracoes.push([CONFERIDO.CONJUNTO, 'remover', k, null]);
+      }
+      eventos.push([k, naBase[k] || '', CONFERIDO.ACOES[acao], usuario, 'painel', '']);
+    });
+    if (alteracoes.length) gravarConferidos_(est.aba, est.mapa);
+    registrarEventos_(eventos);
+    if (alteracoes.length) registrarAlteracoes_(alteracoes, 'painel');
+    const n = acao === 'conferir' ? Object.keys(resultado.conferido).length : resultado.removidos.length;
+    resultado.ok = true;
+    resultado.msg = (acao === 'conferir'
+      ? n + ' protocolo(s) marcado(s) como conferido(s) em ' + quando.slice(0, 10) + '.'
+      : 'Conferido removido de ' + n + ' protocolo(s).') +
+      (resultado.naoEncontrados.length ? ' ' + resultado.naoEncontrados.length + ' não encontrado(s) na planilha.' : '');
+    return JSON.stringify(resultado);
+  });
+}
+
+// { aba, mapa: { PROTOCOLO: { situacao, por, em (texto dd/MM/yyyy HH:mm) } } }
+function lerConferidos_() {
+  const aba = obterAbaPainel_(CONFERIDO.ABA, CONFERIDO.CABECALHO);
+  const mapa = {};
+  const total = aba.getLastRow() - 1;
+  if (total > 0) {
+    const fuso = aba.getParent().getSpreadsheetTimeZone();
+    aba.getRange(2, 1, total, 4).getValues().forEach(function (r) {
+      const chave = String(r[0] == null ? '' : r[0]).trim().toUpperCase();
+      if (!chave) return;
+      const em = Object.prototype.toString.call(r[3]) === '[object Date]' ? Utilities.formatDate(r[3], fuso, 'dd/MM/yyyy HH:mm') : String(r[3] || '');
+      mapa[chave] = { situacao: String(r[1] || CONFERIDO.SITUACAO), por: String(r[2] || ESTADO_MANUAL.SEM_USUARIO), em: em };
+    });
+  }
+  return { aba: aba, mapa: mapa };
+}
+
+// regrava a aba inteira (uma linha por protocolo) e limpa as linhas que sobraram
+function gravarConferidos_(aba, mapa) {
+  const linhas = Object.keys(mapa).map(function (k) { return [k, mapa[k].situacao, mapa[k].por, mapa[k].em]; });
+  const antes = Math.max(aba.getLastRow() - 1, 0);
+  if (linhas.length) {
+    garantirLinhas_(aba, linhas.length + 1);
+    aba.getRange(2, 1, linhas.length, 4).setValues(linhas); // aba em texto puro
+  }
+  if (antes > linhas.length) aba.getRange(linhas.length + 2, 1, antes - linhas.length, 4).clearContent();
 }
 
 // Linha da base com o protocolo: { linha, pedido } ou null
