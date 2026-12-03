@@ -1,5 +1,6 @@
 /**
- * Aba "Retorno_Extensão": abastecida com o arquivo JSON "Retorno_Extensao_Shopee" do Drive
+ * Aba "Retorno_Extensão_Shopee" (até dez/2026 "Retorno_Extensão"; o nome antigo ainda é aceito enquanto a aba
+ * não for renomeada): abastecida com o arquivo JSON "Retorno_Extensao_Shopee" do Drive
  * (gerado pela extensão de retornos da Shopee). Para cada pedido grava Pedido_Shopee, situacao, prazo, origem,
  * statusSolicitacao, contestacao, link, DataProtocoloAbertura e statusTracking.
  *
@@ -11,21 +12,23 @@
  *
  * As linhas são regravadas a cada importação (o arquivo é a fonte; pedido que sai do arquivo sai da aba).
  * Colunas que não vêm do arquivo (ex.: "Pedido", preenchida pelo cruzamento de CruzamentoShopee.gs) são
- * mantidas: o valor acompanha o Pedido_Shopee da linha. A ordem das colunas na aba é preservada.
+ * mantidas: o valor acompanha o Pedido_Shopee (ou Pedido_Amazon) da linha. A ordem das colunas na aba é preservada.
  * Entradas: menu Correios › "Importar Retorno_Extensão (Shopee)", dentro da cadeia (logo após a
  * importação dos protocolos) e importarRetornoExtensao() para acionador/editor.
  *
  * Amazon (dez/2026): o mesmo motor (importarRetornoExtensao_(cfg)) com RETORNO_EXTENSAO_AMAZON — arquivo
  * "Retorno_Extensão_Amazon" (com ou sem acento/".json") → aba "Retorno_Extensão_Amazon" com Pedido_Amazon,
- * noPayloadTracking, linkAmazon e statusDevolucao. Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
+ * noPayloadTracking, linkAmazon e statusDevolucao (+ "Pedido", do cruzamento manual com o Anymarket).
+ * Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
  */
 
 const RETORNO_EXTENSAO = {
-  nome: 'Retorno_Extensão',                   // nas mensagens
+  nome: 'Retorno_Extensão_Shopee',            // nas mensagens
   pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', // drive compartilhado (a mesma do Consolidado_Anymarket_OUT)
   arquivo: 'Retorno_Extensao_Shopee',         // achado com ou sem ".json"
-  aba: 'Retorno_Extensão',                    // localizada sem diferenciar acento/maiúsculas; criada se não existir
-  cancelaCruzamentoShopee: true,              // as linhas mudam de posição: o cruzamento do "Pedido" pela metade não vale mais
+  aba: 'Retorno_Extensão_Shopee',             // localizada sem diferenciar acento/maiúsculas; criada se não existir
+  abaAntiga: 'Retorno_Extensão',              // nome até dez/2026: usado enquanto a aba não for renomeada
+  cruzamentoPedido: 'shopee',                 // as linhas mudam de posição: o cruzamento do "Pedido" pela metade não vale mais
   // campo do JSON -> título da coluna na aba (a primeira é a chave da linha)
   colunas: [
     { campo: 'pedido', titulo: 'Pedido_Shopee', tituloAntigo: 'pedido' }, // "pedido" = título até nov/2026
@@ -47,6 +50,7 @@ const RETORNO_EXTENSAO_AMAZON = {
   pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe',
   arquivo: ['Retorno_Extensão_Amazon', 'Retorno_Extensao_Amazon'], // o primeiro que existir (com ou sem ".json")
   aba: 'Retorno_Extensão_Amazon',
+  cruzamentoPedido: 'amazon', // cruzamento do "Pedido" com o Anymarket (CruzamentoShopee.gs)
   colunas: [
     { campo: 'Pedido_Amazon', titulo: 'Pedido_Amazon' }, // sem o campo no registro, usa a chave do objeto "pedidos"
     { campo: 'noPayloadTracking', titulo: 'noPayloadTracking' }, // "Encontrado" / "Não encontrado" no Payload_Tracking
@@ -151,7 +155,7 @@ function importarRetornoExtensao_(configuracao) {
       '. As linhas são regravadas a cada importação; colunas que não vêm do arquivo acompanham o ' + cfg.colunas[0].titulo + '.');
 
     // as linhas mudaram de posição: um cruzamento do "Pedido" pela metade não vale mais
-    const cancelado = cfg.cancelaCruzamentoShopee ? cancelarCruzamentoShopee_() : false;
+    const cancelado = cfg.cruzamentoPedido ? cancelarCruzamentoPedido_(cfg.cruzamentoPedido) : false;
     const nomesExtras = extras.map(function (i) { return cabecalho[i]; }).filter(String);
     // diagnóstico: campos que vieram vazios no próprio arquivo (ex.: pedido que a extensão ainda não completou)
     const vazios = cfg.colunas.filter(function (c) { return c.contarVazios; }).map(function (c) {
@@ -206,15 +210,27 @@ function lerRetornoExtensao_(aba, configuracao) {
   return { cabecalho: cabecalho, linhas: linhas };
 }
 
-// Aba pelo nome sem diferenciar acentos/maiúsculas ("Retorno_Extensão" = "retorno_extensao"); cria se faltar
+// Aba pelo nome sem diferenciar acentos/maiúsculas ("Retorno_Extensão_Shopee" = "retorno_extensao_shopee");
+// sem ela, a de nome antigo (cfg.abaAntiga, ainda não renomeada); cria com o nome novo se faltar
 // cfg: RETORNO_EXTENSAO (padrão) ou RETORNO_EXTENSAO_AMAZON
 function obterAbaRetornoExtensao_(naoCriar, configuracao) {
   const cfg = configuracao || RETORNO_EXTENSAO;
   const ss = CONFIG.PLANILHA.ID ? SpreadsheetApp.openById(CONFIG.PLANILHA.ID) : SpreadsheetApp.getActiveSpreadsheet();
-  const alvo = normalizarTexto_(cfg.aba);
-  const existente = ss.getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0];
-  if (existente || naoCriar) return existente || null;
+  const abas = ss.getSheets();
+  const achar = function (nome) {
+    const alvo = normalizarTexto_(nome);
+    return abas.filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0] || null;
+  };
+  const existente = achar(cfg.aba) || (cfg.abaAntiga ? achar(cfg.abaAntiga) : null);
+  if (existente || naoCriar) return existente;
   return ss.insertSheet(cfg.aba);
+}
+
+// A aba editada (nome normalizado) é a aba de retorno de cfg? (nome novo ou, enquanto não renomeada, o antigo)
+function ehAbaRetorno_(cfg, nomeNormalizado) {
+  if (nomeNormalizado !== normalizarTexto_(cfg.aba) && !(cfg.abaAntiga && nomeNormalizado === normalizarTexto_(cfg.abaAntiga))) return false;
+  const aba = obterAbaRetornoExtensao_(true, cfg);
+  return !!aba && normalizarTexto_(aba.getName()) === nomeNormalizado;
 }
 
 // Arquivo do JSON: cfg.arquivo pode ser um nome ou uma lista de nomes (vale o primeiro que existir)

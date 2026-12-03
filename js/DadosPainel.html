@@ -5,7 +5,7 @@
  * - A cada 30 s, com a aba visível (e no botão Atualizar das telas): painelDadosSincronizar(versão, último nº)
  *   -> nada / só as alterações do Registro_Alteracoes / JSON novo inteiro.
  * - O JSON chega comprimido (gzip em base64) e é aberto com DecompressionStream; sem ele, o servidor manda o texto.
- * - Alterações: "gravar" substitui a linha pela chave (Protocolo na base, Pedido_Shopee na Retorno_Extensão),
+ * - Alterações: "gravar" substitui a linha pela chave (Protocolo na base, Pedido_Shopee na Retorno_Extensão_Shopee),
  *   "remover" tira; linha nova entra no fim.
  * - Situação manual (gs/EstadoManual): mapa Protocolo -> { situacao, por, em }, atualizado pelo registro
  *   (conjunto "manual"); finalizado manualmente conta como finalizado. Duplicidades vêm prontas do servidor.
@@ -18,7 +18,7 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 2; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 3; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
@@ -247,6 +247,11 @@
 
   /* ---------- Formato de cada tela ---------- */
 
+  // coluna que falta numa aba de retorno; "Pedido" vem do cruzamento manual com o Anymarket: diz como preencher
+  function faltandoRetorno(aba, coluna) {
+    return aba + ': ' + coluna + (coluna === 'Pedido' ? ' (menu Correios › "Cruzar ' + aba + ' com Anymarket (Pedido)")' : '');
+  }
+
   // Mesmo formato de antes: { colunas, rotulos, linhas, finalizadas, faltando, atualizadoEm } + totais dos antigos
   function telaAcompanhamento() {
     var d = st.dados, cols = d.base.colunas, iStatus = cols.indexOf('Status tracking'), iProt = cols.indexOf('Protocolo');
@@ -302,7 +307,7 @@
     // pré-filtro da coluna Pendente: atendimento já encerrado na Shopee (só aparece com o switch "Finalizados atendimento")
     var encerrados = {};
     (cfg.pendente.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
-    // toda linha da Retorno_Extensão por Pedido_Shopee e por Pedido (a primeira): cruzamento com os cartões "Em transporte"
+    // toda linha da Retorno_Extensão_Shopee por Pedido_Shopee e por Pedido (a primeira): cruzamento com os cartões "Em transporte"
     var retPorShopee = {}, retPorPedido = {};
     Array.from(st.retorno.values()).forEach(function (r) {
       var l = { shopee: v(r, ir, 'Pedido_Shopee'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'situacao'), prazo: v(r, ir, 'prazo'),
@@ -330,7 +335,7 @@
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
-      // "Em transporte": prazo, contestação e abertura do protocolo da Retorno_Extensão
+      // "Em transporte": prazo, contestação e abertura do protocolo da Retorno_Extensão_Shopee
       // (Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido)
       if (coluna === 'transporte') {
         var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
@@ -352,17 +357,17 @@
       cartoes: cartoes,
       foraDoQuadro: foraDoQuadro,
       faltando: d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; })
-        .concat(d.faltando.retorno.map(function (c) { return 'Retorno_Extensão: ' + c; }))
+        .concat(d.faltando.retorno.map(function (c) { return faltandoRetorno('Retorno_Extensão_Shopee', c); }))
         // dados do painel gerados por um PainelDados antigo (sem a coluna): avisa como resolver
         .concat(d.retorno.existe && ir.DataProtocoloAbertura == null
-          ? ['Retorno_Extensão: DataProtocoloAbertura (os dados do painel são de uma versão antiga: substitua o script PainelDados e rode "Regerar dados do painel")'] : []),
+          ? ['Retorno_Extensão_Shopee: DataProtocoloAbertura (os dados do painel são de uma versão antiga: substitua o script PainelDados e rode "Regerar dados do painel")'] : []),
       abaRetorno: d.retorno.existe,
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados
     };
   }
 
-  // Vista Amazon (dez/2026; regras provisórias de gs/Amazon em config.amazon). Mesmo formato de telaShopee():
+  // Vista Amazon (dez/2026; regras de gs/Amazon em config.amazon). Mesmo formato de telaShopee():
   // cartão "retorno" com statusSolicitacao = statusDevolucao, situacao = noPayloadTracking, link = linkAmazon.
   function telaAmazon() {
     var d = st.dados, cfgGeral = d.config, cfg = cfgGeral.amazon || null;
@@ -386,12 +391,14 @@
       return l ? { status: l.status, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao,
         codigo: l.convertido || l.autorizacao, autorizacao: l.autorizacao, protocolo: l.protocolo, pedido: l.pedido } : null;
     };
-    // linha da base por Pedido_Parceiro: a de Data Ocorrencia mais recente (empate: a última)
-    var porParceiro = {};
+    // linhas da base por Pedido_Parceiro e por Pedido: a de Data Ocorrencia mais recente (empate: a última)
+    var porParceiro = {}, porPedido = {};
     base.forEach(function (l) {
       l.ordem = ms(l.dataOcorrencia);
-      var k = chave(l.pedidoParceiro);
-      if (k && (!porParceiro[k] || l.ordem >= porParceiro[k].ordem)) porParceiro[k] = l;
+      [[porParceiro, l.pedidoParceiro], [porPedido, l.pedido]].forEach(function (p) {
+        var k = chave(p[1]);
+        if (k && (!p[0][k] || l.ordem >= p[0][k].ordem)) p[0][k] = l;
+      });
     });
 
     var cartoes = [], foraDoQuadro = 0;
@@ -399,18 +406,21 @@
     var exigidos = Object.keys(regra.campos || {});
     var encerrados = {};
     (regra.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
-    var retPorAmazon = {};
+    // toda linha da Retorno_Extensão_Amazon por Pedido_Amazon e por Pedido (a primeira): cruzamento com "Em transporte"
+    var retPorAmazon = {}, retPorPedido = {};
     Array.from(st.retornoAmazon ? st.retornoAmazon.values() : []).forEach(function (r) {
-      var l = { amazon: v(r, ir, 'Pedido_Amazon'), situacao: v(r, ir, 'noPayloadTracking'), link: v(r, ir, 'linkAmazon'),
+      var l = { amazon: v(r, ir, 'Pedido_Amazon'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'noPayloadTracking'), link: v(r, ir, 'linkAmazon'),
         statusSolicitacao: v(r, ir, 'statusDevolucao') };
       if (!l.amazon) return;
       if (!retPorAmazon[chave(l.amazon)]) retPorAmazon[chave(l.amazon)] = l;
+      if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
       var naRegra = exigidos.length > 0 && exigidos.every(function (c) { return norm(v(r, ir, c)) === norm(regra.campos[c]); });
       if (!naRegra) { foraDoQuadro++; return; }
-      var b = porParceiro[chave(l.amazon)] || null;
+      // tracking: linha da base com Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido (do cruzamento com o Anymarket)
+      var b = porParceiro[chave(l.amazon)] || porPedido[chave(l.pedido)] || null;
       var atendimento = st.atendimentoAmazon ? st.atendimentoAmazon.get(chave(l.amazon)) || null : null;
       cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.amazon,
-        pedido: b ? b.pedido : '', pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, link: l.link,
+        pedido: l.pedido || (b ? b.pedido : ''), pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, link: l.link,
         tracking: tracking(b), atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
 
@@ -422,9 +432,10 @@
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
-      // "Em transporte": status da devolução da Retorno_Extensão_Amazon (Pedido_Parceiro = Pedido_Amazon)
+      // "Em transporte": status da devolução da Retorno_Extensão_Amazon
+      // (Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido)
       if (coluna === 'transporte') {
-        var ret = retPorAmazon[chave(l.pedidoParceiro)] || null;
+        var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; }
       }
       cartoes.push(cartao);
@@ -450,7 +461,7 @@
               : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
               : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
               : '; regeneração automática: ' + st.formato.msg) + ')']
-          : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return 'Retorno_Extensão_Amazon: ' + c; }) : [])),
+          : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return faltandoRetorno('Retorno_Extensão_Amazon', c); }) : [])),
       abaRetorno: faltaServidor || secao.existe,
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados

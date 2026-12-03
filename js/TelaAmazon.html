@@ -1,13 +1,14 @@
 <script>
 /*
  * Vista "Amazon" (dez/2026): quadro kanban, cópia estrutural da vista Shopee (js/TelaShopee). Dados de js/DadosPainel
- * (telaAmazon: Painel_JSON seção retornoAmazon + base; regras provisórias de gs/Amazon, em config.amazon).
- * - Pendente de atendimento: cartões da aba Retorno_Extensão_Amazon (título Pedido_Amazon; chip statusDevolucao;
- *   Pedido e tracking da linha da base com Pedido_Parceiro = Pedido_Amazon). Tick no canto do cartão como na Shopee
+ * (telaAmazon: Painel_JSON seção retornoAmazon + base; regras de gs/Amazon, em config.amazon).
+ * - Pendente de atendimento: cartões da aba Retorno_Extensão_Amazon com noPayloadTracking "Não encontrado" (título
+ *   Pedido_Amazon; chip statusDevolucao; Pedido do cruzamento com o Anymarket; tracking da linha da base com
+ *   Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido). Tick no canto do cartão como na Shopee
  *   (DadosPainel.acaoAtendimento(…, 'amazon') → aba Atendimento_Amazon); switches "Finalizados atendimento"
  *   (statusDevolucao em REGRA_PENDENTE_AMAZON.finalizadosAtendimento) e "Finalizados do Pendente".
  * - Em transporte, Entregue e Finalizados: cartões da aba base com Parceiro_Nome = Amazon (mesma regra da Shopee).
- *   "Em transporte" com linha na Retorno_Extensão_Amazon mostra o statusDevolucao.
+ *   "Em transporte" com linha na Retorno_Extensão_Amazon (Pedido_Amazon ou Pedido) mostra o statusDevolucao.
  * - Filtros FiltroMultiplo: Status tracking, Status da devolução (statusSolicitacao), Possível duplicidade,
  *   Entrada_Lista, Assistência técnica (cascata, como na Shopee). Mudança chama aplicarFiltrosAmazon.
  * - Janela do cartão: link "Abrir na Amazon" (linkAmazon; só https://sellercentral.amazon.com[.br]/).

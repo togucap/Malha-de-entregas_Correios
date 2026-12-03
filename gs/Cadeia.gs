@@ -1,5 +1,5 @@
 /**
- * Cadeia de atualização: importa os protocolos (e a aba Retorno_Extensão) e, em seguida, dispara sozinha
+ * Cadeia de atualização: importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon) e, em seguida, dispara sozinha
  *   1) relatórios do Drive (cruzamentos) -> 2) tracking -> 3) Payload_Tracking (gerado no fim do tracking).
  * Cada etapa roda nas suas próprias execuções (com as continuações automáticas de sempre); quando
  * uma termina, chama avancarCadeia_() e a próxima começa ~1 min depois (gatilho continuarCadeia).
@@ -39,7 +39,7 @@ function executarCadeiaCompleta(e) {
     gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg });
     return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia parou (relatórios e tracking não foram iniciados).';
   }
-  // abas Retorno_Extensão (Shopee) e Retorno_Extensão_Amazon (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
+  // abas Retorno_Extensão_Shopee e Retorno_Extensão_Amazon (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
   const ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
   const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
   const alertas = [ret, retAmazon].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });

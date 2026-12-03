@@ -362,7 +362,7 @@ function salvarEstadoCruzamentos_(estado) {
 function limparEstadoCruzamentos_() {
   const props = PropertiesService.getScriptProperties();
   props.deleteProperty(CRUZ_ESTADO_PROP);
-  // só os mapas dos itens de CRUZAMENTOS (o cruzamento manual da aba Retorno_Extensão tem os seus)
+  // só os mapas dos itens de CRUZAMENTOS (os cruzamentos manuais do Pedido das abas Retorno_Extensão_Shopee/Amazon têm os seus)
   const prefixos = CRUZAMENTOS.map(function (c) { return CRUZ_BITS_PREFIXO + c.id + '_'; });
   Object.keys(props.getProperties()).forEach(function (k) {
     if (prefixos.some(function (p) { return k.indexOf(p) === 0; })) props.deleteProperty(k);

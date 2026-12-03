@@ -25,7 +25,8 @@ function onOpen() {
     .addItem('Cruzar com relatórios do Drive', 'menuCruzarRelatorios')
     .addItem('Importar Retorno_Extensão (Shopee)', 'menuImportarRetornoExtensao')
     .addItem('Importar Retorno_Extensão (Amazon)', 'menuImportarRetornoExtensaoAmazon')
-    .addItem('Cruzar Retorno_Extensão com Anymarket (Pedido)', 'menuCruzarPedidoShopee')
+    .addItem('Cruzar Retorno_Extensão_Shopee com Anymarket (Pedido)', 'menuCruzarPedidoShopee')
+    .addItem('Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)', 'menuCruzarPedidoAmazon')
     .addItem('Gerar Payload_Tracking (JSON)', 'menuGerarPayloadTracking')
     .addItem('Regerar dados do painel', 'menuRegerarPainelDados')
     .addSeparator()
@@ -58,7 +59,7 @@ function menuCancelarContinuacao() {
   try {
     encerrarCiclo_();
     limparEstadoCruzamentos_();
-    limparCruzamentoShopee_();
+    limparCruzamentoShopee_(); // cruzamentos do Pedido (Shopee e Amazon)
     cancelarCadeia_();
   } finally {
     lock.releaseLock();

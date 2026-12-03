@@ -1,14 +1,17 @@
 /**
- * Cruzamento manual da aba "Retorno_Extensão" com o relatório Consolidado_Anymarket_OUT do Drive:
- * Pedido_Shopee (pedido da Shopee) × parceiro_pedido -> grava pedido_codigo na coluna "Pedido"
- * (criada se não existir, como texto). Por enquanto só pelo menu Correios › "Cruzar Retorno_Extensão
- * com Anymarket (Pedido)"; não faz parte da cadeia.
+ * Cruzamento manual do "Pedido" das abas de retorno das extensões com o relatório Consolidado_Anymarket_OUT do Drive
+ * (o nome do arquivo ficou "CruzamentoShopee" porque começou só com a Shopee; dez/2026: também a Amazon):
+ *   - Shopee: aba Retorno_Extensão_Shopee, Pedido_Shopee × parceiro_pedido -> pedido_codigo na coluna "Pedido";
+ *   - Amazon: aba Retorno_Extensão_Amazon, Pedido_Amazon × parceiro_pedido -> pedido_codigo na coluna "Pedido".
+ * A coluna "Pedido" é criada se não existir, como texto. Por enquanto só pelo menu Correios › "Cruzar
+ * Retorno_Extensão_Shopee com Anymarket (Pedido)" / "Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)";
+ * não faz parte da cadeia.
  *
  * Usa o mesmo motor dos cruzamentos da base (executarEtapaCruzamento_): primeiro valor preenchido do
- * relatório para cada Pedido_Shopee; sem correspondência, a célula fica como estava. O CSV é lido em
- * partes; se o tempo acabar, a posição fica em CRUZ_SHOPEE_ESTADO e o gatilho de uso único
- * continuarCruzamentoShopee segue em ~1 min (com gatilho de segurança, como nos demais).
- * A importação da aba Retorno_Extensão e "Cancelar continuação automática" cancelam uma rodada em andamento.
+ * relatório para cada pedido; sem correspondência, a célula fica como estava. O CSV é lido em partes; se o
+ * tempo acabar, a posição fica em CRUZ_SHOPEE_ESTADO / CRUZ_AMAZON_ESTADO e o gatilho de uso único
+ * continuarCruzamentoShopee / continuarCruzamentoAmazon segue em ~1 min (com gatilho de segurança, como nos demais).
+ * A importação da aba de retorno e "Cancelar continuação automática" cancelam uma rodada em andamento.
  */
 
 const CRUZAMENTO_SHOPEE = {
@@ -21,119 +24,156 @@ const CRUZAMENTO_SHOPEE = {
   chaveRelatorio: 'parceiro_pedido',
   colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
 };
-const CRUZ_SHOPEE_ESTADO_PROP = 'CRUZ_SHOPEE_ESTADO';
-const FUNCAO_CONTINUAR_CRUZ_SHOPEE = 'continuarCruzamentoShopee';
 
-function menuCruzarPedidoShopee() {
+const CRUZAMENTO_AMAZON = {
+  id: 'pedidoAmazon', // CRUZ_BITS_pedidoAmazon_*
+  rotulo: 'Pedido Amazon',
+  pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe',
+  arquivo: 'Consolidado_Anymarket_OUT',
+  aba: '',
+  chaveBase: 'Pedido_Amazon',
+  chaveRelatorio: 'parceiro_pedido',
+  colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
+};
+
+// marketplace -> cruzamento, estado e gatilho de continuação (a config da aba é escolhida em retornoDoCruzamento_)
+const CRUZ_PEDIDO = {
+  shopee: { nome: 'Shopee', cruzamento: CRUZAMENTO_SHOPEE, estadoProp: 'CRUZ_SHOPEE_ESTADO', funcao: 'continuarCruzamentoShopee' },
+  amazon: { nome: 'Amazon', cruzamento: CRUZAMENTO_AMAZON, estadoProp: 'CRUZ_AMAZON_ESTADO', funcao: 'continuarCruzamentoAmazon' }
+};
+
+function menuCruzarPedidoShopee() { menuCruzarPedido_('shopee'); }
+function menuCruzarPedidoAmazon() { menuCruzarPedido_('amazon'); }
+
+// Para o editor
+function cruzarPedidoShopee() { return iniciarCruzamentoPedido_('shopee'); }
+function cruzarPedidoAmazon() { return iniciarCruzamentoPedido_('amazon'); }
+
+// Gatilhos de uso único (continuação ou segurança)
+function continuarCruzamentoShopee(e) { continuarCruzamentoPedido_('shopee', e); }
+function continuarCruzamentoAmazon(e) { continuarCruzamentoPedido_('amazon', e); }
+
+// Aba de retorno do marketplace (config de RetornoExtensao.gs; lida aqui dentro, nunca no nível superior)
+function retornoDoCruzamento_(mk) {
+  return mk === 'amazon' ? RETORNO_EXTENSAO_AMAZON : RETORNO_EXTENSAO;
+}
+
+function menuCruzarPedido_(mk) {
   const ss = SpreadsheetApp.getActive();
-  ss.toast('Cruzando a aba Retorno_Extensão com o Consolidado_Anymarket_OUT...', 'Correios', 10);
+  ss.toast('Cruzando a aba ' + retornoDoCruzamento_(mk).nome + ' com o Consolidado_Anymarket_OUT...', 'Correios', 10);
   try {
-    ss.toast(iniciarCruzamentoShopee_(), 'Correios', 60);
+    ss.toast(iniciarCruzamentoPedido_(mk), 'Correios', 60);
   } catch (e) {
     ss.toast(mensagemErro_(e), 'Correios – erro', 60);
   }
 }
 
-// Para o editor
-function cruzarPedidoShopee() {
-  return iniciarCruzamentoShopee_();
-}
-
-function iniciarCruzamentoShopee_() {
+function iniciarCruzamentoPedido_(mk) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
-    limparCruzamentoShopee_();
-    return executarCruzamentoShopee_({ csv: null, semAvanco: 0 });
+    limparCruzamentoPedido_(mk);
+    return executarCruzamentoPedido_(mk, { csv: null, semAvanco: 0 });
   } finally {
-    regerarPainelDadosSeguro_('cruzamento do Pedido (Shopee)'); // coluna Pedido da Retorno_Extensão
+    regerarPainelDadosSeguro_('cruzamento do Pedido (' + CRUZ_PEDIDO[mk].nome + ')'); // coluna Pedido da aba de retorno
     lock.releaseLock();
   }
 }
 
-// Gatilho de uso único (continuação ou segurança)
-function continuarCruzamentoShopee(e) {
-  removerGatilhos_(FUNCAO_CONTINUAR_CRUZ_SHOPEE, e && e.triggerUid);
+function continuarCruzamentoPedido_(mk, e) {
+  const m = CRUZ_PEDIDO[mk];
+  removerGatilhos_(m.funcao, e && e.triggerUid);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) { // outra execução em andamento: tenta de novo depois
-    agendarGatilho_(FUNCAO_CONTINUAR_CRUZ_SHOPEE, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
+    agendarGatilho_(m.funcao, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
     return;
   }
   try {
-    const texto = PropertiesService.getScriptProperties().getProperty(CRUZ_SHOPEE_ESTADO_PROP);
+    const texto = PropertiesService.getScriptProperties().getProperty(m.estadoProp);
     if (!texto) return;
-    console.log(executarCruzamentoShopee_(JSON.parse(texto)));
-    regerarPainelDadosSeguro_('cruzamento do Pedido (Shopee)');
+    console.log(executarCruzamentoPedido_(mk, JSON.parse(texto)));
+    regerarPainelDadosSeguro_('cruzamento do Pedido (' + m.nome + ')');
   } finally {
     lock.releaseLock();
   }
 }
 
 /** estado = { csv: retomada do CSV ou null, semAvanco, linhas: última linha da aba no início }. */
-function executarCruzamentoShopee_(estado) {
+function executarCruzamentoPedido_(mk, estado) {
   const cfg = CONFIG.PLANILHA;
-  const c = CRUZAMENTO_SHOPEE;
-  const aba = obterAbaRetornoExtensao_(true);
+  const m = CRUZ_PEDIDO[mk];
+  const c = m.cruzamento;
+  const ret = retornoDoCruzamento_(mk);
+  const rotulo = 'Pedido (' + m.nome + ')';
+  const aba = obterAbaRetornoExtensao_(true, ret);
   const fim = function (msg, erro) {
-    limparCruzamentoShopee_();
-    if (aba) registrarCruzamentoShopee_(aba, msg);
+    limparCruzamentoPedido_(mk);
+    if (aba) registrarCruzamentoPedido_(aba, c, msg);
     (erro ? console.warn : console.log)(msg);
     return msg;
   };
-  if (!aba) return fim('Pedido (Shopee): aba "' + RETORNO_EXTENSAO.aba + '" não encontrada; importe o Retorno_Extensão primeiro.', true);
+  if (!aba) return fim(rotulo + ': aba "' + ret.aba + '" não encontrada; importe a ' + ret.nome + ' primeiro.', true);
 
   estado.semAvanco = (estado.semAvanco || 0) + 1;
   if (estado.semAvanco > cfg.MAX_FALHAS) {
-    return fim('Pedido (Shopee): interrompido após ' + cfg.MAX_FALHAS + ' execuções seguidas sem avanço. Rode de novo pelo menu.', true);
+    return fim(rotulo + ': interrompido após ' + cfg.MAX_FALHAS + ' execuções seguidas sem avanço. Rode de novo pelo menu.', true);
   }
   // as posições das linhas são guardadas entre as partes: se a aba mudou, a rodada não vale mais
   if (estado.csv && estado.linhas !== aba.getLastRow()) {
-    return fim('Pedido (Shopee): a aba Retorno_Extensão mudou durante o cruzamento; rode de novo pelo menu.', true);
+    return fim(rotulo + ': a aba ' + aba.getName() + ' mudou durante o cruzamento; rode de novo pelo menu.', true);
   }
   estado.linhas = aba.getLastRow();
   // rede de segurança: se o Apps Script encerrar esta execução à força, retoma do último ponto salvo
-  salvarEstadoCruzamentoShopee_(estado);
-  agendarGatilho_(FUNCAO_CONTINUAR_CRUZ_SHOPEE, cfg.ESPERA_SEGURANCA_MS);
+  salvarEstadoCruzamentoPedido_(mk, estado);
+  agendarGatilho_(m.funcao, cfg.ESPERA_SEGURANCA_MS);
 
   let r;
   try {
     r = executarEtapaCruzamento_(aba, c, Date.now() + cfg.TEMPO_MAXIMO_MS, estado.csv);
   } catch (e) {
-    return fim('Pedido (Shopee): ERRO – ' + mensagemErro_(e), true);
+    return fim(rotulo + ': ERRO – ' + mensagemErro_(e), true);
   }
   if (!r.concluida) {
     estado.csv = r.retomada;
     estado.semAvanco = 0;
-    salvarEstadoCruzamentoShopee_(estado);
-    agendarGatilho_(FUNCAO_CONTINUAR_CRUZ_SHOPEE, cfg.ESPERA_CONTINUACAO_MS);
-    return 'Pedido (Shopee): ' + r.progresso + '% do ' + c.arquivo + ' lido. Continua sozinho em ~1 min; o resultado fica na nota do cabeçalho "' + c.colunas[0].base + '".';
+    salvarEstadoCruzamentoPedido_(mk, estado);
+    agendarGatilho_(m.funcao, cfg.ESPERA_CONTINUACAO_MS);
+    return rotulo + ': ' + r.progresso + '% do ' + c.arquivo + ' lido. Continua sozinho em ~1 min; o resultado fica na nota do cabeçalho "' + c.colunas[0].base + '".';
   }
-  return fim('Pedido (Shopee): ' + r.msg);
+  return fim(rotulo + ': ' + r.msg);
 }
 
-function salvarEstadoCruzamentoShopee_(estado) {
-  PropertiesService.getScriptProperties().setProperty(CRUZ_SHOPEE_ESTADO_PROP, JSON.stringify(estado));
+function salvarEstadoCruzamentoPedido_(mk, estado) {
+  PropertiesService.getScriptProperties().setProperty(CRUZ_PEDIDO[mk].estadoProp, JSON.stringify(estado));
 }
 
 // Fim, erro ou cancelamento: apaga estado, mapas de bits e gatilho pendente
+function limparCruzamentoPedido_(mk) {
+  const m = CRUZ_PEDIDO[mk];
+  PropertiesService.getScriptProperties().deleteProperty(m.estadoProp);
+  apagarBits_(m.cruzamento.id);
+  removerGatilhos_(m.funcao);
+}
+
+// "Cancelar continuação automática": os dois marketplaces
 function limparCruzamentoShopee_() {
-  PropertiesService.getScriptProperties().deleteProperty(CRUZ_SHOPEE_ESTADO_PROP);
-  apagarBits_(CRUZAMENTO_SHOPEE.id);
-  removerGatilhos_(FUNCAO_CONTINUAR_CRUZ_SHOPEE);
+  Object.keys(CRUZ_PEDIDO).forEach(limparCruzamentoPedido_);
 }
 
 // Cancela uma rodada em andamento; devolve true se havia uma
-function cancelarCruzamentoShopee_() {
-  const havia = !!PropertiesService.getScriptProperties().getProperty(CRUZ_SHOPEE_ESTADO_PROP);
-  if (havia) limparCruzamentoShopee_();
+function cancelarCruzamentoPedido_(mk) {
+  const havia = !!PropertiesService.getScriptProperties().getProperty(CRUZ_PEDIDO[mk].estadoProp);
+  if (havia) limparCruzamentoPedido_(mk);
   return havia;
 }
 
-// Resultado como nota no cabeçalho da coluna "Pedido" (a nota de Pedido_Shopee é da importação)
-function registrarCruzamentoShopee_(aba, msg) {
-  const col = indiceColuna_(aba, CRUZAMENTO_SHOPEE.colunas[0].base);
+function cancelarCruzamentoShopee_() { return cancelarCruzamentoPedido_('shopee'); }
+
+// Resultado como nota no cabeçalho da coluna "Pedido" (a nota da chave é da importação)
+function registrarCruzamentoPedido_(aba, c, msg) {
+  const col = indiceColuna_(aba, c.colunas[0].base);
   if (!col) return;
   const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
   aba.getRange(CONFIG.PLANILHA.LINHA_CABECALHO, col)
-    .setNote('Último cruzamento com o ' + CRUZAMENTO_SHOPEE.arquivo + ' (' + quando + '):\n' + msg);
+    .setNote('Último cruzamento com o ' + c.arquivo + ' (' + quando + '):\n' + msg);
 }

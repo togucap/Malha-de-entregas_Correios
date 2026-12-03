@@ -1,7 +1,7 @@
 <script>
 /*
  * Vista "Shopee": quadro kanban. Dados de js/DadosPainel (telaShopee: Painel_JSON + alterações, regras de gs/Shopee).
- * - Pendente de atendimento: cartões da aba Retorno_Extensão (título Pedido_Shopee; Pedido, prazo, statusSolicitacao).
+ * - Pendente de atendimento: cartões da aba Retorno_Extensão_Shopee (título Pedido_Shopee; Pedido, prazo, statusSolicitacao).
  *   Tick no canto do cartão: abre no próprio cartão o comentário (opcional) e "Finalizar"; o atendimento finalizado
  *   (DadosPainel.acaoAtendimento) leva o cartão para Finalizados, visto pelo switch "Finalizados do Pendente" da
  *   coluna Finalizados (desligado = só os da aba base). Desmarcar o tick lá pede confirmação e devolve ao Pendente.
@@ -10,14 +10,14 @@
  *   da coluna troca a coluna para mostrar só esses (o número ao lado conta os escondidos, com pesquisa e filtros).
  * - Em transporte, Entregue e Finalizados: cartões da aba base (título Pedido_Parceiro; Pedido, Status tracking,
  *   Assistência técnica Sim/Não, Entrada_Lista). "Em transporte" também mostra prazo, contestação e abertura do
- *   protocolo da Retorno_Extensão (cruzada em js/DadosPainel: Pedido_Parceiro = Pedido_Shopee ou Pedido = Pedido).
+ *   protocolo da Retorno_Extensão_Shopee (cruzada em js/DadosPainel: Pedido_Parceiro = Pedido_Shopee ou Pedido = Pedido).
  * - Filtros FiltroMultiplo (data-campo = campo do cartão; cartão sem o campo conta como "(vazio)"):
  *   Status tracking, statusSolicitacao, prazo, contestacao, Possível duplicidade (Sim/Não), Entrada_Lista,
  *   Assistência técnica. Opções = valores dos cartões
  *   que passam na pesquisa, com contagem. Mudança chama aplicarFiltrosShopee.
  * - Dados: cópia no navegador conferida a cada 30 s (js/DadosPainel); toda mudança redesenha mantendo pesquisa,
  *   filtros e "Mostrar mais"; "Atualizar" confere na hora. Finalizados com mais de 25 dias só no total da coluna.
- * - Cartão pendente: chip "Contestação: …" quando a Retorno_Extensão tem contestacao; a janela tem o link
+ * - Cartão pendente: chip "Contestação: …" quando a Retorno_Extensão_Shopee tem contestacao; a janela tem o link
  *   "Abrir na Shopee" (portal do vendedor, nova aba; só links https://seller.shopee.com.br/).
  * - Clique no cartão: janela com os dados de tracking (Data Ocorrencia, cidade, Data Prevista Entrega) e o
  *   botão "Consultar tracking em tempo real", que abre a janela de histórico (js/HistoricoTracking).
@@ -107,7 +107,7 @@
       c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
     });
     var avisos = [];
-    if (!d.abaRetorno) avisos.push('A aba Retorno_Extensão não foi encontrada (menu Correios › "Importar Retorno_Extensão (Shopee)").');
+    if (!d.abaRetorno) avisos.push('A aba Retorno_Extensão_Shopee não foi encontrada (menu Correios › "Importar Retorno_Extensão (Shopee)").');
     if (d.faltando.length) avisos.push('Coluna(s) não encontrada(s): ' + d.faltando.join(', ') + '.');
     estado.avisos = avisos.join(' ');
     avisar(estado.avisos);
@@ -205,7 +205,7 @@
       (estado.atendidos ? ' · Pendente mostrando os finalizados no atendimento'
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
       (estado.doPendente && (!foco || foco === 'finalizados') ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
-      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão fora da regra (origem/situação)' : '');
+      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Shopee fora da regra (origem/situação)' : '');
 
     $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
     $('kanbanShopee').innerHTML = colunas.map(function (col) {
@@ -436,7 +436,7 @@
       if (c.statusSolicitacao) extras.push('<span class="chip chip-neutro" title="' + escapar(c.statusSolicitacao) + '">' + escapar(c.statusSolicitacao) + '</span>');
       if (c.prazo) extras.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
       if (c.contestacao) extras.push(chipContestacao(c.contestacao));
-      if (c.abertura) extras.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
+      if (c.abertura) extras.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão_Shopee)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
       // pendente com linha na base: data da última ocorrência do tracking
       if (c.tracking && c.tracking.dataOcorrencia) extras.push(ultimaOcorrencia(c.tracking.dataOcorrencia));
       if (extras.length) partes.push('<div class="kanban-linha">' + extras.join('') + '</div>');
@@ -451,11 +451,11 @@
       partes.push('<div class="kanban-linha kanban-indicadores">' +
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>');
-      // "Em transporte": dados da Retorno_Extensão cruzados pelo pedido (prazo, contestação, abertura do protocolo)
+      // "Em transporte": dados da Retorno_Extensão_Shopee cruzados pelo pedido (prazo, contestação, abertura do protocolo)
       var doRetorno = [];
       if (c.prazo) doRetorno.push('<span class="kanban-prazo">' + RELOGIO + escapar(c.prazo) + '</span>');
       if (c.contestacao) doRetorno.push(chipContestacao(c.contestacao));
-      if (c.abertura) doRetorno.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
+      if (c.abertura) doRetorno.push('<span class="kanban-prazo" title="Abertura do protocolo (Retorno_Extensão_Shopee)">' + CALENDARIO + 'Aberto em ' + escapar(c.abertura) + '</span>');
       if (doRetorno.length) partes.push('<div class="kanban-linha">' + doRetorno.join('') + '</div>');
       // marcas fora do padrão (violeta): finalizado à mão e possível duplicidade de protocolo
       var marcas = [];
@@ -518,7 +518,7 @@
           dado('Comentário', c.atendimentoManual.comentario) : '')
       : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
-        (c.retorno ? dado('Prazo (Retorno_Extensão)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
+        (c.retorno ? dado('Prazo (Retorno_Extensão_Shopee)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
 
     $('shopeeTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
