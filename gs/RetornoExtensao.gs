@@ -18,7 +18,7 @@
  *
  * Amazon (dez/2026): o mesmo motor (importarRetornoExtensao_(cfg)) com RETORNO_EXTENSAO_AMAZON — arquivo
  * "Retorno_Extensão_Amazon" (com ou sem acento/".json") → aba "Retorno_Extensão_Amazon" com Pedido_Amazon,
- * noPayloadTracking, linkAmazon e statusDevolucao (+ "Pedido", do cruzamento manual com o Anymarket).
+ * noPayloadTracking, linkAmazon, statusDevolucao e observacaoStatus (+ "Pedido", do cruzamento manual com o Anymarket).
  * Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
  */
 
@@ -55,7 +55,8 @@ const RETORNO_EXTENSAO_AMAZON = {
     { campo: 'Pedido_Amazon', titulo: 'Pedido_Amazon' }, // sem o campo no registro, usa a chave do objeto "pedidos"
     { campo: 'noPayloadTracking', titulo: 'noPayloadTracking' }, // "Encontrado" / "Não encontrado" no Payload_Tracking
     { campo: 'linkAmazon', titulo: 'linkAmazon' },               // pedido no Seller Central
-    { campo: 'statusDevolucao', titulo: 'statusDevolucao' }
+    { campo: 'statusDevolucao', titulo: 'statusDevolucao' },
+    { campo: 'observacaoStatus', titulo: 'observacaoStatus' }     // dez/2026: entra no fim da aba que já existia
   ]
 };
 

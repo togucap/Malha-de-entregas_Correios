@@ -32,11 +32,11 @@ const PAINEL_DADOS = {
   ABA_REGISTRO: 'Registro_Alteracoes',
   CABECALHO_REGISTRO: ['nº', 'quando', 'conjunto', 'ação', 'chave', 'dados', 'origem'],
   DIAS_FINALIZADOS: 25,
-  PARCEIROS_SEM_CORTE: ['SHOPEE'], // finalizados sem "Sim" na Entrada_Lista continuam (pendência do operacional)
+  PARCEIROS_SEM_CORTE: ['SHOPEE'], // finalizados sem "Sim" na Entrada_Lista continuam (pendência do operacional); AMAZON não (decisão dez/2026)
   // DataProtocoloAbertura (dez/2026): cruzada com os cartões "Em transporte" da Shopee (js/DadosPainel)
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
-  COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao'],
+  COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao', 'observacaoStatus'],
   PEDACO: 45000,              // caracteres por célula (limite do Sheets: 50 mil)
   MAX_LINHAS_EDICAO: 300,     // edição maior que isso (ex.: colar um bloco) pede regeneração em vez de registrar linha a linha
   VERSAO_PROP: 'PAINEL_JSON_VERSAO',
@@ -47,9 +47,9 @@ const PAINEL_DADOS = {
   MANUTENCAO_MIN: 30,
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
-  // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 3
+  CODIGO: 4
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */

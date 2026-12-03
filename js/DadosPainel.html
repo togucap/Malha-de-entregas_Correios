@@ -18,7 +18,7 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 3; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 4; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
@@ -410,7 +410,7 @@
     var retPorAmazon = {}, retPorPedido = {};
     Array.from(st.retornoAmazon ? st.retornoAmazon.values() : []).forEach(function (r) {
       var l = { amazon: v(r, ir, 'Pedido_Amazon'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'noPayloadTracking'), link: v(r, ir, 'linkAmazon'),
-        statusSolicitacao: v(r, ir, 'statusDevolucao') };
+        statusSolicitacao: v(r, ir, 'statusDevolucao'), observacao: v(r, ir, 'observacaoStatus') };
       if (!l.amazon) return;
       if (!retPorAmazon[chave(l.amazon)]) retPorAmazon[chave(l.amazon)] = l;
       if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
@@ -420,7 +420,8 @@
       var b = porParceiro[chave(l.amazon)] || porPedido[chave(l.pedido)] || null;
       var atendimento = st.atendimentoAmazon ? st.atendimentoAmazon.get(chave(l.amazon)) || null : null;
       cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.amazon,
-        pedido: l.pedido || (b ? b.pedido : ''), pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, link: l.link,
+        pedido: l.pedido || (b ? b.pedido : ''), pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, observacao: l.observacao,
+        situacao: l.situacao, link: l.link,
         tracking: tracking(b), atendido: !!encerrados[norm(l.statusSolicitacao)] });
     });
 
@@ -436,7 +437,7 @@
       // (Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido)
       if (coluna === 'transporte') {
         var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
-        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; }
+        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
       }
       cartoes.push(cartao);
     });

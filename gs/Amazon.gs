@@ -8,10 +8,13 @@
  *     batem (noPayloadTracking = "Não encontrado": o pedido não está no Payload_Tracking). Equivalências com a
  *     Shopee: noPayloadTracking = situacao, linkAmazon = link, statusDevolucao = statusSolicitacao; a Amazon não
  *     tem prazo, origem, contestacao, DataProtocoloAbertura nem statusTracking. statusDevolucao em
- *     finalizadosAtendimento fica escondido (switch "Finalizados atendimento"); lista vazia por ora.
+ *     finalizadosAtendimento ("Concluído") fica escondido da coluna (switch "Finalizados atendimento").
  *   - Aba base com Parceiro_Nome = PARCEIRO_AMAZON, como na Shopee: "Em transporte" (status não finalizador),
  *     "Entregue" (finalizador e Entrada_Lista diferente de "Sim"), "Finalizados" (finalizador e Entrada_Lista "Sim",
  *     ou finalizado manualmente).
+ * observacaoStatus (dez/2026) aparece no cartão e na janela (Pendente e "Em transporte").
+ * Finalizados da Amazon com mais de 25 dias saem do quadro mesmo sem "Sim" na Entrada_Lista (decisão dez/2026:
+ * AMAZON fora de PARCEIROS_SEM_CORTE, gs/PainelDados).
  * O cartão pendente mostra o Pedido (coluna da aba, do cruzamento manual com o Anymarket) e o tracking da linha da
  * base com Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido.
  * Comparações de texto sem acento/maiúsculas. Mudou uma regra aqui: regerar o JSON (menu "Regerar dados do painel").
@@ -28,7 +31,7 @@ const REGRA_PENDENTE_AMAZON = {
   // coluna da Retorno_Extensão_Amazon → valor exigido (todas precisam bater)
   campos: { noPayloadTracking: 'Não encontrado' },
   // statusDevolucao que encerra o atendimento: fora da coluna Pendente (vistos pelo switch "Finalizados atendimento")
-  finalizadosAtendimento: []
+  finalizadosAtendimento: ['Concluído']
 };
 
 const PARCEIRO_AMAZON = 'AMAZON';

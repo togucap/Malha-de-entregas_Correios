@@ -421,6 +421,7 @@
       // pendente com linha na base: data da última ocorrência do tracking
       if (c.tracking && c.tracking.dataOcorrencia) extras.push(ultimaOcorrencia(c.tracking.dataOcorrencia));
       if (extras.length) partes.push('<div class="kanban-linha">' + extras.join('') + '</div>');
+      if (c.observacao) partes.push(observacao(c.observacao));
       var a = c.atendimentoManual;
       if (a) {
         partes.push('<div class="kanban-linha"><span class="chip chip-divergencia" title="' + escapar('Por ' + a.por + ' em ' + a.em) + '">Atendimento finalizado</span></div>');
@@ -436,6 +437,7 @@
       var doRetorno = [];
       if (c.statusSolicitacao) doRetorno.push('<span class="chip chip-neutro" title="Status da devolução: ' + escapar(c.statusSolicitacao) + '">' + escapar(c.statusSolicitacao) + '</span>');
       if (doRetorno.length) partes.push('<div class="kanban-linha">' + doRetorno.join('') + '</div>');
+      if (c.observacao) partes.push(observacao(c.observacao));
       // marcas fora do padrão (violeta): finalizado à mão e possível duplicidade de protocolo
       var marcas = [];
       if (c.manual) marcas.push('<span class="chip chip-divergencia" title="' + escapar('Por ' + c.manual.por + ' em ' + c.manual.em) + '">Finalizado manualmente</span>');
@@ -454,6 +456,11 @@
       '<label class="kanban-tick" title="' + dica + '"><input type="checkbox" data-tick="' + k + '"' + (marcado ? ' checked' : '') +
       (t && t.salvando ? ' disabled' : '') + ' aria-label="' + escapar(dica + ': pedido Amazon ' + c.titulo) + '"></label>' +
       painelTick(c) + '</li>';
+  }
+
+  // observacaoStatus da Retorno_Extensão_Amazon (2 linhas; texto completo na dica e na janela)
+  function observacao(texto) {
+    return '<p class="kanban-comentario" title="' + escapar('Observação do status: ' + texto) + '">' + escapar(texto) + '</p>';
   }
 
   // "Data Ocorrencia" da base (último evento do tracking) no cartão
@@ -485,12 +492,13 @@
     $('amazonChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
     $('amazonDados').innerHTML = c.tipo === 'retorno'
-      ? dado('Pedido', c.pedido, true) + dado('Status da devolução', c.statusSolicitacao) + dado('No Payload_Tracking', c.situacao) +
+      ? dado('Pedido', c.pedido, true) + dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) +
+        dado('No Payload_Tracking', c.situacao) +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
           dado('Comentário', c.atendimentoManual.comentario) : '')
       : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
-        (c.retorno ? dado('Status da devolução', c.statusSolicitacao) : '');
+        (c.retorno ? dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) : '');
 
     $('amazonTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
