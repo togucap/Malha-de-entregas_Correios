@@ -358,11 +358,11 @@
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
-      // "Em transporte": prazo, contestação e abertura do protocolo da Retorno_Extensão_Shopee
+      // "Em transporte": status da solicitação, prazo, contestação e abertura do protocolo da Retorno_Extensão_Shopee
       // (Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido)
       if (coluna === 'transporte') {
         var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
-        if (ret) { cartao.retorno = true; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
+        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
         cartao.conferido = conferidoDe(l.protocolo);
       }
       cartoes.push(cartao);
