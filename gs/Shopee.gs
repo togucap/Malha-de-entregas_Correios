@@ -7,9 +7,11 @@
  *   - Aba base com Parceiro_Nome = PARCEIRO_SHOPEE, pelo Status tracking (STATUS_FINAIS, a mesma regra da
  *     atualização de status) e pela Entrada_Lista:
  *       "Em transporte" = status não finalizador;
- *       "Entregue"      = status finalizador e Entrada_Lista diferente de "Sim" (ainda não entrou no estoque);
- *       "Finalizados"   = status finalizador e Entrada_Lista "Sim" (no quadro só os de até 25 dias; o total
- *                         dos mais antigos vem em totais).
+ *       "Entregue"      = entregue de fato (statusEntregue_, gs/Status) e Entrada_Lista diferente de "Sim"
+ *                         (ainda não entrou no estoque);
+ *       "Finalizados"   = entregue com Entrada_Lista "Sim", demais finalizadores (prazo/etiqueta expirada, cancelada,
+ *                         desistência: encerrado sem entrega; dez/2026) ou finalizado manualmente (no quadro só os de
+ *                         até 25 dias; o total dos mais antigos vem em totais).
  * O cartão pendente mostra o tracking da linha da base com Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido.
  * Comparações de texto sem acento/maiúsculas. Mudou uma regra aqui: regerar o JSON (menu "Regerar dados do painel").
  */

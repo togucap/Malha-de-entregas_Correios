@@ -18,7 +18,7 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 4; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 5; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, b64: '', alteracoes: [], repetir: false,
@@ -231,6 +231,24 @@
     return cfg.finais.some(function (f) { return t.indexOf(f) >= 0; });
   }
 
+  // finalizador que é entrega de fato (config.entrega = STATUS_ENTREGA de gs/Status; JSON antigo sem ela: o mesmo padrão)
+  var ENTREGA_PADRAO = { trechos: ['entregue'], exceto: ['nao entregue', 'entregue ao remetente'] };
+  function entregue(status) {
+    if (!finalizado(status)) return false;
+    var e = st.dados.config.entrega || ENTREGA_PADRAO, t = norm(status);
+    if ((e.exceto || []).some(function (f) { return t.indexOf(norm(f)) >= 0; })) return false;
+    return (e.trechos || []).some(function (f) { return t.indexOf(norm(f)) >= 0; });
+  }
+
+  // Coluna do cartão da base nos kanbans dos marketplaces (Shopee, Amazon e os próximos):
+  // finalizado manualmente -> Finalizados; não finalizador -> Em transporte; entregue -> Entregue até a Entrada_Lista dar "Sim";
+  // demais finalizadores (expirado, cancelado, desistência…) = encerrado sem entrega -> Finalizados (dez/2026)
+  function colunaBase(l, manual) {
+    if (manual) return 'finalizados';
+    if (!finalizado(l.status)) return 'transporte';
+    return entregue(l.status) && norm(l.entradaLista) !== 'sim' ? 'entregue' : 'finalizados';
+  }
+
   // finalizado manualmente vale como finalizado, seja qual for o status
   function manualDe(protocolo) { return st.manual ? st.manual.get(chave(protocolo)) || null : null; }
   function duplicidadeDe(protocolo) {
@@ -330,7 +348,7 @@
     base.forEach(function (l) {
       if (norm(l.parceiro) !== parceiro) return;
       var manual = manualDe(l.protocolo);
-      var coluna = manual ? 'finalizados' : !finalizado(l.status) ? 'transporte' : norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
+      var coluna = colunaBase(l, manual);
       var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
@@ -428,7 +446,7 @@
     base.forEach(function (l) {
       if (norm(l.parceiro) !== parceiro) return;
       var manual = manualDe(l.protocolo);
-      var coluna = manual ? 'finalizados' : !finalizado(l.status) ? 'transporte' : norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
+      var coluna = colunaBase(l, manual);
       var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,

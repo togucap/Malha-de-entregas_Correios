@@ -34,6 +34,11 @@ const STATUS_FINAIS = ['entregue', 'desistencia', 'expirad', 'cancelad'];
 // Rastro SRO-012: objeto postado há mais de 180 dias, não pode mais ser consultado
 const MARCA_RASTREIO_EXPIRADO = 'rastreio expirado';
 
+// Finalizador que é entrega de fato (dez/2026). Nos kanbans dos marketplaces (Shopee, Amazon e os próximos) só ele
+// vai para "Entregue" (aguardando a Entrada_Lista); os demais finalizadores — prazo/etiqueta expirada, cancelada,
+// desistência, entregue ao remetente — são encerramento sem entrega e vão direto para "Finalizados" (corte de 25 dias).
+const STATUS_ENTREGA = { trechos: ['entregue'], exceto: ['nao entregue', 'entregue ao remetente'] };
+
 /**
  * Resumo da descrição; sem regra na lista, usa o texto antes de " - "
  * (ex.: "Objeto em transferência - por favor aguarde" -> "Objeto em transferência"; texto todo em
@@ -56,4 +61,12 @@ function statusFinalizado_(texto) {
   if (t.indexOf(MARCA_RASTREIO_EXPIRADO) >= 0) return true; // vale mesmo para "Não entregue (rastreio expirado)"
   if (!t || /^erro/.test(t) || t.indexOf('nao entregue') >= 0) return false;
   return STATUS_FINAIS.some(function (f) { return t.indexOf(f) >= 0; });
+}
+
+// Status finalizador que é entrega de fato (STATUS_ENTREGA); expirado, cancelado etc. devolvem false
+function statusEntregue_(texto) {
+  if (!statusFinalizado_(texto)) return false;
+  const t = normalizarTexto_(texto);
+  if (STATUS_ENTREGA.exceto.some(function (f) { return t.indexOf(f) >= 0; })) return false;
+  return STATUS_ENTREGA.trechos.some(function (f) { return t.indexOf(f) >= 0; });
 }

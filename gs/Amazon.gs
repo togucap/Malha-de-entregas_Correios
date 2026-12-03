@@ -10,8 +10,8 @@
  *     tem prazo, origem, contestacao, DataProtocoloAbertura nem statusTracking. statusDevolucao em
  *     finalizadosAtendimento ("Concluído") fica escondido da coluna (switch "Finalizados atendimento").
  *   - Aba base com Parceiro_Nome = PARCEIRO_AMAZON, como na Shopee: "Em transporte" (status não finalizador),
- *     "Entregue" (finalizador e Entrada_Lista diferente de "Sim"), "Finalizados" (finalizador e Entrada_Lista "Sim",
- *     ou finalizado manualmente).
+ *     "Entregue" (entregue de fato e Entrada_Lista diferente de "Sim"), "Finalizados" (entregue com Entrada_Lista "Sim",
+ *     demais finalizadores — expirado, cancelado, desistência — ou finalizado manualmente; dez/2026).
  * observacaoStatus (dez/2026) aparece no cartão e na janela (Pendente e "Em transporte").
  * Finalizados da Amazon com mais de 25 dias saem do quadro mesmo sem "Sim" na Entrada_Lista (decisão dez/2026:
  * AMAZON fora de PARCEIROS_SEM_CORTE, gs/PainelDados).

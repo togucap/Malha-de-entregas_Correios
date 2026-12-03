@@ -32,7 +32,7 @@ const PAINEL_DADOS = {
   ABA_REGISTRO: 'Registro_Alteracoes',
   CABECALHO_REGISTRO: ['nº', 'quando', 'conjunto', 'ação', 'chave', 'dados', 'origem'],
   DIAS_FINALIZADOS: 25,
-  PARCEIROS_SEM_CORTE: ['SHOPEE'], // finalizados sem "Sim" na Entrada_Lista continuam (pendência do operacional); AMAZON não (decisão dez/2026)
+  PARCEIROS_SEM_CORTE: ['SHOPEE'], // entregues (statusEntregue_) sem "Sim" na Entrada_Lista continuam (pendência do operacional); AMAZON não (decisão dez/2026); expirado/cancelado sai aos 25 dias em todos
   // DataProtocoloAbertura (dez/2026): cruzada com os cartões "Em transporte" da Shopee (js/DadosPainel)
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
@@ -47,9 +47,10 @@ const PAINEL_DADOS = {
   MANUTENCAO_MIN: 30,
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
-  // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
+  // 5 = config.entrega: expirado/cancelado direto para Finalizados). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 4
+  CODIGO: 5
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -282,9 +283,11 @@ function montarJsonPainel_() {
       const resolvido = !!(chave && ctx.manual[chave]) ||
         (ctx.iStatus >= 0 && ctx.iLista >= 0 && normalizarTexto_(r[ctx.iLista]) === 'sim' && statusFinalizado_(r[ctx.iStatus]));
       if (resolvido && chave && pedido && !resolvidoPorPedido[pedido]) resolvidoPorPedido[pedido] = chave;
+      // encerrado sem entrega (expirado, cancelado…): já está em Finalizados, nada a resolver
+      const semEntrega = ctx.iStatus >= 0 && statusFinalizado_(r[ctx.iStatus]) && !statusEntregue_(r[ctx.iStatus]);
       if (s === 'incluir') {
         linhas.push(registroBasePainel_(r, ctx, fuso));
-        if (!resolvido && chave && pedido) candidatos.push([chave, pedido]);
+        if (!resolvido && !semEntrega && chave && pedido) candidatos.push([chave, pedido]);
       } else if (s === 'antigo') {
         fora++;
         const p = String(r[ctx.iParceiro]).trim();
@@ -316,6 +319,7 @@ function montarJsonPainel_() {
     config: {
       finais: STATUS_FINAIS,
       marcaExpirado: MARCA_RASTREIO_EXPIRADO,
+      entrega: STATUS_ENTREGA, // finalizador que vai para "Entregue" nos kanbans; os demais vão para "Finalizados"
       rotulos: ROTULOS_ACOMPANHAMENTO_OUT,
       kanban: KANBAN_SHOPEE,
       pendente: REGRA_PENDENTE_SHOPEE,
@@ -475,7 +479,9 @@ function situacaoNoPainel_(r, ctx, limite) {
   const manual = ctx.iChave < 0 ? null : ctx.manual[chavePainel_(r[ctx.iChave], ctx.fuso)];
   if (manual) return manual.emMs && manual.emMs < limite ? 'antigo' : 'incluir';
   if (ctx.iStatus < 0 || !statusFinalizado_(r[ctx.iStatus])) return 'incluir';
-  if (ctx.semCorte.indexOf(normalizarTexto_(parceiro)) >= 0 && (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim')) return 'incluir';
+  // só entrega de fato aguarda a Entrada_Lista; expirado/cancelado segue o corte de 25 dias em todos os parceiros
+  if (ctx.semCorte.indexOf(normalizarTexto_(parceiro)) >= 0 && statusEntregue_(r[ctx.iStatus]) &&
+      (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim')) return 'incluir';
   const data = ctx.iData < 0 ? null : dataDoPainel_(r[ctx.iData]);
   return data && data.getTime() < limite ? 'antigo' : 'incluir';
 }
