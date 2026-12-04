@@ -21,7 +21,7 @@ function onOpen() {
     .addItem('Reprocessar todas (inclusive finalizadas)', 'menuReprocessarAutorizacoes')
     .addItem('Cancelar continuação automática', 'menuCancelarContinuacao')
     .addSeparator()
-    .addItem('Importar protocolos e atualizar tudo (relatórios → tracking → JSON)', 'menuImportarProtocolos')
+    .addItem('Importar protocolos e atualizar tudo (Anymarket → tracking → OS/MSPC → JSON)', 'menuImportarProtocolos')
     .addItem('Cruzar com relatórios do Drive', 'menuCruzarRelatorios')
     .addItem('Importar Retorno_Extensão (Shopee)', 'menuImportarRetornoExtensao')
     .addItem('Importar Retorno_Extensão (Amazon)', 'menuImportarRetornoExtensaoAmazon')
@@ -248,9 +248,12 @@ function atualizar_(reprocessar, automatico, origem) {
   if (proxima === null) {
     encerrarCiclo_();
     statusTrackingFim_('ok', msg, feitas, 0, null);
-    // ciclo completo: atualiza o arquivo Payload_Tracking (falha aqui não desfaz a atualização)
+    // ciclo completo: atualiza o arquivo Payload_Tracking (falha aqui não desfaz a atualização).
+    // Na cadeia ele fica para a última etapa, depois dos relatórios Ordem de serviço e Lista MSPC (Cadeia.gs).
     let alertaJson = null;
-    try {
+    if (cadeiaNaEtapa_('tracking')) {
+      msg += ' Payload_Tracking: gerado no fim da cadeia, depois dos relatórios Ordem de serviço e Lista MSPC.';
+    } else try {
       msg += ' ' + gerarPayloadTracking('tracking');
     } catch (e) {
       const motivo = mensagemErro_(e).replace(/^Payload_Tracking:\s*/, '').replace(/\.$/, '');

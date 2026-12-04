@@ -1,21 +1,46 @@
 /**
- * Cadeia de atualização: importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon) e, em seguida, dispara sozinha
- *   1) relatórios do Drive (cruzamentos) -> 2) tracking -> 3) Payload_Tracking (gerado no fim do tracking).
+ * Cadeia de atualização (ordem de dez/2026): importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon) e, em
+ * seguida, dispara sozinha
+ *   1) relatórios antes do tracking (Anymarket OUT: Parceiro_Nome e Pedido_Parceiro) -> 2) tracking ->
+ *   3) relatórios depois do tracking (itens de CRUZAMENTOS com aposTracking: Ordem de serviço, que cruza pedido +
+ *      rastreio e precisa do "Código convertido" já atualizado, e Lista MSPC, que depende dela) -> 4) Payload_Tracking.
+ * Antes de dez/2026 os três relatórios rodavam antes do tracking: a Ordem de serviço comparava rastreios ainda não
+ * convertidos e dava falsos positivos/negativos.
  * Cada etapa roda nas suas próprias execuções (com as continuações automáticas de sempre); quando
  * uma termina, chama avancarCadeia_() e a próxima começa ~1 min depois (gatilho continuarCadeia).
+ * Na cadeia o tracking não gera o Payload_Tracking (cadeiaNaEtapa_): ele sai na última etapa, com a assistência
+ * técnica e a Entrada_Lista já cruzadas. Tracking avulso (menu, acionador, painel) continua gerando no fim do ciclo.
  *
  * Entradas:
  * - menu Correios › "Importar protocolos e atualizar tudo" (menuImportarProtocolos, Importacao.gs);
  * - gatilho de tempo criado no Apps Script para executarCadeiaCompleta (ex.: todo dia às 7h);
  * - botões do painel (acaoPainel).
- * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|concluida,
+ * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|cruzamentosFinais|json|concluida,
  *   inicio, fim, origem, alertas: [texto] }.
- * Importação com erro para a cadeia (a base não mudou); erro nos relatórios não impede o tracking
+ * Importação com erro para a cadeia (a base não mudou); erro nos relatórios não impede as etapas seguintes
  * (a cadeia termina como "alerta").
  */
 
 const FUNCAO_CONTINUAR_CADEIA = 'continuarCadeia';
-const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: null };
+const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: 'cruzamentosFinais', cruzamentosFinais: 'json', json: null };
+const NOMES_ETAPA_CADEIA = {
+  cruzamentos: 'relatórios antes do tracking (Anymarket)',
+  tracking: 'tracking',
+  cruzamentosFinais: 'relatórios depois do tracking (Ordem de serviço e Lista MSPC)',
+  json: 'Payload_Tracking'
+};
+
+// ids dos relatórios de cada etapa da cadeia (aposTracking em CRUZAMENTOS); lido dentro das funções
+function relatoriosDaEtapa_(etapa) {
+  return CRUZAMENTOS.filter(function (c) { return etapa === 'cruzamentosFinais' ? !!c.aposTracking : !c.aposTracking; })
+    .map(function (c) { return c.id; });
+}
+
+// A cadeia está em andamento nesta etapa? (ex.: o tracking da cadeia deixa o Payload_Tracking para a última etapa)
+function cadeiaNaEtapa_(etapa) {
+  const c = lerStatus_('cadeia');
+  return c.estado === 'executando' && c.etapa === etapa;
+}
 
 // Gatilho de tempo (o objeto do evento identifica a origem) ou chamada direta com origem em texto
 function executarCadeiaCompleta(e) {
@@ -44,7 +69,7 @@ function executarCadeiaCompleta(e) {
   const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
   const alertas = [ret, retAmazon].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
-  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' Em seguida, sozinho: relatórios do Drive → tracking → Payload_Tracking (acompanhe no painel, vista Cruzamentos).';
+  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' Em seguida, sozinho: Anymarket → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking (acompanhe no painel, vista Cruzamentos).';
 }
 
 /**
@@ -60,14 +85,14 @@ function avancarCadeia_(etapa, alerta) {
   if (!proxima) {
     gravarStatus_('cadeia', {
       estado: alertas.length ? 'alerta' : 'ok', etapa: 'concluida', fim: Date.now(), alertas: alertas,
-      mensagem: alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, relatórios, tracking e Payload_Tracking atualizados.'
+      mensagem: alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, Anymarket, tracking, Ordem de serviço, Lista MSPC e Payload_Tracking atualizados.'
     });
     removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
     return;
   }
   gravarStatus_('cadeia', {
     etapa: proxima, alertas: alertas,
-    mensagem: 'Próxima etapa: ' + (proxima === 'cruzamentos' ? 'relatórios do Drive' : 'tracking') + ' (começa em ~1 min).'
+    mensagem: 'Próxima etapa: ' + (NOMES_ETAPA_CADEIA[proxima] || proxima) + ' (começa em ~1 min).'
   });
   agendarGatilho_(FUNCAO_CONTINUAR_CADEIA, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
 }
@@ -79,10 +104,25 @@ function continuarCadeia(e) {
   if (c.estado !== 'executando') return;
 
   let msg;
-  if (c.etapa === 'cruzamentos') {
-    msg = iniciarCruzamentos_('cadeia');
+  if (c.etapa === 'cruzamentos' || c.etapa === 'cruzamentosFinais') {
+    const ids = relatoriosDaEtapa_(c.etapa);
+    const depois = {};
+    if (c.etapa === 'cruzamentos') relatoriosDaEtapa_('cruzamentosFinais').forEach(function (id) { depois[id] = 'Na fila da cadeia: depois do tracking.'; });
+    msg = ids.length
+      ? iniciarCruzamentos_('cadeia', { ids: ids, etapaCadeia: c.etapa, depois: depois })
+      : (avancarCadeia_(c.etapa), 'Nenhum relatório nesta etapa.');
   } else if (c.etapa === 'tracking') {
     msg = executarComLock_(false, false, 'cadeia');
+  } else if (c.etapa === 'json') {
+    // última etapa: Payload_Tracking com o tracking, a assistência técnica e a Entrada_Lista já atualizados
+    let alerta = null;
+    try {
+      msg = gerarPayloadTracking('cadeia');
+    } catch (e) {
+      alerta = 'Payload_Tracking não gerado (' + mensagemErro_(e).replace(/^Payload_Tracking:\s*/, '').replace(/\.$/, '') + ')';
+      msg = alerta;
+    }
+    avancarCadeia_('json', alerta);
   } else {
     return;
   }

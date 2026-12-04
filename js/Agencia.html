@@ -27,7 +27,7 @@
   var ROTULOS = { '': 'Sem registro', agendado: 'Na fila', executando: 'Trabalhando', aguardando: 'Aguardando continuação', ok: 'Concluído', alerta: 'Atenção', erro: 'Erro', parado: 'Cancelado' };
   var CHIPS = { '': 'chip-neutro', parado: 'chip-neutro', agendado: 'chip-info', executando: 'chip-marca', aguardando: 'chip-marca', ok: 'chip-sucesso', alerta: 'chip-divergencia', erro: 'chip-erro' };
   var ETAPAS = { importacao: 'Balcão (protocolos)', cruzamentos: 'Triagem (relatórios)', tracking: 'Carteiros (tracking)', json: 'Expedição (JSON)', cadeia: 'Coordena todas' };
-  var NOMES_CADEIA = { importacao: 'Protocolos', cruzamentos: 'Relatórios do Drive', tracking: 'Tracking', concluida: 'Concluída' };
+  var NOMES_CADEIA = { importacao: 'Protocolos', cruzamentos: 'Anymarket', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', json: 'Payload JSON', concluida: 'Concluída' };
 
   var C = {};
   var CORES = ['ag-piso-a', 'ag-piso-b', 'ag-piso-linha', 'ag-faixa', 'ag-parede-esq', 'ag-parede-dir', 'ag-parede-topo', 'ag-movel-topo', 'ag-movel-esq', 'ag-movel-dir',
@@ -98,7 +98,7 @@
     var n = Math.max(1, Math.min(4, lista.length)), larg = (RACK.x1 - RACK.x0) / n;
     var eq = [{ id: 'importador', nome: 'Íris', papel: 'Atendente · Protocolos', tarefa: 'Recebe o Consolidado_Protocolos e atualiza a base', processo: 'importacao', camisa: 'ag-camisa-balcao', cabelo: 'ag-cabelo-1', x: 2.6, y: 3.0, olha: 1 }];
     lista.slice(0, 4).forEach(function (r, i) {
-      eq.push({ id: 'rel-' + r.id, relId: r.id, nome: NOMES_TRIAGEM[i], papel: 'Triagem · ' + (r.rotulo || r.arquivo), tarefa: TAREFAS_RELATORIO[r.id] || 'Cruza ' + r.arquivo + ' com a base',
+      eq.push({ id: 'rel-' + r.id, relId: r.id, aposTracking: !!r.aposTracking, nome: NOMES_TRIAGEM[i], papel: 'Triagem · ' + (r.rotulo || r.arquivo), tarefa: TAREFAS_RELATORIO[r.id] || 'Cruza ' + r.arquivo + ' com a base',
         processo: 'cruzamentos', camisa: 'ag-camisa-triagem', cabelo: 'ag-cabelo-' + (2 + i % 3), x: RACK.x0 + larg * i + larg / 2 - 0.4, y: 1.4, olha: -1, secao: { x: RACK.x0 + larg * i, w: larg, rotulo: (r.rotulo || r.arquivo).toUpperCase() } });
     });
     eq.push(
@@ -149,7 +149,7 @@
 
     var ej = js.estado || '';
     ag.expedidor = { e: ej, p: ej === 'ok' ? 1 : ej === 'executando' ? 0.5 : 0, msg: js.mensagem, quando: js.fimTexto,
-      fala: ej === 'ok' ? numero(js.totalPedidos) + ' pedidos gravados' : ej === 'executando' ? 'Gerando Payload_Tracking' : ej === 'erro' ? 'Erro: ' + resumo(js.mensagem, 40) : ej === 'alerta' ? 'Gerado com aviso' : 'Gera no fim do tracking' };
+      fala: ej === 'ok' ? numero(js.totalPedidos) + ' pedidos gravados' : ej === 'executando' ? 'Gerando Payload_Tracking' : ej === 'erro' ? 'Erro: ' + resumo(js.mensagem, 40) : ej === 'alerta' ? 'Gerado com aviso' : 'Gera no fim da cadeia ou do tracking' };
 
     var ec = cad.estado || '', emAndamento = ['importacao', 'cruzamentos', 'tracking', 'json'].filter(function (k) { return ativos[k]; });
     ag.supervisor = { e: ec, p: 0, msg: cad.mensagem, quando: cad.fimTexto || cad.inicioTexto,
@@ -446,8 +446,12 @@
 
     // rastreamento dos malotes: uma linha por etapa (um objeto por relatório)
     var linhas = [{ ag: 'importador', conteudo: 'Protocolos', em: 'Em triagem' }];
-    agentes.forEach(function (x) { if (x.secao) linhas.push({ ag: x.id, conteudo: x.papel.replace('Triagem · ', ''), em: 'Em triagem' }); });
-    linhas.push({ ag: 'rastro', conteudo: 'Tracking (Reversa · Rastro · Jadlog)', em: 'Em trânsito' }, { ag: 'expedidor', conteudo: 'Payload JSON', em: 'Saiu para entrega' });
+    // na ordem da cadeia: relatórios antes do tracking, tracking, relatórios depois do tracking (aposTracking), JSON
+    var relatorio = function (x) { return { ag: x.id, conteudo: x.papel.replace('Triagem · ', ''), em: 'Em triagem' }; };
+    agentes.forEach(function (x) { if (x.secao && !x.aposTracking) linhas.push(relatorio(x)); });
+    linhas.push({ ag: 'rastro', conteudo: 'Tracking (Reversa · Rastro · Jadlog)', em: 'Em trânsito' });
+    agentes.forEach(function (x) { if (x.secao && x.aposTracking) linhas.push(relatorio(x)); });
+    linhas.push({ ag: 'expedidor', conteudo: 'Payload JSON', em: 'Saiu para entrega' });
     document.getElementById('agenciaMalotes').innerHTML = linhas.map(function (l, i) {
       var s2 = sit.ag[l.ag], e = s2.e, txt = e === 'executando' ? l.em : SITUACAO_MALOTE[e];
       var resp = l.ag === 'rastro' ? 'Beto · Nina · Rui' : agentePorId(l.ag).nome;

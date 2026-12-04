@@ -12,6 +12,8 @@
  *                      e o código da própria coluna "Autorização Postagem")
  *   ignorarLinhasDe    (opcional) id de um cruzamento anterior: as linhas que tiveram correspondência
  *                      nele não são cruzadas aqui (a coluna fica vazia)
+ *   aposTracking       (opcional) true = na cadeia, roda depois do tracking (Cadeia.gs); os demais rodam antes.
+ *                      O menu "Cruzar com relatórios do Drive" e o botão do painel continuam rodando todos, na ordem da lista.
  *   colunas            gravadas na base, de dois tipos:
  *     { relatorio: 'Coluna do relatório', base: 'Coluna da base' } -> traz o valor da coluna
  *       + texto: true -> coluna formatada como texto antes de gravar (números longos sem notação científica)
@@ -55,6 +57,7 @@ const CRUZAMENTOS = [
     chaveBase: 'Pedido',
     chaveRelatorio: 'Número do Pedido',
     rastreioRelatorio: 'Código do Rastreio da Postagem',
+    aposTracking: true, // pedido + rastreio: precisa do "Código convertido" já atualizado pelo tracking (dez/2026)
     colunas: [{ relatorio: 'Nome da Assistência Técnica', base: 'Assistencia_Tecnica' }]
   },
   {
@@ -66,6 +69,7 @@ const CRUZAMENTOS = [
     chaveBase: 'Pedido',
     chaveRelatorio: 'Num do pedido',
     ignorarLinhasDe: 'ordemServico', // linha com Ordem de Serviço (pedido + rastreio) não é cruzada aqui
+    aposTracking: true, // depende da Ordem de serviço da mesma rodada
     colunas: [{ base: 'Entrada_Lista', presenca: true }]
   }
 ];
@@ -93,19 +97,30 @@ function cruzarRelatorios() {
 /**
  * Começa os cruzamentos do primeiro item (descarta uma rodada anterior não concluída).
  * origem (painel de execuções): 'menu' | 'cadeia' | 'painel' | 'editor'.
+ * opcoes (cadeia): { ids: só esses cruzamentos, na ordem de CRUZAMENTOS; etapaCadeia: etapa da cadeia que esta
+ *   rodada avança no fim; depois: { id: mensagem } relatórios que ficam "na fila" para uma rodada seguinte }.
+ * Sem opções: todos os itens de CRUZAMENTOS (menu, botão do painel, editor).
  */
-function iniciarCruzamentos_(origem) {
+function iniciarCruzamentos_(origem, opcoes) {
+  const op = opcoes || {};
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
     limparEstadoCruzamentos_();
+    const ids = CRUZAMENTOS.map(function (c) { return c.id; })
+      .filter(function (id) { return !op.ids || op.ids.indexOf(id) >= 0; });
+    const anteriores = op.ids ? (lerStatus_('cruzamentos').relatorios || {}) : {};
     const relatorios = {};
-    CRUZAMENTOS.forEach(function (c) { relatorios[c.id] = { estado: 'agendado', mensagem: 'Na fila.' }; });
+    CRUZAMENTOS.forEach(function (c) {
+      if (ids.indexOf(c.id) >= 0) relatorios[c.id] = { estado: 'agendado', mensagem: 'Na fila.' };
+      else if (op.depois && op.depois[c.id]) relatorios[c.id] = { estado: 'agendado', mensagem: op.depois[c.id] };
+      else if (anteriores[c.id]) relatorios[c.id] = anteriores[c.id]; // resultado da rodada anterior (ex.: Anymarket, antes do tracking)
+    });
     gravarStatus_('cruzamentos', { estado: 'executando', inicio: Date.now(), fim: null, origem: origem, proxima: null,
-      relatorios: relatorios, mensagem: 'Rodada iniciada.' });
-    return executarCruzamentos_({ etapa: 0, resultados: [], csv: null });
+      relatorios: relatorios, mensagem: 'Rodada iniciada' + (op.ids ? ': ' + itensDaRodada_({ ids: ids }).map(function (c) { return c.rotulo || c.arquivo; }).join(', ') : '') + '.' });
+    return executarCruzamentos_({ etapa: 0, ids: op.ids ? ids : null, etapaCadeia: op.etapaCadeia || null, resultados: [], csv: null });
   } catch (e) {
-    erroCruzamentos_(e);
+    erroCruzamentos_(e, op.etapaCadeia);
     throw e;
   } finally {
     regerarPainelDadosSeguro_('relatórios do Drive'); // colunas da base regravadas
@@ -113,10 +128,16 @@ function iniciarCruzamentos_(origem) {
   }
 }
 
-// Rodada interrompida por erro: registra no painel e deixa a cadeia seguir para o tracking
-function erroCruzamentos_(e) {
+// Cruzamentos da rodada: estado.ids (rodada parcial da cadeia) ou todos, sempre na ordem de CRUZAMENTOS
+function itensDaRodada_(estado) {
+  if (!estado.ids) return CRUZAMENTOS;
+  return CRUZAMENTOS.filter(function (c) { return estado.ids.indexOf(c.id) >= 0; });
+}
+
+// Rodada interrompida por erro: registra no painel e deixa a cadeia seguir para a próxima etapa
+function erroCruzamentos_(e, etapaCadeia) {
   gravarStatus_('cruzamentos', { estado: 'erro', fim: Date.now(), proxima: null, mensagem: mensagemErro_(e) });
-  avancarCadeia_('cruzamentos', 'Relatórios do Drive: ' + mensagemErro_(e));
+  avancarCadeia_(etapaCadeia || 'cruzamentos', 'Relatórios do Drive: ' + mensagemErro_(e));
 }
 
 // Situação de um relatório no painel (mescla no registro da rodada)
@@ -137,13 +158,15 @@ function continuarCruzamentos(e) {
     agendarGatilho_(FUNCAO_CONTINUAR_CRUZAMENTOS, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
     return;
   }
+  let estado = null;
   try {
     const texto = PropertiesService.getScriptProperties().getProperty(CRUZ_ESTADO_PROP);
     if (!texto) return;
-    console.log(executarCruzamentos_(JSON.parse(texto)));
+    estado = JSON.parse(texto);
+    console.log(executarCruzamentos_(estado));
     regerarPainelDadosSeguro_('relatórios do Drive');
   } catch (e) {
-    erroCruzamentos_(e);
+    erroCruzamentos_(e, estado && estado.etapaCadeia);
     regerarPainelDadosSeguro_('relatórios do Drive');
     throw e;
   } finally {
@@ -153,10 +176,12 @@ function continuarCruzamentos(e) {
 
 /**
  * Executa os cruzamentos a partir de estado.etapa até acabar o tempo desta execução.
- * estado = { etapa, resultados: [mensagens], csv: retomada do CSV em leitura ou null }.
+ * estado = { etapa (posição em itensDaRodada_), ids (rodada parcial) ou null, etapaCadeia, resultados: [mensagens],
+ *   csv: retomada do CSV em leitura ou null }.
  */
 function executarCruzamentos_(estado) {
   const cfg = CONFIG.PLANILHA;
+  const itens = itensDaRodada_(estado);
   const inicio = Date.now();
   const prazo = inicio + cfg.TEMPO_MAXIMO_MS;
   const aba = obterAba_();
@@ -165,7 +190,7 @@ function executarCruzamentos_(estado) {
   if (estado.semAvanco > cfg.MAX_FALHAS) {
     limparEstadoCruzamentos_();
     throw new Error('Cruzamentos interrompidos: ' + cfg.MAX_FALHAS + ' execuções seguidas sem avanço em "' +
-      (CRUZAMENTOS[estado.etapa] || {}).arquivo + '". Resultados até aqui: ' + (estado.resultados.join(' | ') || 'nenhum'));
+      (itens[estado.etapa] || {}).arquivo + '". Resultados até aqui: ' + (estado.resultados.join(' | ') || 'nenhum'));
   }
   // rede de segurança: se o Apps Script encerrar esta execução à força, retoma do último ponto salvo
   salvarEstadoCruzamentos_(estado);
@@ -176,8 +201,8 @@ function executarCruzamentos_(estado) {
     return texto;
   };
 
-  while (estado.etapa < CRUZAMENTOS.length) {
-    const c = CRUZAMENTOS[estado.etapa];
+  while (estado.etapa < itens.length) {
+    const c = itens[estado.etapa];
     statusRelatorio_(c.id, { estado: 'executando', mensagem: estado.csv ? 'Continuando a leitura.' : 'Lendo o relatório.' });
     let r;
     try {
@@ -203,18 +228,18 @@ function executarCruzamentos_(estado) {
     estado.csv = null;
     estado.etapa++;
     // próximo relatório só nesta execução se ainda sobrar bastante tempo (xlsx/planilha não podem ser pausados)
-    if (estado.etapa < CRUZAMENTOS.length && Date.now() - inicio > cfg.TEMPO_MAXIMO_MS / 3) {
+    if (estado.etapa < itens.length && Date.now() - inicio > cfg.TEMPO_MAXIMO_MS / 3) {
       salvarEstadoCruzamentos_(estado);
       agendarGatilho_(FUNCAO_CONTINUAR_CRUZAMENTOS, cfg.ESPERA_CONTINUACAO_MS);
-      return espera(estado.resultados.join(' | ') + ' | Continua sozinho em ~1 min com "' + CRUZAMENTOS[estado.etapa].arquivo + '".');
+      return espera(estado.resultados.join(' | ') + ' | Continua sozinho em ~1 min com "' + itens[estado.etapa].arquivo + '".');
     }
   }
 
   const msg = estado.resultados.join(' | ');
-  registrarResultadoCruzamentos_(aba, msg);
+  registrarResultadoCruzamentos_(aba, msg, estado.ids ? itens : null);
   limparEstadoCruzamentos_();
   gravarStatus_('cruzamentos', { estado: estado.erros ? 'alerta' : 'ok', fim: Date.now(), proxima: null, mensagem: msg });
-  avancarCadeia_('cruzamentos', estado.erros ? estado.erros + ' relatório(s) com erro' : null);
+  avancarCadeia_(estado.etapaCadeia || 'cruzamentos', estado.erros ? estado.erros + ' relatório(s) com erro' : null);
   return msg;
 }
 
@@ -370,12 +395,14 @@ function limparEstadoCruzamentos_() {
   removerGatilhos_(FUNCAO_CONTINUAR_CRUZAMENTOS);
 }
 
-// Resultado da última rodada como nota no cabeçalho da coluna da chave (fica visível na planilha)
-function registrarResultadoCruzamentos_(aba, msg) {
+// Resultado da última rodada como nota no cabeçalho da coluna da chave (fica visível na planilha).
+// itens = rodada parcial da cadeia (a nota diz quais relatórios); null = todos.
+function registrarResultadoCruzamentos_(aba, msg, itens) {
   const col = indiceColuna_(aba, CRUZAMENTOS[0].chaveBase);
   if (!col) return;
   const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
-  aba.getRange(CONFIG.PLANILHA.LINHA_CABECALHO, col).setNote('Último cruzamento com relatórios (' + quando + '):\n' + msg.split(' | ').join('\n'));
+  const quais = itens ? '; ' + itens.map(function (c) { return c.rotulo || c.arquivo; }).join(', ') : '';
+  aba.getRange(CONFIG.PLANILHA.LINHA_CABECALHO, col).setNote('Último cruzamento com relatórios (' + quando + quais + '):\n' + msg.split(' | ').join('\n'));
 }
 
 /* ---------- Mapas de bits (uma linha da base por bit), guardados nas Propriedades do script ---------- */

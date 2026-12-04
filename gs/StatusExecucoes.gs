@@ -64,7 +64,9 @@ function processoVivo_(processo, s, nomesGatilhos, todos) {
   if (ESTADOS_ATIVOS.indexOf(s.estado) < 0) return false;
   if (s.atualizadoEm && Date.now() - s.atualizadoEm <= SEM_SINAL_MS) return true;
   if ((GATILHOS_DO_PROCESSO[processo] || []).some(function (f) { return nomesGatilhos.indexOf(f) >= 0; })) return true;
-  if (processo === 'cadeia' && todos && todos[s.etapa]) return processoVivo_(s.etapa, todos[s.etapa], nomesGatilhos);
+  // etapa da cadeia -> processo (as duas rodadas de relatórios são o processo "cruzamentos")
+  const etapa = processo === 'cadeia' ? (s.etapa === 'cruzamentosFinais' ? 'cruzamentos' : s.etapa) : '';
+  if (etapa && todos && todos[etapa]) return processoVivo_(etapa, todos[etapa], nomesGatilhos);
   return false;
 }
 
@@ -160,7 +162,7 @@ function statusExecucoes() {
   const reg = processos.cruzamentos.relatorios || {};
   processos.cruzamentos.lista = CRUZAMENTOS.map(function (c) {
     const r = reg[c.id] || {};
-    return { id: c.id, arquivo: c.arquivo, rotulo: c.rotulo || c.arquivo, estado: r.estado || '', mensagem: r.mensagem || '', progresso: r.progresso,
+    return { id: c.id, arquivo: c.arquivo, rotulo: c.rotulo || c.arquivo, aposTracking: !!c.aposTracking, estado: r.estado || '', mensagem: r.mensagem || '', progresso: r.progresso,
       fimTexto: texto(r.fim), fim: r.fim || null };
   });
   processos.importacao.arquivo = IMPORTACAO_PROTOCOLOS.arquivo;
@@ -202,7 +204,7 @@ function statusExecucoes() {
 // Nome amigável dos gatilhos na lista "Acionadores" do painel
 const ROTULOS_GATILHOS = {
   atualizarAutorizacoes: 'Atualização de tracking (+ JSON)',
-  executarCadeiaCompleta: 'Cadeia completa (protocolos → relatórios → tracking → JSON)',
+  executarCadeiaCompleta: 'Cadeia completa (protocolos → Anymarket → tracking → OS/MSPC → JSON)',
   continuarAtualizacao: 'Continuação do tracking (uso único)',
   continuarCruzamentos: 'Continuação dos relatórios (uso único)',
   continuarCadeia: 'Próxima etapa da cadeia (uso único)',
