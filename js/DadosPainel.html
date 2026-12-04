@@ -358,10 +358,12 @@
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
-      // "Em transporte": status da solicitação, prazo, contestação e abertura do protocolo da Retorno_Extensão_Shopee
-      // (Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido)
+      // linha da Retorno_Extensão_Shopee do cartão (Pedido_Parceiro = Pedido_Shopee ou, sem ela, Pedido = Pedido):
+      // o link da devolução ("Abrir na Shopee") vale em todas as colunas; em "Em transporte" também
+      // status da solicitação, prazo, contestação e abertura do protocolo
+      var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
+      if (ret && ret.link) cartao.link = ret.link;
       if (coluna === 'transporte') {
-        var ret = retPorShopee[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
         cartao.conferido = conferidoDe(l.protocolo);
       }
@@ -457,10 +459,11 @@
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
-      // "Em transporte": status da devolução da Retorno_Extensão_Amazon
-      // (Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido)
+      // linha da Retorno_Extensão_Amazon do cartão (Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido):
+      // o link ("Abrir na Amazon") vale em todas as colunas; em "Em transporte" também o status da devolução
+      var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
+      if (ret && ret.link) cartao.link = ret.link;
       if (coluna === 'transporte') {
-        var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
         cartao.conferido = conferidoDe(l.protocolo);
       }

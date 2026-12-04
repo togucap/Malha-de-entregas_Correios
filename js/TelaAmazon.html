@@ -703,6 +703,15 @@
     return '<div><dt>' + escapar(rotulo) + '</dt><dd' + (mono && valor ? ' class="mono"' : '') + '>' + escapar(valor || '—') + '</dd></div>';
   }
 
+  // Pedido (KaBuM!) com link para o pedido no manager, em nova aba
+  var URL_PEDIDO = 'https://manager.kabum.com.br/cgi-local/pedido/pedido.cgi?pedido=';
+  function dadoPedido(valor) {
+    var p = String(valor || '').trim();
+    if (!p) return dado('Pedido', '', true);
+    return '<div><dt>Pedido</dt><dd class="mono"><a class="link-pedido" href="' + escapar(URL_PEDIDO + encodeURIComponent(p)) +
+      '" target="_blank" rel="noopener noreferrer" title="Abrir o pedido no manager (nova aba)">' + escapar(p) + '</a></dd></div>';
+  }
+
   function abrirDetalhes(c, origem) {
     estado.aberto = c;
     estado.origem = origem;
@@ -715,11 +724,11 @@
     $('amazonChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
     $('amazonDados').innerHTML = c.tipo === 'retorno'
-      ? dado('Pedido', c.pedido, true) + dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) +
+      ? dadoPedido(c.pedido) + dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) +
         dado('No Payload_Tracking', c.situacao) +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
           dado('Comentário', c.atendimentoManual.comentario) : '')
-      : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
+      : dadoPedido(c.pedido) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
         (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
         (c.retorno ? dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) : '');
@@ -734,7 +743,7 @@
     $('amazonNota').hidden = !nota;
     $('amazonTracking').hidden = !t;
     $('amazonConsultar').disabled = !(t && t.codigo);
-    var link = c.tipo === 'retorno' ? linkAmazon(c.link) : '';
+    var link = linkAmazon(c.link); // retorno e base (linha da aba de retorno do pedido)
     $('amazonLink').hidden = !link;
     $('amazonLink').href = link || '#';
     mostrarManual(c);

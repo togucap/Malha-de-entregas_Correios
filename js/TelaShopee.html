@@ -732,6 +732,15 @@
     return '<div><dt>' + escapar(rotulo) + '</dt><dd' + (mono && valor ? ' class="mono"' : '') + '>' + escapar(valor || '—') + '</dd></div>';
   }
 
+  // Pedido (KaBuM!) com link para o pedido no manager, em nova aba
+  var URL_PEDIDO = 'https://manager.kabum.com.br/cgi-local/pedido/pedido.cgi?pedido=';
+  function dadoPedido(valor) {
+    var p = String(valor || '').trim();
+    if (!p) return dado('Pedido', '', true);
+    return '<div><dt>Pedido</dt><dd class="mono"><a class="link-pedido" href="' + escapar(URL_PEDIDO + encodeURIComponent(p)) +
+      '" target="_blank" rel="noopener noreferrer" title="Abrir o pedido no manager (nova aba)">' + escapar(p) + '</a></dd></div>';
+  }
+
   function abrirDetalhes(c, origem) {
     estado.aberto = c;
     estado.origem = origem;
@@ -744,11 +753,11 @@
     $('shopeeChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
     $('shopeeDados').innerHTML = c.tipo === 'retorno'
-      ? dado('Pedido', c.pedido, true) + dado('Prazo', c.prazo) + dado('Status da solicitação', c.statusSolicitacao) + dado('Situação', c.situacao) +
+      ? dadoPedido(c.pedido) + dado('Prazo', c.prazo) + dado('Status da solicitação', c.statusSolicitacao) + dado('Situação', c.situacao) +
         dado('Contestação', c.contestacao) + (c.abertura ? dado('Abertura do protocolo', c.abertura) : '') +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
           dado('Comentário', c.atendimentoManual.comentario) : '')
-      : dado('Pedido', c.pedido, true) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
+      : dadoPedido(c.pedido) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
         (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
         (c.retorno ? dado('Status da solicitação', c.statusSolicitacao) + dado('Prazo (Retorno_Extensão_Shopee)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
@@ -763,7 +772,7 @@
     $('shopeeNota').hidden = !nota;
     $('shopeeTracking').hidden = !t;
     $('shopeeConsultar').disabled = !(t && t.codigo);
-    var link = c.tipo === 'retorno' ? linkShopee(c.link) : '';
+    var link = linkShopee(c.link); // retorno e base (linha da aba de retorno do pedido)
     $('shopeeLink').hidden = !link;
     $('shopeeLink').href = link || '#';
     mostrarManual(c);
