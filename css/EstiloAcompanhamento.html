@@ -41,6 +41,15 @@
 
 .mais-linhas { display: flex; justify-content: center; margin-top: 12px; }
 
+/* Tabela na altura da janela (dez/2026): pesquisa/filtros no topo e o "Mostrar mais" sempre à vista; só a
+   tabela rola. Janela baixa demais: a tabela fica com no mínimo 240 px e a página volta a rolar. */
+@media (min-width: 601px) {
+  .principal:has(> .vista-tabela:not([hidden])) { padding-bottom: 16px; }
+  .vista-tabela { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+  .vista-tabela > * { flex: 0 0 auto; }
+  .vista-tabela > .tabela-tela { flex: 1 1 0; min-height: 240px; max-height: none; }
+}
+
 /* telas médias: pesquisa + botões na 1ª linha, os quatro filtros na 2ª (2 por linha abaixo de 900 px) */
 @media (max-width: 1400px) {
   .barra-filtros { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "busca busca acoes acoes"; }

@@ -137,7 +137,11 @@ h1, h2, h3, p { margin: 0; }
   min-width: 0;
   overflow-y: auto;
   padding: 22px 28px 40px;
+  /* em coluna: as vistas que cabem na tela (.vista-kanban, .vista-tabela) ocupam a altura que sobra */
+  display: flex;
+  flex-direction: column;
 }
+.principal > * { flex: 0 0 auto; }
 
 .cabecalho {
   display: flex;
