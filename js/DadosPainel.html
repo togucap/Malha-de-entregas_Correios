@@ -20,7 +20,7 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 6; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 7; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, conferido: null, b64: '', alteracoes: [], repetir: false,
@@ -246,10 +246,14 @@
   // Coluna do cartão da base nos kanbans dos marketplaces (Shopee, Amazon e os próximos):
   // finalizado manualmente -> Finalizados; não finalizador -> Em transporte; entregue -> Entregue até a Entrada_Lista dar "Sim";
   // demais finalizadores (expirado, cancelado, desistência…) = encerrado sem entrega -> Finalizados (dez/2026)
-  function colunaBase(l, manual) {
+  // finalizaEntregue: 'lista' (Shopee, padrão) = entregue vai para Finalizados com "Sim" na Entrada_Lista;
+  // 'assistencia' (Amazon, dez/2026) = só com a Assistência técnica preenchida (lista "Sim" fica em Entregue até finalizar à mão)
+  function colunaBase(l, manual, finalizaEntregue) {
     if (manual) return 'finalizados';
     if (!finalizado(l.status)) return 'transporte';
-    return entregue(l.status) && norm(l.entradaLista) !== 'sim' ? 'entregue' : 'finalizados';
+    if (!entregue(l.status)) return 'finalizados';
+    if (finalizaEntregue === 'assistencia') return norm(l.assistencia) === 'sim' ? 'finalizados' : 'entregue';
+    return norm(l.entradaLista) !== 'sim' ? 'entregue' : 'finalizados';
   }
 
   // finalizado manualmente vale como finalizado, seja qual for o status
@@ -454,7 +458,7 @@
     base.forEach(function (l) {
       if (norm(l.parceiro) !== parceiro) return;
       var manual = manualDe(l.protocolo);
-      var coluna = colunaBase(l, manual);
+      var coluna = colunaBase(l, manual, cfg ? cfg.finalizaEntregue : '');
       var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
         manual: manual, duplicidade: duplicidadeDe(l.protocolo),
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,

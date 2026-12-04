@@ -9,12 +9,14 @@
  *     Shopee: noPayloadTracking = situacao, linkAmazon = link, statusDevolucao = statusSolicitacao; a Amazon não
  *     tem prazo, origem, contestacao, DataProtocoloAbertura nem statusTracking. statusDevolucao em
  *     finalizadosAtendimento ("Concluído") fica escondido da coluna (switch "Finalizados atendimento").
- *   - Aba base com Parceiro_Nome = PARCEIRO_AMAZON, como na Shopee: "Em transporte" (status não finalizador),
- *     "Entregue" (entregue de fato e Entrada_Lista diferente de "Sim"), "Finalizados" (entregue com Entrada_Lista "Sim",
- *     demais finalizadores — expirado, cancelado, desistência — ou finalizado manualmente; dez/2026).
+ *   - Aba base com Parceiro_Nome = PARCEIRO_AMAZON: "Em transporte" (status não finalizador); "Entregue" (entregue de
+ *     fato sem Assistência técnica, com ou sem "Sim" na Entrada_Lista: fica até alguém finalizar ou até o corte de 25 dias);
+ *     "Finalizados" (entregue com Assistência técnica preenchida, demais finalizadores — expirado, cancelado,
+ *     desistência — ou finalizado manualmente). Regra própria da Amazon (dez/2026, ENTREGUE_FINALIZA_AMAZON); na Shopee
+ *     o entregue vai para Finalizados com "Sim" na Entrada_Lista.
  * observacaoStatus (dez/2026) aparece no cartão e na janela (Pendente e "Em transporte").
- * Finalizados da Amazon com mais de 25 dias saem do quadro mesmo sem "Sim" na Entrada_Lista (decisão dez/2026:
- * AMAZON fora de PARCEIROS_SEM_CORTE, gs/PainelDados).
+ * Finalizados e entregues da Amazon com mais de 25 dias (Data Ocorrencia) saem do quadro e ficam só no total (decisão
+ * dez/2026: AMAZON fora de PARCEIROS_SEM_CORTE, gs/PainelDados; ~1.600 entregues antigos com lista "Sim" não voltam).
  * O cartão pendente mostra o Pedido (coluna da aba, do cruzamento manual com o Anymarket) e o tracking da linha da
  * base com Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido.
  * Comparações de texto sem acento/maiúsculas. Mudou uma regra aqui: regerar o JSON (menu "Regerar dados do painel").
@@ -35,3 +37,8 @@ const REGRA_PENDENTE_AMAZON = {
 };
 
 const PARCEIRO_AMAZON = 'AMAZON';
+
+// O que leva um cartão entregue (statusEntregue_) direto para Finalizados: 'assistencia' = Assistencia_Tecnica
+// preenchida (Amazon, dez/2026: entregue com "Sim" na Entrada_Lista continua em Entregue até ser finalizado à mão);
+// 'lista' = "Sim" na Entrada_Lista (regra da Shopee e padrão de JSON antigo). Vai em config.amazon.finalizaEntregue.
+const ENTREGUE_FINALIZA_AMAZON = 'assistencia';

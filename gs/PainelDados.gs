@@ -48,9 +48,9 @@ const PAINEL_DADOS = {
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
   // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
-  // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte; 7 = config.amazon.finalizaEntregue, entregue da Amazon só finaliza com assistência). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 6
+  CODIGO: 7
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -500,7 +500,8 @@ function secaoAmazonPainel_(fuso) {
     const mapa = lerAtendimentoMarketplace_(ATENDIMENTO_AMAZON).mapa;
     Object.keys(mapa).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapa[k]); });
     const ret = secaoRetornoPainel_(RETORNO_EXTENSAO_AMAZON, PAINEL_DADOS.COLUNAS_RETORNO_AMAZON, fuso);
-    return { config: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON },
+    return { config: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON,
+        finalizaEntregue: typeof ENTREGUE_FINALIZA_AMAZON === 'undefined' ? 'lista' : ENTREGUE_FINALIZA_AMAZON },
       retorno: ret.secao, atendimento: atendimento, faltando: ret.faltando, erro: '' };
   } catch (e) {
     const erro = mensagemErro_(e);
