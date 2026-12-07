@@ -80,35 +80,47 @@ function mensagemErro_(e) {
 
 /* ---------- Tracking (chamadas por atualizar_, em Planilha.gs) ---------- */
 
-let statusTrackingExec_ = null; // estado desta execução: { ciclo, ultimaGravacao }
+let statusTrackingExec_ = null; // estado desta execução: { ciclo, base (feitas do ciclo no início), ultimaGravacao }
 
 /**
  * Início de uma execução da atualização. novoCiclo = começa da primeira linha (sem cursor).
- * pendentes = linhas que ainda serão consultadas no ciclo (a partir do cursor).
+ * pendentes = linhas que ainda serão consultadas no ciclo (a partir do cursor). nota = complemento da mensagem.
+ * O ciclo (com as linhas já feitas) é gravado junto com o progresso a cada lote (statusTrackingProgresso_): se o
+ * Apps Script encerrar a execução à força, a seguinte continua da contagem certa. Devolve o aviso de execução
+ * anterior interrompida (estado ainda "executando" ao começar esta) ou ''.
  */
-function statusTrackingInicio_(novoCiclo, pendentes, reprocessar, origem) {
+function statusTrackingInicio_(novoCiclo, pendentes, reprocessar, origem, nota) {
   const anterior = lerStatus_('tracking');
   const ciclo = novoCiclo || !anterior.ciclo
     ? { inicio: Date.now(), feitas: 0, reprocessar: !!reprocessar, origem: origem || 'menu' }
     : anterior.ciclo;
-  statusTrackingExec_ = { ciclo: ciclo, ultimaGravacao: Date.now() };
+  // só uma execução do tracking roda por vez (trava do script): "executando" aqui = a anterior não chegou ao fim
+  const interrompida = anterior.estado === 'executando' && anterior.execucaoInicio
+    ? 'A execução anterior (iniciada às ' + Utilities.formatDate(new Date(anterior.execucaoInicio), Session.getScriptTimeZone(), 'HH:mm') +
+      ') foi encerrada pelo Apps Script antes do fim (provável tempo máximo de execução); retomada do último lote gravado.'
+    : '';
+  if (interrompida) ciclo.interrupcoes = (ciclo.interrupcoes || 0) + 1;
+  statusTrackingExec_ = { ciclo: ciclo, base: ciclo.feitas || 0, ultimaGravacao: Date.now() };
   gravarStatus_('tracking', {
     estado: 'executando',
     ciclo: ciclo,
     execucaoInicio: Date.now(),
     proxima: null,
     progresso: { feitas: ciclo.feitas, restantes: pendentes },
-    mensagem: (novoCiclo ? 'Ciclo iniciado' : 'Continuando o ciclo') + ': ' + pendentes + ' linha(s) a consultar.'
+    mensagem: (novoCiclo ? 'Ciclo iniciado' : 'Continuando o ciclo') + ': ' + pendentes + ' linha(s) a consultar.' + (nota || '') +
+      (interrompida ? ' ' + interrompida : '')
   });
+  return interrompida;
 }
 
-// Depois de cada lote gravado (com intervalo mínimo entre gravações, salvo `forcar`)
+// Depois de cada lote gravado (com intervalo mínimo entre gravações, salvo `forcar`); grava também o ciclo
 function statusTrackingProgresso_(feitasExecucao, restantes, forcar) {
   const ex = statusTrackingExec_;
   if (!ex) return;
   if (!forcar && Date.now() - ex.ultimaGravacao < STATUS_INTERVALO_PROGRESSO) return;
   ex.ultimaGravacao = Date.now();
-  gravarStatus_('tracking', { progresso: { feitas: ex.ciclo.feitas + feitasExecucao, restantes: restantes } });
+  ex.ciclo.feitas = ex.base + feitasExecucao;
+  gravarStatus_('tracking', { ciclo: ex.ciclo, progresso: { feitas: ex.ciclo.feitas, restantes: restantes } });
 }
 
 /**
@@ -116,14 +128,15 @@ function statusTrackingProgresso_(feitasExecucao, restantes, forcar) {
  * 'alerta' (Rastro recusou ou falha de comunicação; nova tentativa agendada).
  */
 function statusTrackingFim_(estado, mensagem, feitasExecucao, restantes, esperaMs) {
-  const ex = statusTrackingExec_ || { ciclo: lerStatus_('tracking').ciclo || { inicio: Date.now(), feitas: 0 } };
-  ex.ciclo.feitas += feitasExecucao;
+  const ex = statusTrackingExec_;
+  const ciclo = ex ? ex.ciclo : (lerStatus_('tracking').ciclo || { inicio: Date.now(), feitas: 0 });
+  ciclo.feitas = ex ? ex.base + feitasExecucao : (ciclo.feitas || 0) + feitasExecucao;
   const agora = Date.now();
   const mudancas = {
     estado: estado,
-    ciclo: ex.ciclo,
+    ciclo: ciclo,
     execucaoFim: agora,
-    progresso: { feitas: ex.ciclo.feitas, restantes: restantes },
+    progresso: { feitas: ciclo.feitas, restantes: restantes },
     proxima: esperaMs ? agora + esperaMs : null,
     mensagem: mensagem
   };

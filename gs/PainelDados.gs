@@ -43,6 +43,7 @@ const PAINEL_DADOS = {
   INCLUIDO_PROP: 'PAINEL_JSON_ULTIMO_NUM', // último nº do registro já dentro do JSON
   SEQ_PROP: 'PAINEL_REG_SEQ',              // último nº usado no registro (nunca volta)
   PENDENTE_PROP: 'PAINEL_JSON_PENDENTE',   // mudança que não entrou no registro: regerar na manutenção
+  DURACAO_PROP: 'PAINEL_JSON_DURACAO_MS',  // quanto levou a última regeneração (o tracking só regera se couber no tempo)
   MANUTENCAO: 'manterPainelDados',
   MANUTENCAO_MIN: 30,
   CACHE_TTL_S: 6 * 60 * 60,
@@ -252,7 +253,7 @@ function regerarPainelDados_(motivo) {
     console.warn('Registro_Alteracoes não limpo: ' + mensagemErro_(e));
   }
   guardarJsonNoCache_(meta, pedacos);
-  props.setProperties({ [PAINEL_DADOS.VERSAO_PROP]: meta.versao, [PAINEL_DADOS.INCLUIDO_PROP]: String(seq) });
+  props.setProperties({ [PAINEL_DADOS.VERSAO_PROP]: meta.versao, [PAINEL_DADOS.INCLUIDO_PROP]: String(seq), [PAINEL_DADOS.DURACAO_PROP]: String(Date.now() - inicio) });
   props.deleteProperty(PAINEL_DADOS.PENDENTE_PROP);
   try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador manterPainelDados não criado: ' + mensagemErro_(e)); }
 
@@ -563,10 +564,10 @@ function dataDoPainel_(v) {
  * Registra as linhas [primeira, primeira + qtd) da aba base. comRemocao: linha que saiu do painel (sem
  * parceiro / finalizado antigo) vira "remover" (edição manual); no tracking só entram as linhas do painel.
  */
-function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao) {
+function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao, ctxPronto) {
   if (qtd <= 0) return [];
   const fuso = aba.getParent().getSpreadsheetTimeZone();
-  const ctx = contextoBasePainel_(aba);
+  const ctx = ctxPronto || contextoBasePainel_(aba);
   if (ctx.iChave < 0) return [];
   const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
   const entradas = [];
@@ -594,10 +595,13 @@ function registrarLinhasRetorno_(aba, primeira, qtd, origem, tipo) {
   return registrarAlteracoes_(entradas, origem);
 }
 
-// Para o tracking: falha no registro nunca interrompe o lote (fica pendente para a manutenção)
+// Para o tracking: falha no registro nunca interrompe o lote (fica pendente para a manutenção).
+// O contexto (cabeçalho + Estado_Manual) é lido uma vez por execução, não a cada lote.
+let ctxRegistroTracking_ = null;
 function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem) {
   try {
-    comTravaRegistro_(10000, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false); });
+    if (!ctxRegistroTracking_) ctxRegistroTracking_ = contextoBasePainel_(aba);
+    comTravaRegistro_(10000, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false, ctxRegistroTracking_); });
   } catch (e) {
     console.warn('Registro_Alteracoes não gravado: ' + mensagemErro_(e));
     marcarPainelPendente_();

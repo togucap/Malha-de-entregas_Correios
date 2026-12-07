@@ -29,8 +29,13 @@ const CONFIG = {
     COL_DATA: 'Data Ocorrencia',
     COL_CIDADE: 'cidade ultima interação',
     COL_PREVISAO: 'Data Prevista Entrega', // dtPrevista do Rastro (Jadlog: se o proxy da Intelipost enviar)
+    // Só pedidos OUT (dez/2026, pedido do usuário): o tracking consulta só as linhas com Parceiro_Nome preenchido
+    // (cruzamento Anymarket). false = base inteira. Sem a coluna na aba, consulta a base inteira e avisa.
+    COL_PARCEIRO: 'Parceiro_Nome',
+    SOMENTE_PARCEIROS: true,
     LOTE: 10,                         // linhas por lote (gravadas juntas na planilha)
     TEMPO_MAXIMO_MS: 4.5 * 60 * 1000,   // não inicia lote que possa passar disso (limite do Apps Script: 6 min)
+    LIMITE_EXECUCAO_MS: 5.5 * 60 * 1000, // depois dos lotes: só regera o Painel_JSON se couber antes disso
     ESPERA_CONTINUACAO_MS: 60 * 1000,   // intervalo até a continuação automática
     ESPERA_SEGURANCA_MS: 7 * 60 * 1000, // retomada se a execução for encerrada à força pelo Apps Script
     ESPERA_SOBRECARGA_MS: 5 * 60 * 1000, // pausa quando o Rastro recusa o lote inteiro (429/5xx)

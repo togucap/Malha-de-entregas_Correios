@@ -166,6 +166,9 @@ function atualizar_(reprocessar, automatico, origem) {
     protocolos: lerColunaOpcional_(aba, cfg.COL_PROTOCOLO, total),
     fuso: aba.getParent().getSpreadsheetTimeZone()
   };
+  // só pedidos OUT (Parceiro_Nome preenchido; cfg.SOMENTE_PARCEIROS): o resto da base fica fora do tracking por enquanto
+  const parceiros = cfg.SOMENTE_PARCEIROS ? lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total) : null;
+  let semParceiro = 0;
 
   // "Reprocessar todas" pelo menu sempre começa da primeira linha de dados
   if (reprocessar && !automatico) [CURSOR_PROP, CURSOR_ABA_PROP].forEach(function (k) { props.deleteProperty(k); });
@@ -185,9 +188,13 @@ function atualizar_(reprocessar, automatico, origem) {
       (tipo === TIPO_CODIGO.JADLOG && comJadlog && !!codigoIntelipost_(dados.protocolos[i][0]));
     if (!consultavel) continue;
     if (!reprocessar && statusFinalizado_(status[i][0])) continue;
+    if (parceiros && !String(parceiros[i][0] == null ? '' : parceiros[i][0]).trim()) { semParceiro++; continue; }
     pendentes.push(i);
   }
-  statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem);
+  const notaParceiros = !cfg.SOMENTE_PARCEIROS ? ''
+    : parceiros ? ' Só pedidos OUT (' + cfg.COL_PARCEIRO + ' preenchido): ' + semParceiro + ' linha(s) sem parceiro fora do tracking.'
+      : ' Coluna "' + cfg.COL_PARCEIRO + '" não encontrada: consultando a base inteira.';
+  const interrompida = statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem, notaParceiros);
 
   // Rede de segurança: se o Apps Script encerrar esta execução à força, este gatilho
   // retoma do último lote gravado. É substituído no fim normal da execução.
@@ -240,11 +247,14 @@ function atualizar_(reprocessar, automatico, origem) {
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
   }
 
-  if (feitas) regerarPainelDadosSeguro_('tracking'); // JSON do painel com o resultado desta execução
-  let msg = feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' +
+  let msg = feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros +
     resumoConsultas_('Rastro', rastro) + resumoConsultas_('Intelipost', intelipost) +
-    (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').');
+    (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').') +
+    (interrompida ? ' ' + interrompida : '');
   console.log(msg);
+  // O estado (painel de execuções) e o cursor são gravados ANTES do trabalho pesado do fim (Payload_Tracking,
+  // Painel_JSON): se o Apps Script encerrar a execução por tempo, o ciclo não perde a contagem (dez/2026: o
+  // progresso "voltava" para o número do início da execução a cada retomada).
   if (proxima === null) {
     encerrarCiclo_();
     statusTrackingFim_('ok', msg, feitas, 0, null);
@@ -260,7 +270,9 @@ function atualizar_(reprocessar, automatico, origem) {
       alertaJson = 'Payload_Tracking não gerado (' + motivo + ')';
       msg += ' ' + alertaJson + '.';
     }
+    gravarStatus_('tracking', { mensagem: msg, ultimaConclusaoMensagem: msg });
     avancarCadeia_('tracking', alertaJson);
+    if (feitas) regerarPainelNoTracking_(inicio);
     return msg;
   }
 
@@ -277,6 +289,7 @@ function atualizar_(reprocessar, automatico, origem) {
     msg += ' A API Rastro recusou as consultas (' + sobrecarga + '); nova tentativa automática em ~' +
       espera + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
+    if (feitas) regerarPainelNoTracking_(inicio);
     return msg;
   }
 
@@ -285,11 +298,28 @@ function atualizar_(reprocessar, automatico, origem) {
     console.warn('Falha na linha ' + linha + ': ' + texto);
     msg += ' Falha de comunicação na linha ' + linha + ' (' + texto + '); nova tentativa automática em ~' + espera + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
+    if (feitas) regerarPainelNoTracking_(inicio);
     return msg;
   }
   msg += ' Tempo limite atingido: a atualização continua sozinha em ~' + espera + ' a partir da linha ' + linha + '.';
   statusTrackingFim_('aguardando', msg, feitas, restantes, esperaMs);
+  if (feitas) regerarPainelNoTracking_(inicio);
   return msg;
+}
+
+/**
+ * Painel_JSON no fim de uma execução do tracking, só se couber antes de cfg.LIMITE_EXECUCAO_MS (estimativa pela
+ * duração da última regeneração). Sem tempo, fica pendente para o acionador manterPainelDados; as linhas do
+ * ciclo já chegaram aos painéis pelo Registro_Alteracoes (registrarLinhasBaseSeguro_ a cada lote).
+ */
+function regerarPainelNoTracking_(inicio) {
+  const duracao = Number(PropertiesService.getScriptProperties().getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
+  if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
+    console.log('Painel_JSON: sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) + ' s); fica para a manutenção.');
+    marcarPainelPendente_();
+    return;
+  }
+  regerarPainelDadosSeguro_('tracking');
 }
 
 /* ---------- Continuação automática (gatilho de tempo de uso único) ---------- */
