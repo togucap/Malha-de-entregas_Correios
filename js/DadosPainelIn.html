@@ -1,0 +1,255 @@
+<script>
+/*
+ * Dados da tela "Acompanhamento - IN" no navegador (gs/PainelIn; dez/2026). Mesmo funcionamento do js/DadosPainel,
+ * com dados próprios (protocolos sem Parceiro_Nome, 62 mil linhas na base), para o painel do OUT continuar leve:
+ * - só começa quando a vista "acompanhamento-in" é aberta pela primeira vez (evento vistamostrada);
+ * - depois confere a cada 30 s só com a vista aberta e a aba visível (e no botão Atualizar da tela);
+ * - painelInSincronizar(versão, último nº) -> nada / alterações do Registro_Alteracoes_IN / JSON novo inteiro;
+ *   sem DecompressionStream, painelInTexto() manda o texto pronto;
+ * - cópia no localStorage ('malha-painel-in'); conjuntos do registro: "base" (chave Protocolo) e "manual".
+ * Tela: DadosPainelIn.assinar(fn), telaAcompanhamento() no formato de DadosPainel.telaAcompanhamento()
+ * (finalizadosForaPorGrupo = finalizados antigos por Transporte).
+ */
+(function () {
+  var INTERVALO = 30000;
+  var LOCAL = 'malha-painel-in';
+  var VISTA = 'acompanhamento-in';
+  var st = { versao: '', ultimoNum: 0, dados: null, base: null, manual: null, b64: '', alteracoes: [], repetir: false,
+    conferidoEm: null, carregando: false, erro: '', pronto: false, iniciado: false, aberta: false };
+  var ouvintes = [];
+
+  function temServidor() { return !!(window.google && google.script && google.script.run); }
+  function norm(v) { return String(v == null ? '' : v).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function chave(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
+  function avisar(motivo) { ouvintes.forEach(function (fn) { try { fn(motivo); } catch (e) { console.error(e); } }); }
+
+  /* ---------- Cópia em memória ---------- */
+
+  function indexar(conjunto) {
+    var mapa = new Map();
+    if (!conjunto) return mapa;
+    var i = conjunto.colunas.indexOf(conjunto.chave);
+    conjunto.linhas.forEach(function (l) { var k = chave(l[i]); if (k) mapa.set(k, l); });
+    return mapa;
+  }
+
+  function aplicar(alteracoes) {
+    (alteracoes || []).forEach(function (a) {
+      var mapas = { base: st.base, manual: st.manual };
+      var num = a[0], mapa = mapas[a[1]];
+      if (num <= st.ultimoNum) return;
+      st.ultimoNum = num;
+      if (!mapa) return;
+      if (a[2] === 'remover') mapa.delete(a[3]);
+      else { try { mapa.set(a[3], JSON.parse(a[4])); } catch (e) { /* registro ilegível: fica para o próximo JSON */ } }
+      st.alteracoes.push(a);
+    });
+  }
+
+  function abrirJson(texto, versao, ultimoNum, b64) {
+    st.dados = JSON.parse(texto);
+    st.base = indexar(st.dados.base);
+    st.manual = new Map(Object.keys(st.dados.manual || {}).map(function (k) { return [k, st.dados.manual[k]]; }));
+    st.versao = versao;
+    st.ultimoNum = ultimoNum;
+    st.alteracoes = [];
+    st.b64 = b64 || '';
+    st.pronto = true;
+  }
+
+  function descomprimir(b64) {
+    if (!window.DecompressionStream) return Promise.reject(new Error('sem DecompressionStream'));
+    var bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
+
+  function guardar() {
+    if (!st.b64) return;
+    try {
+      localStorage.setItem(LOCAL, JSON.stringify({ versao: st.versao, ultimoNumJson: st.ultimoNumJson, b64: st.b64, alteracoes: st.alteracoes }));
+    } catch (e) { /* sem espaço ou bloqueado: segue só em memória */ }
+  }
+
+  function carregarGuardado() {
+    var salvo;
+    try { salvo = JSON.parse(localStorage.getItem(LOCAL) || 'null'); } catch (e) { salvo = null; }
+    if (!salvo || !salvo.b64) return Promise.resolve(false);
+    return descomprimir(salvo.b64).then(function (texto) {
+      abrirJson(texto, salvo.versao, salvo.ultimoNumJson, salvo.b64);
+      st.ultimoNumJson = salvo.ultimoNumJson;
+      aplicar(salvo.alteracoes);
+      avisar('local');
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  /* ---------- Conferência com o servidor ---------- */
+
+  var LIMITE_ESPERA = 120000; // primeiro acesso: o servidor gera o JSON do IN na hora (base grande)
+  var ESPERAS_NOVA_TENTATIVA = [3000, 8000];
+
+  function sincronizar() {
+    if (st.carregando) { st.repetir = true; return; }
+    if (!temServidor()) {
+      st.erro = 'Abra o painel pelo Apps Script (menu Correios › Abrir painel ou App da Web).'; avisar('erro');
+      return;
+    }
+    st.carregando = true;
+    var pedido = st.pedido = (st.pedido || 0) + 1;
+    function vale() { return st.pedido === pedido; }
+    var vigia = setTimeout(function () {
+      if (!vale()) return;
+      st.pedido++;
+      st.falhas = ESPERAS_NOVA_TENTATIVA.length;
+      falhar(new Error('o servidor não respondeu em ' + (LIMITE_ESPERA / 1000) + ' s'));
+    }, LIMITE_ESPERA);
+    avisar('carregando');
+    try {
+      google.script.run.withSuccessHandler(function (texto) {
+        if (!vale()) return;
+        clearTimeout(vigia);
+        var r;
+        try { r = JSON.parse(texto); } catch (e) { return falharLocal(e); }
+        receber(r).then(function (mudou) {
+          st.carregando = false;
+          st.erro = '';
+          st.falhas = 0;
+          st.conferidoEm = new Date();
+          avisar(mudou ? 'dados' : 'conferido');
+          if (st.repetir) { st.repetir = false; sincronizar(); }
+        }).catch(falharLocal);
+      }).withFailureHandler(function (e) {
+        if (!vale()) return;
+        clearTimeout(vigia);
+        falhar(e);
+      }).painelInSincronizar(st.versao, st.ultimoNum);
+    } catch (e) { // função ausente no servidor que atende o painel (script PainelIn não copiado)
+      clearTimeout(vigia);
+      st.falhas = ESPERAS_NOVA_TENTATIVA.length;
+      falhar(new Error('o servidor não tem o script PainelIn (' + (e && e.message ? e.message : e) + ')'));
+    }
+  }
+
+  function falharLocal(e) {
+    console.error('DadosPainelIn: erro ao abrir os dados no navegador', e);
+    try { localStorage.removeItem(LOCAL); } catch (x) { /* bloqueado */ }
+    st.versao = '';
+    st.ultimoNum = 0;
+    falhar(new Error('erro ao abrir os dados neste navegador: ' + (e && e.message ? e.message : e)));
+  }
+
+  function falhar(e) {
+    st.carregando = false;
+    st.repetir = false;
+    st.falhas = (st.falhas || 0) + 1;
+    if (st.falhas <= ESPERAS_NOVA_TENTATIVA.length) {
+      setTimeout(sincronizar, ESPERAS_NOVA_TENTATIVA[st.falhas - 1]);
+      return;
+    }
+    var motivo = e && e.message ? e.message : String(e);
+    st.erro = st.pronto
+      ? 'Não foi possível conferir os dados do IN com o servidor agora (' + motivo + '). A tela continua com os dados de ' +
+        (st.dados ? st.dados.geradoEm : '') + '; nova tentativa em 30 s.'
+      : 'Não foi possível ler os dados do IN: ' + motivo;
+    avisar('erro');
+  }
+
+  function receber(r) {
+    return Promise.resolve().then(function () {
+      if (!r || !r.tipo) throw new Error('resposta inesperada do servidor');
+      if (r.tipo === 'nada') return false;
+      if (r.tipo === 'alteracoes') {
+        aplicar(r.alteracoes);
+        guardar();
+        return true;
+      }
+      return descomprimir(r.dados).then(function (texto) {
+        return texto;
+      }, function () {
+        return new Promise(function (ok, erro) {
+          google.script.run.withSuccessHandler(ok).withFailureHandler(erro).painelInTexto();
+        }).then(function (texto) { r.dados = ''; return texto; });
+      }).then(function (texto) {
+        abrirJson(texto, r.versao, r.meta.ultimoNum, r.dados);
+        st.ultimoNumJson = r.meta.ultimoNum;
+        aplicar(r.alteracoes);
+        guardar();
+        return true;
+      });
+    });
+  }
+
+  /* ---------- Regras (vêm do servidor) ---------- */
+
+  function finalizado(status) {
+    var cfg = st.dados.config, t = norm(status);
+    if (t.indexOf(norm(cfg.marcaExpirado)) >= 0) return true;
+    if (!t || /^erro/.test(t) || t.indexOf('nao entregue') >= 0) return false;
+    return cfg.finais.some(function (f) { return t.indexOf(f) >= 0; });
+  }
+  function manualDe(protocolo) { return st.manual ? st.manual.get(chave(protocolo)) || null : null; }
+  function duplicidadeDe(protocolo) {
+    if (manualDe(protocolo)) return '';
+    var d = st.dados.duplicidades || {};
+    return d[chave(protocolo)] || '';
+  }
+
+  function telaAcompanhamento() {
+    var d = st.dados, cols = d.base.colunas, iStatus = cols.indexOf('Status tracking'), iProt = cols.indexOf('Protocolo');
+    var linhas = Array.from(st.base.values());
+    var manuais = linhas.map(function (l) { return iProt >= 0 ? manualDe(l[iProt]) : null; });
+    return {
+      colunas: cols,
+      rotulos: cols.map(function (c) { return d.config.rotulos[c] || c; }),
+      linhas: linhas,
+      finalizadas: linhas.map(function (l, k) { return !!manuais[k] || (iStatus >= 0 && finalizado(l[iStatus])); }),
+      manuais: manuais,
+      duplicidades: linhas.map(function (l) { return iProt >= 0 ? duplicidadeDe(l[iProt]) : ''; }),
+      faltando: d.faltando.base,
+      atualizadoEm: d.geradoEm,
+      diasFinalizados: d.diasFinalizados,
+      finalizadosFora: d.totais.finalizadosFora,
+      finalizadosForaPorGrupo: d.totais.finalizadosForaPorTransporte || {}
+    };
+  }
+
+  /* ---------- Ciclo ---------- */
+
+  function horaConferida() {
+    var c = st.conferidoEm;
+    return c ? ('0' + c.getHours()).slice(-2) + ':' + ('0' + c.getMinutes()).slice(-2) + ':' + ('0' + c.getSeconds()).slice(-2) : '';
+  }
+
+  // primeira abertura da vista: cópia local na hora + conferência; depois a cada 30 s com a vista aberta
+  function iniciar() {
+    if (st.iniciado) { sincronizar(); return; }
+    st.iniciado = true;
+    carregarGuardado().then(sincronizar);
+    setInterval(function () { if (!document.hidden && st.aberta) sincronizar(); }, INTERVALO);
+  }
+
+  window.DadosPainelIn = {
+    assinar: function (fn) { ouvintes.push(fn); if (st.pronto) fn('local'); },
+    atualizar: function () { if (!st.iniciado) iniciar(); else sincronizar(); },
+    pronto: function () { return st.pronto; },
+    estado: function () {
+      return { pronto: st.pronto, carregando: st.carregando, erro: st.erro, geradoEm: st.dados ? st.dados.geradoEm : '',
+        conferidoEm: horaConferida(), pendentes: st.alteracoes.length };
+    },
+    textoAtualizacao: function () {
+      if (!st.dados) return st.carregando ? 'Preparando os dados do IN (o primeiro acesso pode levar alguns minutos)…' : '';
+      return 'Dados de ' + st.dados.geradoEm + (st.alteracoes.length ? ' + ' + st.alteracoes.length + ' alteração(ões)' : '') +
+        (st.carregando ? ' · conferindo com o servidor…' : st.conferidoEm ? ' · conferido às ' + horaConferida() : '');
+    },
+    finalizado: function (s) { return st.dados ? finalizado(s) : false; },
+    telaAcompanhamento: telaAcompanhamento
+  };
+
+  document.addEventListener('vistamostrada', function (ev) {
+    st.aberta = ev.detail === VISTA;
+    if (st.aberta) iniciar();
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && st.aberta && st.pronto) sincronizar(); });
+})();
+</script>

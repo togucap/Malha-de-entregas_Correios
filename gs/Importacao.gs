@@ -135,10 +135,10 @@ function importar_() {
   if (final.length) aba.getRange(cab + 1, 1, final.length, largura).setValues(final);
   if (totalAntes > final.length) aba.getRange(cab + 1 + final.length, 1, totalAntes - final.length, largura).clearContent();
   regerarPainelDadosSeguro_('importação de protocolos');
+  marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
 
   // as linhas mudaram de posição: a atualização de status em andamento recomeça do início da planilha
-  const props = PropertiesService.getScriptProperties();
-  [CURSOR_PROP, CURSOR_ABA_PROP].forEach(function (k) { props.deleteProperty(k); });
+  apagarCursoresTracking_(); // OUT e IN (gs/Planilha)
 
   console.log(resumo);
   return resumo + ' Cópia anterior na aba oculta "' + aba.getName() + '_backup".';

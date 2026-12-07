@@ -18,7 +18,7 @@
 const STATUS_PREFIXO = 'PAINEL_STATUS_';
 // resposta de quem não conseguiu o lock (outra execução em andamento); comparada pela cadeia
 const MSG_OCUPADO = 'Há outra execução em andamento (atualização, relatórios ou importação). Tente novamente em alguns minutos.';
-const PROCESSOS_PAINEL = ['cadeia', 'importacao', 'cruzamentos', 'tracking', 'json'];
+const PROCESSOS_PAINEL = ['cadeia', 'importacao', 'cruzamentos', 'tracking', 'json', 'trackingIn']; // trackingIn: IN, fora da cadeia (dez/2026)
 const STATUS_MSG_MAX = 1500;            // tamanho máximo da mensagem guardada (limite das Propriedades: 9 KB por valor)
 const STATUS_INTERVALO_PROGRESSO = 5000; // no máximo uma gravação de progresso a cada 5 s
 
@@ -52,6 +52,7 @@ const GATILHOS_DO_PROCESSO = {
   cadeia: ['continuarCadeia', 'painelIniciarCadeia'],
   cruzamentos: ['continuarCruzamentos', 'painelIniciarCruzamentos'],
   tracking: ['continuarAtualizacao', 'painelIniciarTracking'],
+  trackingIn: ['continuarAtualizacaoIn', 'painelIniciarTrackingIn'],
   importacao: [],
   json: []
 };
@@ -80,7 +81,7 @@ function mensagemErro_(e) {
 
 /* ---------- Tracking (chamadas por atualizar_, em Planilha.gs) ---------- */
 
-let statusTrackingExec_ = null; // estado desta execução: { ciclo, base (feitas do ciclo no início), ultimaGravacao }
+let statusTrackingExec_ = null; // estado desta execução: { processo, ciclo, base (feitas do ciclo no início), ultimaGravacao }
 
 /**
  * Início de uma execução da atualização. novoCiclo = começa da primeira linha (sem cursor).
@@ -88,9 +89,11 @@ let statusTrackingExec_ = null; // estado desta execução: { ciclo, base (feita
  * O ciclo (com as linhas já feitas) é gravado junto com o progresso a cada lote (statusTrackingProgresso_): se o
  * Apps Script encerrar a execução à força, a seguinte continua da contagem certa. Devolve o aviso de execução
  * anterior interrompida (estado ainda "executando" ao começar esta) ou ''.
+ * processo: 'tracking' (OUT, padrão) ou 'trackingIn' (IN); as funções seguintes usam o desta execução.
  */
-function statusTrackingInicio_(novoCiclo, pendentes, reprocessar, origem, nota) {
-  const anterior = lerStatus_('tracking');
+function statusTrackingInicio_(novoCiclo, pendentes, reprocessar, origem, nota, processo) {
+  const proc = processo || 'tracking';
+  const anterior = lerStatus_(proc);
   const ciclo = novoCiclo || !anterior.ciclo
     ? { inicio: Date.now(), feitas: 0, reprocessar: !!reprocessar, origem: origem || 'menu' }
     : anterior.ciclo;
@@ -100,8 +103,8 @@ function statusTrackingInicio_(novoCiclo, pendentes, reprocessar, origem, nota) 
       ') foi encerrada pelo Apps Script antes do fim (provável tempo máximo de execução); retomada do último lote gravado.'
     : '';
   if (interrompida) ciclo.interrupcoes = (ciclo.interrupcoes || 0) + 1;
-  statusTrackingExec_ = { ciclo: ciclo, base: ciclo.feitas || 0, ultimaGravacao: Date.now() };
-  gravarStatus_('tracking', {
+  statusTrackingExec_ = { processo: proc, ciclo: ciclo, base: ciclo.feitas || 0, ultimaGravacao: Date.now() };
+  gravarStatus_(proc, {
     estado: 'executando',
     ciclo: ciclo,
     execucaoInicio: Date.now(),
@@ -120,7 +123,7 @@ function statusTrackingProgresso_(feitasExecucao, restantes, forcar) {
   if (!forcar && Date.now() - ex.ultimaGravacao < STATUS_INTERVALO_PROGRESSO) return;
   ex.ultimaGravacao = Date.now();
   ex.ciclo.feitas = ex.base + feitasExecucao;
-  gravarStatus_('tracking', { ciclo: ex.ciclo, progresso: { feitas: ex.ciclo.feitas, restantes: restantes } });
+  gravarStatus_(ex.processo, { ciclo: ex.ciclo, progresso: { feitas: ex.ciclo.feitas, restantes: restantes } });
 }
 
 /**
@@ -129,7 +132,8 @@ function statusTrackingProgresso_(feitasExecucao, restantes, forcar) {
  */
 function statusTrackingFim_(estado, mensagem, feitasExecucao, restantes, esperaMs) {
   const ex = statusTrackingExec_;
-  const ciclo = ex ? ex.ciclo : (lerStatus_('tracking').ciclo || { inicio: Date.now(), feitas: 0 });
+  const proc = ex ? ex.processo : 'tracking';
+  const ciclo = ex ? ex.ciclo : (lerStatus_(proc).ciclo || { inicio: Date.now(), feitas: 0 });
   ciclo.feitas = ex ? ex.base + feitasExecucao : (ciclo.feitas || 0) + feitasExecucao;
   const agora = Date.now();
   const mudancas = {
@@ -144,7 +148,7 @@ function statusTrackingFim_(estado, mensagem, feitasExecucao, restantes, esperaM
     mudancas.ultimaConclusao = agora;
     mudancas.ultimaConclusaoMensagem = mensagem;
   }
-  gravarStatus_('tracking', mudancas);
+  gravarStatus_(proc, mudancas);
   statusTrackingExec_ = null;
 }
 
@@ -219,6 +223,10 @@ const ROTULOS_GATILHOS = {
   atualizarAutorizacoes: 'Atualização de tracking (+ JSON)',
   executarCadeiaCompleta: 'Cadeia completa (protocolos → Anymarket → tracking → OS/MSPC → JSON)',
   continuarAtualizacao: 'Continuação do tracking (uso único)',
+  atualizarTrackingIn: 'Atualização de tracking do IN',
+  continuarAtualizacaoIn: 'Continuação do tracking do IN (uso único)',
+  painelIniciarTrackingIn: 'Tracking do IN pedido pelo painel (uso único)',
+  manterPainelIn: 'Manutenção dos dados do painel IN (a cada 30 min)',
   continuarCruzamentos: 'Continuação dos relatórios (uso único)',
   continuarCadeia: 'Próxima etapa da cadeia (uso único)',
   painelIniciarCadeia: 'Cadeia pedida pelo painel (uso único)',

@@ -1,6 +1,9 @@
 <script>
 /*
- * Tela "Acompanhamento - OUT": dados de js/DadosPainel (Painel_JSON + alterações; cópia no navegador,
+ * Telas "Acompanhamento - OUT" e "Acompanhamento - IN" (dez/2026): a mesma lógica (criarTelaAcompanhamento) instanciada
+ * duas vezes, com ids de sufixo Out/In. OUT: dados de js/DadosPainel; IN: js/DadosPainelIn (Painel_JSON_IN), pesquisa sem
+ * parceiro e filtro Transporte (Correios/Jadlog) no lugar do de parceiro.
+ * Dados do OUT: js/DadosPainel (Painel_JSON + alterações; cópia no navegador,
  * conferida a cada 30 s). Toda mudança redesenha a tela mantendo pesquisa, filtros e "Mostrar mais";
  * "Atualizar" confere na hora. Visão, pesquisa e filtros rodam no navegador. 500 linhas por vez.
  *
@@ -22,18 +25,21 @@
  * - Última coluna: botão "Histórico" (js/HistoricoTracking) com o Código convertido ou, se vazio,
  *   a Autorização Postagem da linha.
  */
-(function () {
-  var VISTA = 'acompanhamento-out';
+function criarTelaAcompanhamento(cfg) {
+  var VISTA = cfg.vista;
+  var S = cfg.sufixo; // sufixo dos ids da vista (Out / In)
   var POR_PAGINA = 500;
   // colunas pesquisadas pelo campo de busca
-  var BUSCA = ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'];
+  var BUSCA = cfg.busca;
   // consulta em massa (lista de pedidos): valor exato nestas colunas
-  var BUSCA_LISTA = ['Pedido', 'Pedido_Parceiro'];
+  var BUSCA_LISTA = cfg.buscaLista;
   // códigos e identificadores em fonte mono
   var MONO = ['Protocolo', 'Pedido', 'Autorização Postagem', 'Código convertido', 'Pedido_Parceiro'];
   var VAZIO = '__vazio__';
   // colunas Sim/Não em chip (Sim = verde, Não = neutro)
   var SIM_NAO = ['Entrada_Lista', 'Assistencia_Tecnica'];
+  // dados da tela (js/DadosPainel ou js/DadosPainelIn)
+  function DP() { return window[cfg.dados]; }
 
   var estado = { carregado: false, colunas: [], linhas: [], visao: 'aberto', pesquisando: false, filtradas: [], naOutraVisao: 0, limite: POR_PAGINA };
 
@@ -54,13 +60,13 @@
   function naVisao(l) { return estado.visao === 'finalizado' ? l.finalizada : !l.finalizada; }
   // linhas consideradas: as da visão atual; com pesquisa, as das duas visões
   function noEscopo(l) { return estado.pesquisando || naVisao(l); }
-  function termoBusca() { return normalizar($('buscaOut').value); }
+  function termoBusca() { return normalizar($('busca' + S).value); }
   // sem js/ConsultaMassa, a pesquisa continua só por parte do texto
   function cm() {
     return window.ConsultaMassa || { termos: function () { return null; }, ligar: function () {},
       chave: function (v) { return String(v == null ? '' : v).trim().toUpperCase(); } };
   }
-  function listaBusca() { return cm().termos($('buscaOut').value); }
+  function listaBusca() { return cm().termos($('busca' + S).value); }
   function chavesLinha(v) {
     return BUSCA_LISTA.map(indice).filter(function (i) { return i >= 0; }).map(function (i) { return cm().chave(v[i]); }).filter(Boolean);
   }
@@ -69,25 +75,25 @@
 
   // botão Atualizar: confere com o servidor agora
   function carregar() {
-    if (window.DadosPainel) DadosPainel.atualizar();
+    if (DP()) DP().atualizar();
   }
 
   // avisos de js/DadosPainel: dados novos redesenham; os demais só atualizam o estado da leitura
   function ouvir(motivo) {
-    var st = DadosPainel.estado();
-    $('atualizarOut').disabled = st.carregando;
-    $('atualizadoOut').textContent = DadosPainel.textoAtualizacao();
+    var st = DP().estado();
+    $('atualizar' + S).disabled = st.carregando;
+    $('atualizado' + S).textContent = DP().textoAtualizacao();
     if (st.erro) avisar(st.erro);
     else if (estado.faltandoTexto) avisar(estado.faltandoTexto);
-    else $('avisoOut').hidden = true;
-    if ((motivo === 'local' || motivo === 'dados') && st.pronto) receber(DadosPainel.telaAcompanhamento(), estado.carregado);
-    else if (!st.pronto) $('infoOut').textContent = st.erro ? '' : 'Carregando…';
+    else $('aviso' + S).hidden = true;
+    if ((motivo === 'local' || motivo === 'dados') && st.pronto) receber(DP().telaAcompanhamento(), estado.carregado);
+    else if (!st.pronto) $('info' + S).textContent = st.erro ? '' : 'Carregando…';
   }
 
   // manter = atualização automática: preserva "Mostrar mais"
   function receber(d, manter) {
     estado.carregado = true;
-    estado.fora = d.finalizadosForaPorParceiro || {};
+    estado.fora = d.finalizadosForaPorGrupo || d.finalizadosForaPorParceiro || {};
     estado.dias = d.diasFinalizados;
     estado.colunas = d.colunas;          // nomes na base (usados para achar as colunas)
     estado.rotulos = d.rotulos || d.colunas; // títulos do cabeçalho
@@ -131,7 +137,7 @@
   function buscarAntigos() {
     var termo = termoBusca();
     if (!termo || !window.google || !google.script || !google.script.run) return;
-    var botao = $('antigosOut');
+    var botao = $('antigos' + S);
     botao.disabled = true;
     botao.textContent = 'Buscando…';
     google.script.run.withSuccessHandler(function (texto) {
@@ -154,7 +160,7 @@
       botao.disabled = false;
       botao.textContent = 'Buscar nos finalizados antigos';
       avisar('Não foi possível buscar nos finalizados antigos: ' + (e && e.message ? e.message : e));
-    }).painelBuscarAntigos($('buscaOut').value);
+    })[cfg.funcaoAntigos]($('busca' + S).value);
   }
 
   function totalAntigos() {
@@ -164,7 +170,7 @@
   }
 
   function avisar(texto) {
-    var aviso = $('avisoOut');
+    var aviso = $('aviso' + S);
     aviso.textContent = texto;
     aviso.hidden = false;
   }
@@ -237,15 +243,15 @@
       if (l.finalizada) finalizados++; else abertos++;
       if (noEscopo(l)) estado.filtradas.push(l);
     });
-    $('qtdAbertoOut').textContent = abertos.toLocaleString('pt-BR');
-    $('qtdFinalizadoOut').textContent = finalizados.toLocaleString('pt-BR');
+    $('qtdAberto' + S).textContent = abertos.toLocaleString('pt-BR');
+    $('qtdFinalizado' + S).textContent = finalizados.toLocaleString('pt-BR');
     if (manterLimite !== true) estado.limite = POR_PAGINA;
     estado.naOutraVisao = estado.pesquisando ? 0 : estado.visao === 'aberto' ? finalizados : abertos;
     estado.qtd = { abertos: abertos, finalizados: finalizados };
     estado.consulta = resumoConsulta();
     desenharLinhas();
   }
-  window.aplicarFiltrosGlobais = aplicar;
+  window[cfg.aplicarGlobal] = aplicar;
 
   function trocarVisao(visao) {
     if (visao === estado.visao) return;
@@ -262,7 +268,7 @@
   /* ---------- Tabela ---------- */
 
   function montarCabecalho() {
-    $('tabelaOut').tHead.innerHTML = '<tr>' + estado.rotulos.map(function (c) {
+    $('tabela' + S).tHead.innerHTML = '<tr>' + estado.rotulos.map(function (c) {
       return '<th scope="col">' + escapar(c) + '</th>';
     }).join('') + '<th scope="col" class="col-acoes">Histórico</th></tr>';
   }
@@ -285,7 +291,7 @@
     var l = estado.filtradas[k];
     if (!l) return;
     var valor = function (c) { var i = indice(c); return i >= 0 ? l.v[i] : ''; };
-    var contexto = [['Pedido', valor('Pedido')], ['Protocolo', valor('Protocolo')], ['Parceiro', valor('Parceiro_Nome')]]
+    var contexto = [['Pedido', valor('Pedido')], ['Protocolo', valor('Protocolo')], [cfg.rotuloGrupo, valor(cfg.grupo)]]
       .filter(function (p) { return p[1]; }).map(function (p) { return p[0] + ' ' + p[1]; }).join(' · ');
     HistoricoTracking.abrir({ codigo: codigoHistorico(l), protocolo: valor('Protocolo'), autorizacao: valor('Autorização Postagem'),
       contexto: contexto, origem: botao });
@@ -310,16 +316,16 @@
   function desenharLinhas() {
     var naOutraVisao = estado.naOutraVisao; // resultados da pesquisa/filtros na visão que não está aberta
     var visiveis = estado.filtradas.slice(0, estado.limite);
-    $('tabelaOut').tBodies[0].innerHTML = visiveis.map(function (l, k) {
+    $('tabela' + S).tBodies[0].innerHTML = visiveis.map(function (l, k) {
       return '<tr>' + estado.colunas.map(function (c, i) { return celula(c, l.v[i], l); }).join('') + botaoHistorico(l, k) + '</tr>';
     }).join('');
 
     var achadas = estado.filtradas.length;
     var nomeVisao = estado.visao === 'aberto' ? 'em aberto' : 'finalizado(s)';
     var outra = estado.visao === 'aberto' ? 'Finalizado' : 'Em aberto';
-    $('vazioOut').hidden = achadas > 0;
-    $('tabelaOut').hidden = achadas === 0;
-    $('vazioTextoOut').textContent = naOutraVisao
+    $('vazio' + S).hidden = achadas > 0;
+    $('tabela' + S).hidden = achadas === 0;
+    $('vazioTexto' + S).textContent = naOutraVisao
       ? naOutraVisao.toLocaleString('pt-BR') + ' resultado(s) na visão "' + outra + '".'
       : 'Ajuste a pesquisa ou os filtros.';
     var descricao = estado.consulta ? ' na consulta (' + estado.qtd.abertos.toLocaleString('pt-BR') + ' em aberto, ' +
@@ -328,20 +334,20 @@
       ? ' na pesquisa (' + estado.qtd.abertos.toLocaleString('pt-BR') + ' em aberto, ' +
         estado.qtd.finalizados.toLocaleString('pt-BR') + ' finalizado(s))'
       : ' ' + nomeVisao;
-    $('infoOut').textContent = (estado.consulta ? textoConsulta(estado.consulta) + ' · ' : '') + achadas.toLocaleString('pt-BR') + ' protocolo(s)' + descricao +
+    $('info' + S).textContent = (estado.consulta ? textoConsulta(estado.consulta) + ' · ' : '') + achadas.toLocaleString('pt-BR') + ' protocolo(s)' + descricao +
       (achadas > visiveis.length ? ' · mostrando ' + visiveis.length.toLocaleString('pt-BR') : '') + textoAntigos() + textoBuscaAntigos();
     // botão: com pesquisa (3+ caracteres), havendo finalizados fora do painel e sem busca feita para este termo
     // consulta em massa: só se faltar algum pedido da lista
     var podeAntigos = estado.consulta ? estado.consulta.naoEncontrados.length > 0 : termoBusca().length >= 3;
-    $('antigosOut').hidden = !(estado.pesquisando && podeAntigos && totalAntigos() > 0 && !estado.antigos);
-    if (!achadas && !$('antigosOut').hidden) $('vazioTextoOut').textContent = 'Nada nos últimos ' + (estado.dias || 25) + ' dias. Use "Buscar nos finalizados antigos" para procurar nos mais antigos.';
-    $('maisOut').hidden = achadas <= visiveis.length;
+    $('antigos' + S).hidden = !(estado.pesquisando && podeAntigos && totalAntigos() > 0 && !estado.antigos);
+    if (!achadas && !$('antigos' + S).hidden) $('vazioTexto' + S).textContent = 'Nada nos últimos ' + (estado.dias || 25) + ' dias. Use "Buscar nos finalizados antigos" para procurar nos mais antigos.';
+    $('mais' + S).hidden = achadas <= visiveis.length;
   }
 
-  // finalizados com mais de 25 dias (fora do JSON): só no total, respeitando o filtro de parceiro
+  // finalizados com mais de 25 dias (fora do JSON): só no total, respeitando o filtro do grupo (parceiro no OUT, transporte no IN)
   function textoAntigos() {
     if (estado.visao !== 'finalizado' || estado.pesquisando || !estado.fora) return '';
-    var raiz = filtros().filter(function (r) { return r.getAttribute('data-coluna') === 'Parceiro_Nome'; })[0];
+    var raiz = filtros().filter(function (r) { return r.getAttribute('data-coluna') === cfg.grupo; })[0];
     var escolhidos = raiz ? FiltroMultiplo.selecionados(raiz) : [];
     var total = 0;
     Object.keys(estado.fora).forEach(function (p) { if (!escolhidos.length || escolhidos.indexOf(p) >= 0) total += estado.fora[p]; });
@@ -377,29 +383,42 @@
 
   var espera;
   document.addEventListener('DOMContentLoaded', function () {
-    $('buscaOut').addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
-    cm().ligar($('buscaOut')); // colar uma coluna de pedidos = consulta em massa
+    $('busca' + S).addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(aplicar, 150); });
+    cm().ligar($('busca' + S)); // colar uma coluna de pedidos = consulta em massa
     document.querySelectorAll('[data-vista="' + VISTA + '"] [data-visao]').forEach(function (b) {
       b.addEventListener('click', function () { trocarVisao(b.getAttribute('data-visao')); });
     });
-    $('limparOut').addEventListener('click', function () {
-      $('buscaOut').value = '';
+    $('limpar' + S).addEventListener('click', function () {
+      $('busca' + S).value = '';
       filtros().forEach(FiltroMultiplo.limpar);
       aplicar();
     });
-    $('atualizarOut').addEventListener('click', carregar);
-    $('antigosOut').addEventListener('click', buscarAntigos);
-    $('maisOut').addEventListener('click', function () { estado.limite += POR_PAGINA; desenharLinhas(); });
+    $('atualizar' + S).addEventListener('click', carregar);
+    $('antigos' + S).addEventListener('click', buscarAntigos);
+    $('mais' + S).addEventListener('click', function () { estado.limite += POR_PAGINA; desenharLinhas(); });
     // botão "Histórico" de cada linha (delegação: as linhas são redesenhadas a cada filtro)
-    $('tabelaOut').tBodies[0].addEventListener('click', function (e) {
+    $('tabela' + S).tBodies[0].addEventListener('click', function (e) {
       var botao = e.target.closest('[data-historico]');
       if (botao) abrirHistorico(Number(botao.getAttribute('data-historico')), botao);
     });
   });
 
-  // dados compartilhados (js/DadosPainel): cópia local na hora e conferência a cada 30 s
+  // dados da tela (js/DadosPainel / js/DadosPainelIn): cópia local na hora e conferência a cada 30 s
   document.addEventListener('DOMContentLoaded', function () {
-    if (window.DadosPainel) DadosPainel.assinar(ouvir);
+    if (DP()) DP().assinar(ouvir);
   });
-})();
+}
+
+// OUT: protocolos com parceiro (js/DadosPainel)
+criarTelaAcompanhamento({
+  vista: 'acompanhamento-out', sufixo: 'Out', dados: 'DadosPainel', aplicarGlobal: 'aplicarFiltrosGlobais',
+  busca: ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'],
+  buscaLista: ['Pedido', 'Pedido_Parceiro'], grupo: 'Parceiro_Nome', rotuloGrupo: 'Parceiro', funcaoAntigos: 'painelBuscarAntigos'
+});
+// IN (dez/2026): protocolos sem parceiro (js/DadosPainelIn); filtro Transporte (Correios/Jadlog) no lugar do de parceiro
+criarTelaAcompanhamento({
+  vista: 'acompanhamento-in', sufixo: 'In', dados: 'DadosPainelIn', aplicarGlobal: 'aplicarFiltrosIn',
+  busca: ['Pedido', 'Autorização Postagem', 'Código convertido'],
+  buscaLista: ['Pedido'], grupo: 'Transporte', rotuloGrupo: 'Transporte', funcaoAntigos: 'painelBuscarAntigosIn'
+});
 </script>

@@ -137,7 +137,7 @@ function continuarCadeia(e) {
 // Cancelamento pelo menu ("Cancelar continuação automática")
 function cancelarCadeia_() {
   removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
-  ['painelIniciarCadeia', 'painelIniciarTracking', 'painelIniciarCruzamentos'].forEach(function (f) { removerGatilhos_(f); });
+  ['painelIniciarCadeia', 'painelIniciarTracking', 'painelIniciarCruzamentos', 'painelIniciarTrackingIn'].forEach(function (f) { removerGatilhos_(f); });
   const agora = Date.now();
   PROCESSOS_PAINEL.forEach(function (p) {
     const s = lerStatus_(p);
@@ -164,7 +164,7 @@ function cancelarCadeia_() {
 /**
  * Botões do painel (google.script.run). As execuções longas não rodam aqui: ficam num gatilho de
  * uso único que começa em ~1 min, para a tela não ficar presa esperando. O JSON é gerado na hora.
- * acao: 'cadeia' | 'tracking' | 'cruzamentos' | 'json'. Devolve o texto para o aviso da tela.
+ * acao: 'cadeia' | 'tracking' | 'trackingIn' | 'cruzamentos' | 'json'. Devolve o texto para o aviso da tela.
  */
 function acaoPainel(acao) {
   if (acao === 'json') return gerarPayloadTracking('painel');
@@ -172,6 +172,7 @@ function acaoPainel(acao) {
   const mapa = {
     cadeia: { processo: 'cadeia', funcao: 'painelIniciarCadeia', nome: 'Cadeia completa' },
     tracking: { processo: 'tracking', funcao: 'painelIniciarTracking', nome: 'Atualização de tracking' },
+    trackingIn: { processo: 'trackingIn', funcao: 'painelIniciarTrackingIn', nome: 'Atualização de tracking do IN' },
     cruzamentos: { processo: 'cruzamentos', funcao: 'painelIniciarCruzamentos', nome: 'Relatórios do Drive' }
   };
   const a = mapa[acao];
@@ -197,6 +198,14 @@ function painelIniciarTracking(e) {
   removerGatilhos_('painelIniciarTracking', e && e.triggerUid);
   const msg = executarComLock_(false, false, 'painel');
   if (msg === MSG_OCUPADO) gravarStatus_('tracking', { estado: 'alerta', mensagem: 'Não iniciado: ' + msg });
+  console.log(msg);
+}
+
+// Tracking do IN (dez/2026): fora da cadeia, com cursor e continuação próprios (gs/Planilha, segmento 'in')
+function painelIniciarTrackingIn(e) {
+  removerGatilhos_('painelIniciarTrackingIn', e && e.triggerUid);
+  const msg = executarComLock_(false, false, 'painel', 'in');
+  if (msg === MSG_OCUPADO) gravarStatus_('trackingIn', { estado: 'alerta', mensagem: 'Não iniciado: ' + msg });
   console.log(msg);
 }
 

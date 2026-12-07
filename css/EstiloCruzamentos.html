@@ -67,6 +67,9 @@
 
 .painel-rodape { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; }
 .painel-grade .painel-rodape { grid-template-columns: 1fr; gap: 16px; }
+/* cartão que sobra sozinho na última linha (legenda, depois dos cartões de tracking OUT e IN): largura toda */
+.painel-grade > .card-container:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.painel-grade > .card-container:last-child:nth-child(odd) .painel-rodape { grid-template-columns: 1fr 1fr; }
 .legenda-luzes, .lista-acionadores { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .legenda-luzes li { display: flex; align-items: center; gap: 10px; }
 .lista-acionadores li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: 8px; background: var(--bg-subtle); }
@@ -77,6 +80,7 @@
 
 @media (max-width: 1100px) {
   .painel-grade, .painel-rodape { grid-template-columns: 1fr; }
+  .painel-grade > .card-container:last-child:nth-child(odd) .painel-rodape { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 700px) {

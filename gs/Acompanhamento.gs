@@ -23,6 +23,19 @@ const SIM_NAO_ACOMPANHAMENTO_OUT = ['Assistencia_Tecnica'];
 const SO_DATA_ACOMPANHAMENTO_OUT = ['Data Prevista Entrega'];
 const FILTRO_ACOMPANHAMENTO_OUT = 'Parceiro_Nome'; // só linhas com esta coluna preenchida
 
+/*
+ * Tela "Acompanhamento - IN" (dez/2026): linhas da aba base SEM "Parceiro_Nome" (o complemento do OUT; 62 mil linhas
+ * em dez/2026). Dados próprios (Painel_JSON_IN, gs/PainelIn), carregados só quando a tela é aberta. As mesmas colunas
+ * do OUT, sem as de parceiro, e "Transporte" (calculada pela Autorização Postagem: Correios ou Jadlog) no lugar do
+ * filtro de parceiro.
+ */
+const COLUNA_TRANSPORTE_IN = 'Transporte'; // não existe na base: transportePainel_ (gs/PainelDados)
+const COLUNAS_ACOMPANHAMENTO_IN = [
+  'Protocolo', 'Pedido', 'Dt. autorização', 'Dt. postagem', 'Autorização Postagem', 'Código convertido',
+  'Status tracking', 'Data Ocorrencia', 'cidade ultima interação', 'Data Prevista Entrega', 'Transporte', 'Entrada_Lista',
+  'Assistencia_Tecnica'
+];
+
 // Valor da planilha -> texto para a tela (google.script.run não transporta Date); soData = sem a hora
 function valorParaTela_(v, fuso, soData) {
   if (Object.prototype.toString.call(v) === '[object Date]') {

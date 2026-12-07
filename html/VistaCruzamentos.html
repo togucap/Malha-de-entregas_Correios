@@ -16,7 +16,8 @@
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 9-14 9V3z"/></svg>
         <span>Executar cadeia completa</span>
       </button>
-      <button class="btn btn-secundario" type="button" data-acao-painel="tracking">Atualizar tracking</button>
+      <button class="btn btn-secundario" type="button" data-acao-painel="tracking" title="Pedidos OUT (com Parceiro_Nome)">Atualizar tracking OUT</button>
+      <button class="btn btn-secundario" type="button" data-acao-painel="trackingIn" title="Pedidos IN (sem Parceiro_Nome), processo separado do OUT">Atualizar tracking IN</button>
       <button class="btn btn-secundario" type="button" data-acao-painel="cruzamentos">Cruzar relatórios</button>
       <button class="btn btn-secundario" type="button" data-acao-painel="json">Gerar JSON</button>
       <button class="btn btn-fantasma btn-icone" type="button" id="recarregarPainel" title="Ler o status agora" aria-label="Ler o status agora">
@@ -72,8 +73,8 @@
         <div class="painel-titulo-luz">
           <span class="luz" id="trackingLuz" data-estado="" aria-hidden="true"></span>
           <div>
-            <div class="card-titulo">Atualização de tracking</div>
-            <div class="card-legenda">Reversa, Rastro e Intelipost nas linhas em aberto</div>
+            <div class="card-titulo">Atualização de tracking - OUT</div>
+            <div class="card-legenda">Reversa, Rastro e Intelipost nas linhas em aberto com Parceiro_Nome</div>
           </div>
         </div>
         <span class="chip chip-neutro" id="trackingChip">Sem registro</span>
@@ -91,6 +92,33 @@
         <div><dt>Próxima continuação</dt><dd id="trackingProxima">—</dd></div>
       </dl>
       <p class="painel-mensagem" id="trackingMensagem"></p>
+    </div>
+
+    <!-- tracking do IN (dez/2026): processo separado, linhas sem Parceiro_Nome -->
+    <div class="card-container">
+      <div class="painel-cabecalho">
+        <div class="painel-titulo-luz">
+          <span class="luz" id="trackingInLuz" data-estado="" aria-hidden="true"></span>
+          <div>
+            <div class="card-titulo">Atualização de tracking - IN</div>
+            <div class="card-legenda">Linhas em aberto sem Parceiro_Nome; botão "Atualizar tracking IN" ou acionador de atualizarTrackingIn</div>
+          </div>
+        </div>
+        <span class="chip chip-neutro" id="trackingInChip">Sem registro</span>
+      </div>
+
+      <div class="tracking-progresso">
+        <div class="progresso"><div class="progresso-barra" id="trackingInBarra"></div></div>
+        <div class="tracking-numeros"><span id="trackingInContagem"></span><span id="trackingInPct" class="numero"></span></div>
+      </div>
+
+      <dl class="painel-dados">
+        <div><dt>Última atualização concluída</dt><dd id="trackingInConclusao">—</dd></div>
+        <div><dt>Ciclo atual</dt><dd id="trackingInCiclo">—</dd></div>
+        <div><dt>Última execução</dt><dd id="trackingInExecucao">—</dd></div>
+        <div><dt>Próxima continuação</dt><dd id="trackingInProxima">—</dd></div>
+      </dl>
+      <p class="painel-mensagem" id="trackingInMensagem"></p>
     </div>
 
     <!-- legenda e acionadores -->
@@ -112,7 +140,7 @@
       <div>
         <div class="card-titulo">Acionadores do projeto</div>
         <ul class="lista-acionadores" id="listaAcionadores"></ul>
-        <p class="texto-apoio painel-nota">Para agendar: Apps Script › Acionadores › Adicionar acionador, com a função <code>atualizarAutorizacoes</code> (tracking + JSON) ou <code>executarCadeiaCompleta</code> (cadeia inteira), evento baseado em tempo.</p>
+        <p class="texto-apoio painel-nota">Para agendar: Apps Script › Acionadores › Adicionar acionador, com a função <code>atualizarAutorizacoes</code> (tracking OUT + JSON), <code>atualizarTrackingIn</code> (tracking do IN) ou <code>executarCadeiaCompleta</code> (cadeia inteira), evento baseado em tempo.</p>
       </div>
     </div>
     <p class="texto-apoio painel-nota" id="painelLido"></p>

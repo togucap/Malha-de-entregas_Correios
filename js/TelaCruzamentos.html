@@ -87,7 +87,8 @@
     var p = estado.dados.processos;
     desenharGeral(p);
     desenharCadeia(p);
-    desenharTracking(p.tracking);
+    desenharTracking(p.tracking, 'tracking');
+    if (p.trackingIn) desenharTracking(p.trackingIn, 'trackingIn');
     desenharAcionadores(estado.dados.acionadores);
     $('painelLido').textContent = 'Status lido em ' + estado.dados.agoraTexto + ' · relê sozinho a cada ' +
       (estado.dados.emAndamento ? '10 s (há execução em andamento)' : '1 min');
@@ -95,8 +96,8 @@
 
   // luz grande: erro > em andamento > atenção > ok
   function desenharGeral(p) {
-    var nomes = { importacao: 'Protocolos', cruzamentos: 'Relatórios do Drive', tracking: 'Tracking', json: 'Payload_Tracking', cadeia: 'Cadeia' };
-    var chaves = Object.keys(nomes);
+    var nomes = { importacao: 'Protocolos', cruzamentos: 'Relatórios do Drive', tracking: 'Tracking OUT', trackingIn: 'Tracking IN', json: 'Payload_Tracking', cadeia: 'Cadeia' };
+    var chaves = Object.keys(nomes).filter(function (k) { return p[k]; }); // servidor antigo: sem trackingIn
     var com = function (lista) { return chaves.filter(function (k) { return lista.indexOf(p[k].estado) >= 0; }); };
     var erros = com(['erro']), andamento = com(['executando', 'aguardando', 'agendado']), alertas = com(['alerta']);
     var e, titulo;
@@ -123,29 +124,30 @@
       : 'Nenhuma cadeia executada ainda. Ela começa pelo botão "Executar cadeia completa", pelo menu Correios › "Importar protocolos e atualizar tudo" ou por um acionador de executarCadeiaCompleta.';
   }
 
-  function desenharTracking(t) {
-    luz($('trackingLuz'), t.estado);
-    chip($('trackingChip'), t.estado, t.estado === 'alerta' && t.proxima ? 'Nova tentativa agendada' : null);
+  // cartão de um processo de tracking: prefixo dos ids = "tracking" (OUT) ou "trackingIn" (IN)
+  function desenharTracking(t, id) {
+    luz($(id + 'Luz'), t.estado);
+    chip($(id + 'Chip'), t.estado, t.estado === 'alerta' && t.proxima ? 'Nova tentativa agendada' : null);
 
     var prog = t.progresso || { feitas: 0, restantes: 0 };
     var total = (prog.feitas || 0) + (prog.restantes || 0);
     var pct = total ? Math.round(prog.feitas / total * 100) : (t.estado === 'ok' ? 100 : 0);
-    var barra = $('trackingBarra');
+    var barra = $(id + 'Barra');
     barra.style.width = pct + '%';
     barra.classList.toggle('concluido', t.estado === 'ok');
-    $('trackingContagem').textContent = total
+    $(id + 'Contagem').textContent = total
       ? numero(prog.feitas) + ' de ' + numero(total) + ' linha(s) consultada(s) no ciclo'
       : (t.estado ? 'Nenhuma linha pendente no ciclo' : 'Sem ciclo registrado');
-    $('trackingPct').textContent = total ? pct + '%' : '';
+    $(id + 'Pct').textContent = total ? pct + '%' : '';
 
-    $('trackingConclusao').textContent = quando(t.ultimaConclusao, t.ultimaConclusaoTexto);
-    $('trackingCiclo').textContent = t.ciclo && t.ciclo.inicio
+    $(id + 'Conclusao').textContent = quando(t.ultimaConclusao, t.ultimaConclusaoTexto);
+    $(id + 'Ciclo').textContent = t.ciclo && t.ciclo.inicio
       ? 'Iniciado em ' + t.ciclo.inicioTexto + ' ' + origem(t.ciclo.origem) + (t.ciclo.reprocessar ? ' (reprocessar todas)' : '')
       : '—';
-    $('trackingExecucao').textContent = t.execucaoFim ? 'Terminou ' + ha(t.execucaoFim) + ' (' + curto(t.execucaoFimTexto) + ')'
+    $(id + 'Execucao').textContent = t.execucaoFim ? 'Terminou ' + ha(t.execucaoFim) + ' (' + curto(t.execucaoFimTexto) + ')'
       : t.execucaoInicio ? 'Começou ' + ha(t.execucaoInicio) : '—';
-    $('trackingProxima').textContent = t.proxima ? '~' + t.proximaTexto.slice(11) : '—';
-    $('trackingMensagem').textContent = t.mensagem || '';
+    $(id + 'Proxima').textContent = t.proxima ? '~' + t.proximaTexto.slice(11) : '—';
+    $(id + 'Mensagem').textContent = t.mensagem || '';
   }
 
   function desenharAcionadores(lista) {

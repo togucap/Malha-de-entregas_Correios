@@ -1,5 +1,5 @@
 <style>
-/* Tela "Acompanhamento - OUT": barra de pesquisa/filtros e tabela. Só tokens. */
+/* Telas "Acompanhamento - OUT" e "Acompanhamento - IN": barra de pesquisa/filtros e tabela. Só tokens. */
 
 .barra-filtros {
   display: grid;
@@ -50,8 +50,9 @@
   .vista-tabela > .tabela-tela { flex: 1 1 0; min-height: 240px; max-height: none; }
 }
 
-/* telas médias: pesquisa + botões na 1ª linha, os quatro filtros na 2ª (2 por linha abaixo de 900 px) */
-@media (max-width: 1400px) {
+/* telas médias: pesquisa + botões na 1ª linha, os quatro filtros na 2ª (2 por linha abaixo de 900 px);
+   tudo numa linha só acima de 1600 px (dez/2026: a 1440 px os botões passavam da borda do cartão) */
+@media (max-width: 1600px) {
   .barra-filtros { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "busca busca acoes acoes"; }
   .campo-busca { grid-area: busca; }
   .acoes-filtro { grid-area: acoes; justify-content: flex-end; }

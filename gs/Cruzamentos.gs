@@ -124,6 +124,7 @@ function iniciarCruzamentos_(origem, opcoes) {
     throw e;
   } finally {
     regerarPainelDadosSeguro_('relatórios do Drive'); // colunas da base regravadas
+    marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
     lock.releaseLock();
   }
 }
@@ -165,9 +166,11 @@ function continuarCruzamentos(e) {
     estado = JSON.parse(texto);
     console.log(executarCruzamentos_(estado));
     regerarPainelDadosSeguro_('relatórios do Drive');
+    marcarPainelInPendente_();
   } catch (e) {
     erroCruzamentos_(e, estado && estado.etapaCadeia);
     regerarPainelDadosSeguro_('relatórios do Drive');
+    marcarPainelInPendente_();
     throw e;
   } finally {
     lock.releaseLock();

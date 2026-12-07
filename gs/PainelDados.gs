@@ -44,6 +44,7 @@ const PAINEL_DADOS = {
   SEQ_PROP: 'PAINEL_REG_SEQ',              // último nº usado no registro (nunca volta)
   PENDENTE_PROP: 'PAINEL_JSON_PENDENTE',   // mudança que não entrou no registro: regerar na manutenção
   DURACAO_PROP: 'PAINEL_JSON_DURACAO_MS',  // quanto levou a última regeneração (o tracking só regera se couber no tempo)
+  CACHE: 'PAINEL_JSON_',                   // prefixo das chaves no CacheService (o IN usa outro: gs/PainelIn)
   MANUTENCAO: 'manterPainelDados',
   MANUTENCAO_MIN: 30,
   CACHE_TTL_S: 6 * 60 * 60,
@@ -269,41 +270,8 @@ function montarJsonPainel_() {
   const aba = obterAba_();
   const fuso = aba.getParent().getSpreadsheetTimeZone();
   const ctx = contextoBasePainel_(aba);
-  const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
-  const linhas = [];
-  const foraPorParceiro = {};
-  let fora = 0;
-  // duplicidade: mesmo Pedido em outro protocolo já resolvido (entregue com "Sim" na Entrada_Lista, ou finalizado manualmente)
-  const resolvidoPorPedido = {};
-  const candidatos = [];
-  const noPainel = {}; // protocolos com linha no JSON (o conferido só vai para esses)
-  if (ctx.total) {
-    aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
-      const s = situacaoNoPainel_(r, ctx, limite);
-      const chave = ctx.iChave < 0 ? '' : chavePainel_(r[ctx.iChave], fuso);
-      const pedido = ctx.iPedido < 0 ? '' : chavePainel_(r[ctx.iPedido], fuso);
-      const resolvido = !!(chave && ctx.manual[chave]) ||
-        (ctx.iStatus >= 0 && ctx.iLista >= 0 && normalizarTexto_(r[ctx.iLista]) === 'sim' && statusFinalizado_(r[ctx.iStatus]));
-      if (resolvido && chave && pedido && !resolvidoPorPedido[pedido]) resolvidoPorPedido[pedido] = chave;
-      // encerrado sem entrega (expirado, cancelado…): já está em Finalizados, nada a resolver
-      const semEntrega = ctx.iStatus >= 0 && statusFinalizado_(r[ctx.iStatus]) && !statusEntregue_(r[ctx.iStatus]);
-      if (s === 'incluir') {
-        linhas.push(registroBasePainel_(r, ctx, fuso));
-        if (chave) noPainel[chave] = true;
-        if (!resolvido && !semEntrega && chave && pedido) candidatos.push([chave, pedido]);
-      } else if (s === 'antigo') {
-        fora++;
-        const p = String(r[ctx.iParceiro]).trim();
-        foraPorParceiro[p] = (foraPorParceiro[p] || 0) + 1;
-      }
-    });
-  }
-
-  const duplicidades = {};
-  candidatos.forEach(function (c) {
-    const outro = resolvidoPorPedido[c[1]];
-    if (outro && outro !== c[0]) duplicidades[c[0]] = outro;
-  });
+  const sec = secaoBasePainel_(aba, ctx, fuso);
+  const linhas = sec.linhas, fora = sec.fora, foraPorParceiro = sec.foraPorGrupo, duplicidades = sec.duplicidades, noPainel = sec.noPainel;
   const manual = {};
   Object.keys(ctx.manual).forEach(function (k) { manual[k] = publicoManual_(ctx.manual[k]); });
   const atendimento = {};
@@ -361,6 +329,65 @@ function montarJsonPainel_() {
   };
 }
 
+/**
+ * Linhas da base de um segmento (ctx.segmento: OUT = com Parceiro_Nome, IN = sem; gs/PainelIn) para o JSON:
+ * { linhas, fora (finalizados antigos, só no total), foraPorGrupo (por parceiro no OUT, por transporte no IN),
+ *   duplicidades: { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }, noPainel: { PROTOCOLO: true } }.
+ * A duplicidade olha a base inteira (o protocolo resolvido pode ser do outro segmento).
+ */
+function secaoBasePainel_(aba, ctx, fuso) {
+  const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
+  const linhas = [];
+  const foraPorGrupo = {};
+  let fora = 0;
+  // duplicidade: mesmo Pedido em outro protocolo já resolvido (entregue com "Sim" na Entrada_Lista, ou finalizado manualmente)
+  const resolvidoPorPedido = {};
+  const candidatos = [];
+  const noPainel = {}; // protocolos com linha no JSON (o conferido só vai para esses)
+  if (ctx.total) {
+    aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
+      const s = situacaoNoPainel_(r, ctx, limite);
+      const chave = ctx.iChave < 0 ? '' : chavePainel_(r[ctx.iChave], fuso);
+      const pedido = ctx.iPedido < 0 ? '' : chavePainel_(r[ctx.iPedido], fuso);
+      const resolvido = !!(chave && ctx.manual[chave]) ||
+        (ctx.iStatus >= 0 && ctx.iLista >= 0 && normalizarTexto_(r[ctx.iLista]) === 'sim' && statusFinalizado_(r[ctx.iStatus]));
+      if (resolvido && chave && pedido && !resolvidoPorPedido[pedido]) resolvidoPorPedido[pedido] = chave;
+      // encerrado sem entrega (expirado, cancelado…): já está em Finalizados, nada a resolver
+      const semEntrega = ctx.iStatus >= 0 && statusFinalizado_(r[ctx.iStatus]) && !statusEntregue_(r[ctx.iStatus]);
+      if (s === 'incluir') {
+        linhas.push(registroBasePainel_(r, ctx, fuso));
+        if (chave) noPainel[chave] = true;
+        if (!resolvido && !semEntrega && chave && pedido) candidatos.push([chave, pedido]);
+      } else if (s === 'antigo') {
+        fora++;
+        const g = grupoDaLinhaPainel_(r, ctx);
+        foraPorGrupo[g] = (foraPorGrupo[g] || 0) + 1;
+      }
+    });
+  }
+  const duplicidades = {};
+  candidatos.forEach(function (c) {
+    const outro = resolvidoPorPedido[c[1]];
+    if (outro && outro !== c[0]) duplicidades[c[0]] = outro;
+  });
+  return { linhas: linhas, fora: fora, foraPorGrupo: foraPorGrupo, duplicidades: duplicidades, noPainel: noPainel };
+}
+
+// Grupo do total dos finalizados antigos (respeita o filtro da tela): parceiro no OUT, transporte no IN
+function grupoDaLinhaPainel_(r, ctx) {
+  if (ctx.segmento === 'in') return transportePainel_(ctx.iCodigo < 0 ? '' : r[ctx.iCodigo]);
+  return String(r[ctx.iParceiro]).trim();
+}
+
+// Transporte da linha (tela IN, dez/2026): pela "Autorização Postagem" (Classificador.gs) — 14 dígitos = Jadlog;
+// autorização (10) ou rastreio (13) = Correios; outro formato ou vazio = '' ("(vazio)" no filtro)
+function transportePainel_(codigo) {
+  const tipo = classificarCodigo_(codigo);
+  if (tipo === TIPO_CODIGO.JADLOG) return 'Jadlog';
+  if (tipo === TIPO_CODIGO.AUTORIZACAO || tipo === TIPO_CODIGO.RASTREIO) return 'Correios';
+  return '';
+}
+
 /* ---------- Busca nos finalizados antigos (sob demanda) ---------- */
 
 const BUSCA_ANTIGOS = {
@@ -370,7 +397,10 @@ const BUSCA_ANTIGOS = {
   MINIMO: 3,
   // consulta em massa (lista de pedidos): só Pedido e Pedido_Parceiro, valor exato
   CAMPOS_LISTA: ['Pedido', 'Pedido_Parceiro'],
-  LIMITE_LISTA: 1000
+  LIMITE_LISTA: 1000,
+  // tela Acompanhamento - IN (js/TelaAcompanhamento, opções da tela IN): sem as colunas de parceiro
+  CAMPOS_IN: ['Pedido', 'Autorização Postagem', 'Código convertido'],
+  CAMPOS_LISTA_IN: ['Pedido']
 };
 
 /**
@@ -380,6 +410,13 @@ const BUSCA_ANTIGOS = {
  * Devolve JSON em texto: { linhas: [registro nas colunas do painel], total, limite, manuais: { PROTOCOLO: … } }.
  */
 function painelBuscarAntigos(termo) {
+  return buscarAntigosPainel_(termo, 'out');
+}
+
+// segmento: 'out' (Acompanhamento - OUT) ou 'in' (Acompanhamento - IN; painelBuscarAntigosIn em gs/PainelIn)
+function buscarAntigosPainel_(termo, segmento) {
+  const ehIn = segmento === 'in';
+  const colunas = ehIn ? COLUNAS_ACOMPANHAMENTO_IN : COLUNAS_ACOMPANHAMENTO_OUT;
   const alvo = normalizarBuscaPainel_(termo);
   const lista = termosMassaPainel_(termo); // lista de pedidos: valor exato no Pedido ou no Pedido_Parceiro
   if (!lista && alvo.length < BUSCA_ANTIGOS.MINIMO) {
@@ -387,27 +424,33 @@ function painelBuscarAntigos(termo) {
   }
   const aba = obterAba_();
   const fuso = aba.getParent().getSpreadsheetTimeZone();
-  const ctx = contextoBasePainel_(aba);
+  const ctx = contextoBasePainel_(aba, segmento);
   const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
-  const campos = BUSCA_ANTIGOS.CAMPOS.map(function (c) { return COLUNAS_ACOMPANHAMENTO_OUT.indexOf(c); }).filter(function (i) { return i >= 0; });
-  const iProt = COLUNAS_ACOMPANHAMENTO_OUT.indexOf('Protocolo');
-  const camposLista = BUSCA_ANTIGOS.CAMPOS_LISTA.map(function (c) { return COLUNAS_ACOMPANHAMENTO_OUT.indexOf(c); }).filter(function (i) { return i >= 0; });
+  const campos = (ehIn ? BUSCA_ANTIGOS.CAMPOS_IN : BUSCA_ANTIGOS.CAMPOS).map(function (c) { return colunas.indexOf(c); }).filter(function (i) { return i >= 0; });
+  const iProt = colunas.indexOf('Protocolo');
+  const camposLista = (ehIn ? BUSCA_ANTIGOS.CAMPOS_LISTA_IN : BUSCA_ANTIGOS.CAMPOS_LISTA).map(function (c) { return colunas.indexOf(c); }).filter(function (i) { return i >= 0; });
   const conjunto = {};
   (lista || []).forEach(function (t) { conjunto[t] = true; });
+  // confere só as colunas pesquisadas (texto como na tela) antes de montar a linha inteira (no IN são dezenas de milhares
+  // de finalizados antigos; formatar as datas de todos levava segundos)
+  const celula = function (r, k) {
+    if (ctx.calculada && ctx.calculada[k]) return transportePainel_(ctx.iCodigo < 0 ? '' : r[ctx.iCodigo]);
+    const i = ctx.pos[k];
+    return i < 0 ? '' : valorParaTela_(r[i], fuso, ctx.soData[k]);
+  };
   const passa = lista
-    ? function (reg) { return camposLista.some(function (i) { return conjunto[chaveMassaPainel_(reg[i])]; }); }
-    : function (reg) { return normalizarBuscaPainel_(campos.map(function (i) { return reg[i]; }).join(' ')).indexOf(alvo) >= 0; };
+    ? function (r) { return camposLista.some(function (k) { return conjunto[chaveMassaPainel_(celula(r, k))]; }); }
+    : function (r) { return normalizarBuscaPainel_(campos.map(function (k) { return celula(r, k); }).join(' ')).indexOf(alvo) >= 0; };
   const maximo = lista ? BUSCA_ANTIGOS.LIMITE_LISTA : BUSCA_ANTIGOS.LIMITE;
   const linhas = [];
   const manuais = {};
   let total = 0;
   if (ctx.total) {
     aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
-      if (situacaoNoPainel_(r, ctx, limite) !== 'antigo') return;
-      const reg = registroBasePainel_(r, ctx, fuso);
-      if (!passa(reg)) return;
+      if (!passa(r) || situacaoNoPainel_(r, ctx, limite) !== 'antigo') return;
       total++;
       if (linhas.length >= maximo) return;
+      const reg = registroBasePainel_(r, ctx, fuso);
       linhas.push(reg);
       const chave = iProt >= 0 ? String(reg[iProt]).trim().toUpperCase() : '';
       if (chave && ctx.manual[chave]) manuais[chave] = publicoManual_(ctx.manual[chave]);
@@ -440,12 +483,18 @@ function normalizarBuscaPainel_(v) {
 
 /* ---------- Linhas: escopo e registro em texto ---------- */
 
-function contextoBasePainel_(aba) {
+// segmento: 'out' (padrão; Acompanhamento - OUT, kanbans) ou 'in' (Acompanhamento - IN, gs/PainelIn)
+function contextoBasePainel_(aba, segmento) {
+  const ehIn = segmento === 'in';
   const largura = aba.getLastColumn();
   const cabecalho = largura ? aba.getRange(1, 1, 1, largura).getValues()[0].map(normalizarTexto_) : [];
   const indice = function (nome) { return cabecalho.indexOf(normalizarTexto_(nome)); };
-  const nomes = COLUNAS_ACOMPANHAMENTO_OUT;
+  const nomes = ehIn ? COLUNAS_ACOMPANHAMENTO_IN : COLUNAS_ACOMPANHAMENTO_OUT;
   return {
+    segmento: ehIn ? 'in' : 'out',
+    nomes: nomes,
+    calculada: nomes.map(function (n) { return ehIn && n === COLUNA_TRANSPORTE_IN; }), // não existe na base
+    iCodigo: indice(CONFIG.PLANILHA.COL_CODIGO),
     largura: largura,
     total: Math.max(0, aba.getLastRow() - 1),
     pos: nomes.map(indice),
@@ -518,11 +567,13 @@ function retornoDaAbaPainel_(nomeNormalizado) {
   return null;
 }
 
-/** 'fora' (sem parceiro), 'antigo' (finalizado há mais de 25 dias: só no total) ou 'incluir'. */
+/**
+ * 'fora' (de outro segmento: OUT = sem parceiro; IN = com parceiro), 'antigo' (finalizado há mais de 25 dias: só no
+ * total) ou 'incluir'. Sem a coluna Parceiro_Nome, nada é OUT e tudo é IN.
+ */
 function situacaoNoPainel_(r, ctx, limite) {
-  if (ctx.iParceiro < 0) return 'fora';
-  const parceiro = String(r[ctx.iParceiro] == null ? '' : r[ctx.iParceiro]).trim();
-  if (!parceiro) return 'fora';
+  const parceiro = ctx.iParceiro < 0 ? '' : String(r[ctx.iParceiro] == null ? '' : r[ctx.iParceiro]).trim();
+  if (!parceiro !== (ctx.segmento === 'in')) return 'fora';
   // finalizado manualmente: conta como finalizado; o corte de 25 dias vale a partir da data da ação
   const manual = ctx.iChave < 0 ? null : ctx.manual[chavePainel_(r[ctx.iChave], ctx.fuso)];
   if (manual) return manual.emMs && manual.emMs < limite ? 'antigo' : 'incluir';
@@ -536,6 +587,7 @@ function situacaoNoPainel_(r, ctx, limite) {
 
 function registroBasePainel_(r, ctx, fuso) {
   return ctx.pos.map(function (i, k) {
+    if (ctx.calculada && ctx.calculada[k]) return transportePainel_(ctx.iCodigo < 0 ? '' : r[ctx.iCodigo]);
     if (i < 0) return '';
     if (ctx.simNao[k]) return String(r[i] == null ? '' : r[i]).trim() ? 'Sim' : 'Não';
     return valorParaTela_(r[i], fuso, ctx.soData[k]);
@@ -564,10 +616,11 @@ function dataDoPainel_(v) {
  * Registra as linhas [primeira, primeira + qtd) da aba base. comRemocao: linha que saiu do painel (sem
  * parceiro / finalizado antigo) vira "remover" (edição manual); no tracking só entram as linhas do painel.
  */
-function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao, ctxPronto) {
+// ctxPronto (ou segmento: 'out' padrão | 'in'): o registro é o do segmento (Registro_Alteracoes ou Registro_Alteracoes_IN)
+function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao, ctxPronto, segmento) {
   if (qtd <= 0) return [];
   const fuso = aba.getParent().getSpreadsheetTimeZone();
-  const ctx = ctxPronto || contextoBasePainel_(aba);
+  const ctx = ctxPronto || contextoBasePainel_(aba, segmento);
   if (ctx.iChave < 0) return [];
   const limite = Date.now() - PAINEL_DADOS.DIAS_FINALIZADOS * 864e5;
   const entradas = [];
@@ -577,7 +630,7 @@ function registrarLinhasBase_(aba, primeira, qtd, origem, comRemocao, ctxPronto)
     if (situacaoNoPainel_(r, ctx, limite) === 'incluir') entradas.push(['base', 'gravar', chave, registroBasePainel_(r, ctx, fuso)]);
     else if (comRemocao) entradas.push(['base', 'remover', chave, null]);
   });
-  return registrarAlteracoes_(entradas, origem);
+  return registrarAlteracoes_(entradas, origem, ctx.segmento === 'in' ? PAINEL_IN : PAINEL_DADOS);
 }
 
 // tipo: { conjunto, colunas } de retornoDaAbaPainel_ (padrão: Retorno_Extensão da Shopee)
@@ -596,15 +649,18 @@ function registrarLinhasRetorno_(aba, primeira, qtd, origem, tipo) {
 }
 
 // Para o tracking: falha no registro nunca interrompe o lote (fica pendente para a manutenção).
-// O contexto (cabeçalho + Estado_Manual) é lido uma vez por execução, não a cada lote.
-let ctxRegistroTracking_ = null;
-function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem) {
+// O contexto (cabeçalho + Estado_Manual) é lido uma vez por execução, não a cada lote. segmento: 'out' (padrão) | 'in';
+// o IN só registra se a tela IN já tiver dados (painelInAtivo_).
+const ctxRegistroTracking_ = {};
+function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem, segmento) {
+  const seg = segmento === 'in' ? 'in' : 'out';
+  if (seg === 'in' && !painelInAtivo_()) return;
   try {
-    if (!ctxRegistroTracking_) ctxRegistroTracking_ = contextoBasePainel_(aba);
-    comTravaRegistro_(10000, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false, ctxRegistroTracking_); });
+    if (!ctxRegistroTracking_[seg]) ctxRegistroTracking_[seg] = contextoBasePainel_(aba, seg);
+    comTravaRegistro_(10000, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false, ctxRegistroTracking_[seg]); });
   } catch (e) {
-    console.warn('Registro_Alteracoes não gravado: ' + mensagemErro_(e));
-    marcarPainelPendente_();
+    console.warn('Registro de alterações (' + seg + ') não gravado: ' + mensagemErro_(e));
+    marcarPainelPendente_(seg === 'in' ? PAINEL_IN : PAINEL_DADOS);
   }
 }
 
@@ -612,25 +668,28 @@ function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem) {
  * entradas: [[conjunto (base|retorno|manual|atendimento), ação, chave, registro|null], …]. Grava as linhas e só depois
  * avança o nº. Devolve as entradas gravadas ([nº, conjunto, ação, chave, dados]).
  */
-function registrarAlteracoes_(entradas, origem) {
+// dados: PAINEL_DADOS (padrão) ou PAINEL_IN (gs/PainelIn), cada um com o seu registro e o seu nº
+function registrarAlteracoes_(entradas, origem, dados) {
   if (!entradas.length) return [];
+  const cfg = dados || PAINEL_DADOS;
   const props = PropertiesService.getScriptProperties();
-  let seq = Number(props.getProperty(PAINEL_DADOS.SEQ_PROP) || 0);
+  let seq = Number(props.getProperty(cfg.SEQ_PROP) || 0);
   const agora = new Date();
   const linhas = entradas.map(function (e) {
     return [++seq, agora, e[0], e[1], e[2], e[3] ? JSON.stringify(e[3]) : '', origem || ''];
   });
-  const aba = obterAbaPainel_(PAINEL_DADOS.ABA_REGISTRO, PAINEL_DADOS.CABECALHO_REGISTRO);
+  const aba = obterAbaPainel_(cfg.ABA_REGISTRO, cfg.CABECALHO_REGISTRO);
   const inicio = aba.getLastRow() + 1;
   garantirLinhas_(aba, inicio + linhas.length - 1);
   aba.getRange(inicio, 1, linhas.length, linhas[0].length).setValues(linhas);
-  props.setProperty(PAINEL_DADOS.SEQ_PROP, String(seq));
+  props.setProperty(cfg.SEQ_PROP, String(seq));
   return linhas.map(function (l) { return [l[0], l[2], l[3], l[4], l[5]]; }); // formato de lerAlteracoesPainel_
 }
 
 // [[nº, conjunto, ação, chave, dados], …] com nº > desde, em ordem
-function lerAlteracoesPainel_(desde) {
-  const aba = obterAbaPainel_(PAINEL_DADOS.ABA_REGISTRO, PAINEL_DADOS.CABECALHO_REGISTRO);
+function lerAlteracoesPainel_(desde, dados) {
+  const cfg = dados || PAINEL_DADOS;
+  const aba = obterAbaPainel_(cfg.ABA_REGISTRO, cfg.CABECALHO_REGISTRO);
   const total = aba.getLastRow() - 1;
   if (total <= 0) return [];
   return aba.getRange(2, 1, total, 6).getValues()
@@ -640,11 +699,12 @@ function lerAlteracoesPainel_(desde) {
 }
 
 // Depois de regerar: tira do registro o que já está no JSON (nº <= ate)
-function limparRegistroPainel_(ate) {
-  const aba = obterAbaPainel_(PAINEL_DADOS.ABA_REGISTRO, PAINEL_DADOS.CABECALHO_REGISTRO);
+function limparRegistroPainel_(ate, dados) {
+  const cfg = dados || PAINEL_DADOS;
+  const aba = obterAbaPainel_(cfg.ABA_REGISTRO, cfg.CABECALHO_REGISTRO);
   const total = aba.getLastRow() - 1;
   if (total <= 0) return;
-  const largura = PAINEL_DADOS.CABECALHO_REGISTRO.length;
+  const largura = cfg.CABECALHO_REGISTRO.length;
   const ficam = aba.getRange(2, 1, total, largura).getValues().filter(function (r) { return Number(r[0]) > ate; });
   aba.getRange(2, 1, total, largura).clearContent();
   if (ficam.length) aba.getRange(2, 1, ficam.length, largura).setValues(ficam);
@@ -667,8 +727,8 @@ function comTravaRegistro_(esperaMs, fn) {
   }
 }
 
-function marcarPainelPendente_() {
-  try { PropertiesService.getScriptProperties().setProperty(PAINEL_DADOS.PENDENTE_PROP, String(Date.now())); } catch (e) { /* sem saída */ }
+function marcarPainelPendente_(dados) {
+  try { PropertiesService.getScriptProperties().setProperty((dados || PAINEL_DADOS).PENDENTE_PROP, String(Date.now())); } catch (e) { /* sem saída */ }
 }
 
 /* ---------- Edição manual (gatilho simples) ---------- */
@@ -689,62 +749,75 @@ function onEdit(e) {
 
     const primeira = Math.max(2, e.range.getRow());
     const qtd = e.range.getLastRow() - primeira + 1;
-    if (e.range.getRow() === 1) marcarPainelPendente_(); // cabeçalho mudou: a manutenção regera
+    // a aba base também alimenta a tela IN (linhas sem parceiro), se ela já tiver dados
+    const comIn = ehBase && painelInAtivo_();
+    const pendente = function () { marcarPainelPendente_(); if (comIn) marcarPainelPendente_(PAINEL_IN); };
+    if (e.range.getRow() === 1) pendente(); // cabeçalho mudou: a manutenção regera
     if (qtd <= 0) return;
-    if (qtd > PAINEL_DADOS.MAX_LINHAS_EDICAO) { marcarPainelPendente_(); return; }
+    if (qtd > PAINEL_DADOS.MAX_LINHAS_EDICAO) { pendente(); return; }
 
-    // trava curta do registro (não a do script): edição durante o tracking também é registrada
-    comTravaRegistro_(3000, function () {
-      if (ehBase) registrarLinhasBase_(aba, primeira, qtd, 'edicao', true);
-      else registrarLinhasRetorno_(aba, primeira, qtd, 'edicao', retorno);
-    });
+    // trava curta do registro (não a do script): edição durante o tracking também é registrada.
+    // Linha que trocou de segmento (ganhou ou perdeu parceiro) sai de um registro ("remover") e entra no outro.
+    try {
+      comTravaRegistro_(3000, function () {
+        if (ehBase) {
+          registrarLinhasBase_(aba, primeira, qtd, 'edicao', true);
+          if (comIn) registrarLinhasBase_(aba, primeira, qtd, 'edicao', true, null, 'in');
+        } else registrarLinhasRetorno_(aba, primeira, qtd, 'edicao', retorno);
+      });
+    } catch (erro) {
+      pendente(); // gatilho simples: nunca interrompe a edição
+    }
   } catch (erro) {
-    marcarPainelPendente_(); // gatilho simples: nunca interrompe a edição
+    marcarPainelPendente_();
   }
 }
 
 /* ---------- Leitura do JSON (cache do servidor ou aba) ---------- */
 
-function lerJsonPainel_(versao) {
+// dados: PAINEL_DADOS (padrão) ou PAINEL_IN (gs/PainelIn)
+function lerJsonPainel_(versao, dados) {
+  const cfg = dados || PAINEL_DADOS;
   const cache = CacheService.getScriptCache();
   try {
-    const metaTexto = cache.get('PAINEL_JSON_' + versao + '_meta');
+    const metaTexto = cache.get(cfg.CACHE + versao + '_meta');
     if (metaTexto) {
       const meta = JSON.parse(metaTexto);
       const chaves = [];
-      for (let i = 0; i < meta.pedacos; i++) chaves.push('PAINEL_JSON_' + versao + '_' + i);
+      for (let i = 0; i < meta.pedacos; i++) chaves.push(cfg.CACHE + versao + '_' + i);
       const partes = cache.getAll(chaves);
       if (chaves.every(function (k) { return partes[k] != null; })) {
         return { meta: meta, dados: chaves.map(function (k) { return partes[k]; }).join('') };
       }
     }
   } catch (e) {
-    console.warn('Cache do Painel_JSON ilegível: ' + mensagemErro_(e));
+    console.warn('Cache do ' + cfg.ABA_JSON + ' ilegível: ' + mensagemErro_(e));
   }
 
-  const aba = obterAbaPainel_(PAINEL_DADOS.ABA_JSON, null);
+  const aba = obterAbaPainel_(cfg.ABA_JSON, null);
   const total = aba.getLastRow();
   if (!total) throw new Error('Os dados do painel ainda não foram gerados.');
   const valores = aba.getRange(1, 1, total, 1).getValues();
   const meta = JSON.parse(String(valores[0][0]));
   const pedacos = valores.slice(1, 1 + meta.pedacos).map(function (r) { return String(r[0]).slice(1); });
-  const dados = pedacos.join('');
-  if (pedacos.length !== meta.pedacos || dados.length !== meta.tamanho) {
+  const texto = pedacos.join('');
+  if (pedacos.length !== meta.pedacos || texto.length !== meta.tamanho) {
     throw new Error('Os dados do painel estão sendo regerados. Tente de novo em instantes.');
   }
-  guardarJsonNoCache_(meta, pedacos);
-  return { meta: meta, dados: dados };
+  guardarJsonNoCache_(meta, pedacos, cfg);
+  return { meta: meta, dados: texto };
 }
 
-function guardarJsonNoCache_(meta, pedacos) {
+function guardarJsonNoCache_(meta, pedacos, dados) {
+  const cfg = dados || PAINEL_DADOS;
   try {
     const valores = {};
-    pedacos.forEach(function (p, i) { valores['PAINEL_JSON_' + meta.versao + '_' + i] = p; });
+    pedacos.forEach(function (p, i) { valores[cfg.CACHE + meta.versao + '_' + i] = p; });
     const cache = CacheService.getScriptCache();
     cache.putAll(valores, PAINEL_DADOS.CACHE_TTL_S);
-    cache.put('PAINEL_JSON_' + meta.versao + '_meta', JSON.stringify(meta), PAINEL_DADOS.CACHE_TTL_S); // por último
+    cache.put(cfg.CACHE + meta.versao + '_meta', JSON.stringify(meta), PAINEL_DADOS.CACHE_TTL_S); // por último
   } catch (e) {
-    console.warn('Painel_JSON não guardado no cache: ' + mensagemErro_(e));
+    console.warn(cfg.ABA_JSON + ' não guardado no cache: ' + mensagemErro_(e));
   }
 }
 
@@ -771,7 +844,9 @@ function garantirLinhas_(aba, ultimaLinha) {
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), faltam);
 }
 
-function garantirManutencaoPainel_() {
-  const existe = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === PAINEL_DADOS.MANUTENCAO; });
-  if (!existe) ScriptApp.newTrigger(PAINEL_DADOS.MANUTENCAO).timeBased().everyMinutes(PAINEL_DADOS.MANUTENCAO_MIN).create();
+// dados: PAINEL_DADOS (padrão, manterPainelDados) ou PAINEL_IN (manterPainelIn)
+function garantirManutencaoPainel_(dados) {
+  const cfg = dados || PAINEL_DADOS;
+  const existe = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === cfg.MANUTENCAO; });
+  if (!existe) ScriptApp.newTrigger(cfg.MANUTENCAO).timeBased().everyMinutes(cfg.MANUTENCAO_MIN).create();
 }

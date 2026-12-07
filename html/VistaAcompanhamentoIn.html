@@ -1,0 +1,111 @@
+<!-- Tela "Acompanhamento - IN" (dez/2026): protocolos sem parceiro (Parceiro_Nome vazio). Mesma lógica da tela OUT
+     (js/TelaAcompanhamento, instância "In"); dados próprios (js/DadosPainelIn, gs/PainelIn). Filtro Transporte no lugar do de parceiro. -->
+<section class="vista vista-tabela" data-vista="acompanhamento-in" hidden>
+
+  <div class="card-container barra-filtros">
+    <div class="campo campo-busca">
+      <label class="campo-rotulo" for="buscaIn">Pesquisar</label>
+      <input class="input" id="buscaIn" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Pedido, autorização, código… ou cole vários pedidos" title="Um pedido: pesquisa por parte do texto. Vários (colados de uma planilha ou separados por vírgula/espaço): mostra só esses pedidos, pelo Pedido">
+    </div>
+
+    <!-- filtros de seleção múltipla (js/FiltroMultiplo); data-coluna = coluna filtrada -->
+    <div class="campo">
+      <span class="campo-rotulo">Status tracking</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-coluna="Status tracking" data-rotulo="Status" data-ao-mudar="aplicarFiltrosIn">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Status (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar status…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Transporte</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-coluna="Transporte" data-rotulo="Transporte" data-ao-mudar="aplicarFiltrosIn">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Transporte (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar transporte…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Entrada na lista</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-coluna="Entrada_Lista" data-rotulo="Entrada" data-ao-mudar="aplicarFiltrosIn">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Entrada (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Possível duplicidade</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-campo="duplicidade" data-rotulo="Duplicidade" data-ao-mudar="aplicarFiltrosIn">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Duplicidade (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="acoes-filtro">
+      <button class="btn btn-fantasma" id="limparIn" type="button">Limpar</button>
+      <button class="btn btn-secundario" id="atualizarIn" type="button" title="Ler a base de novo">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+        <span>Atualizar</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="aviso aviso-perigo" id="avisoIn" role="alert" hidden></div>
+
+  <div class="resumo-tabela">
+    <!-- visão: "Em aberto" (ainda consultado pelas APIs) ou "Finalizado"; contagens já com pesquisa e filtros -->
+    <div class="segmentado" role="group" aria-label="Visão">
+      <button type="button" class="ativo" data-visao="aberto" aria-pressed="true">Em aberto <span class="numero" id="qtdAbertoIn"></span></button>
+      <button type="button" data-visao="finalizado" aria-pressed="false">Finalizado <span class="numero" id="qtdFinalizadoIn"></span></button>
+    </div>
+    <span id="infoIn" class="texto-apoio">Carregando…</span>
+    <!-- com pesquisa: procura também nos finalizados com mais de 25 dias, que ficam fora do painel (servidor) -->
+    <button type="button" class="btn btn-fantasma btn-compacto" id="antigosIn" hidden>Buscar nos finalizados antigos</button>
+    <span id="atualizadoIn" class="texto-apoio resumo-direita"></span>
+  </div>
+
+  <div class="tabela-caixa tabela-tela">
+    <table class="tabela" id="tabelaIn">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+    <div class="vazio" id="vazioIn" hidden>
+      <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+      <div class="vazio-titulo">Nenhum protocolo encontrado</div>
+      <div class="vazio-texto" id="vazioTextoIn">Ajuste a pesquisa ou os filtros.</div>
+    </div>
+  </div>
+
+  <div class="mais-linhas">
+    <button class="btn btn-secundario" id="maisIn" type="button" hidden>Mostrar mais</button>
+  </div>
+</section>

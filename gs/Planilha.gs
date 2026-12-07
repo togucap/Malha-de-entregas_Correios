@@ -9,16 +9,25 @@
  *   Jadlog (14)              -> Intelipost (proxy) com "Protocolo" + "RE" (se INTELIPOST_PROXY_URL estiver configurada)
  */
 
-const CURSOR_PROP = 'REVERSA_PROXIMA_LINHA';
-const CURSOR_ABA_PROP = 'REVERSA_ABA'; // aba a que o cursor pertence
-const REPROCESSAR_PROP = 'REVERSA_REPROCESSAR';
-const FALHAS_PROP = 'REVERSA_FALHAS';
-const FUNCAO_CONTINUACAO = 'continuarAtualizacao';
+/**
+ * Segmentos do tracking (dez/2026): OUT = linhas com Parceiro_Nome (cfg.COL_PARCEIRO) preenchido; IN = linhas sem
+ * parceiro (painel "Acompanhamento - IN", gs/PainelIn). Cada um com cursor, continuação, contador de falhas e estado
+ * no painel de execuções próprios; os dois disputam a trava do script (quem chega com ela ocupada se reagenda).
+ * Só o OUT participa da cadeia e gera o Payload_Tracking. Com cfg.SOMENTE_PARCEIROS = false o OUT volta a ser a base inteira.
+ */
+const SEGMENTOS_TRACKING = {
+  out: { id: 'out', nome: 'OUT', processo: 'tracking', cursor: 'REVERSA_PROXIMA_LINHA', cursorAba: 'REVERSA_ABA', reprocessar: 'REVERSA_REPROCESSAR',
+    falhas: 'REVERSA_FALHAS', continuacao: 'continuarAtualizacao' },
+  in: { id: 'in', nome: 'IN', processo: 'trackingIn', cursor: 'TRACKING_IN_PROXIMA_LINHA', cursorAba: 'TRACKING_IN_ABA',
+    reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', continuacao: 'continuarAtualizacaoIn' }
+};
+function segmentoTracking_(id) { return SEGMENTOS_TRACKING[id] || SEGMENTOS_TRACKING.out; }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('Correios')
     .addItem('Atualizar status (autorizações e rastreio)', 'menuAtualizarAutorizacoes')
     .addItem('Reprocessar todas (inclusive finalizadas)', 'menuReprocessarAutorizacoes')
+    .addItem('Atualizar status do IN (pedidos sem parceiro)', 'menuAtualizarIn')
     .addItem('Cancelar continuação automática', 'menuCancelarContinuacao')
     .addSeparator()
     .addItem('Importar protocolos e atualizar tudo (Anymarket → tracking → OS/MSPC → JSON)', 'menuImportarProtocolos')
@@ -29,6 +38,7 @@ function onOpen() {
     .addItem('Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)', 'menuCruzarPedidoAmazon')
     .addItem('Gerar Payload_Tracking (JSON)', 'menuGerarPayloadTracking')
     .addItem('Regerar dados do painel', 'menuRegerarPainelDados')
+    .addItem('Regerar dados do painel IN', 'menuRegerarPainelIn')
     .addSeparator()
     .addItem('Abrir painel', 'abrirPainel')
     .addItem('Tela de teste das APIs', 'abrirTeste')
@@ -37,6 +47,15 @@ function onOpen() {
 
 function menuAtualizarAutorizacoes() { executarPeloMenu_(false); }
 function menuReprocessarAutorizacoes() { executarPeloMenu_(true); }
+function menuAtualizarIn() {
+  const ss = SpreadsheetApp.getActive();
+  ss.toast('Consultando o tracking do IN (pedidos sem parceiro). Se o tempo limite for atingido, continua sozinho.', 'Correios', 10);
+  try {
+    ss.toast(atualizarTrackingIn('menu'), 'Correios', 30);
+  } catch (e) {
+    ss.toast(String(e && e.message ? e.message : e), 'Correios – erro', 60);
+  }
+}
 
 // Avisos por toast (canto da planilha): não bloqueiam a execução nem pedem clique
 function executarPeloMenu_(reprocessar) {
@@ -58,6 +77,7 @@ function menuCancelarContinuacao() {
   }
   try {
     encerrarCiclo_();
+    encerrarCiclo_(SEGMENTOS_TRACKING.in);
     limparEstadoCruzamentos_();
     limparCruzamentoShopee_(); // cruzamentos do Pedido (Shopee e Amazon)
     cancelarCadeia_();
@@ -81,54 +101,73 @@ function atualizarAutorizacoes(reprocessar) {
   return executarComLock_(reprocessar === true, false, origem);
 }
 
-// Disparada pelos gatilhos de uso único agendados por atualizar_
+/**
+ * Tracking do IN (linhas sem Parceiro_Nome; dez/2026). Para o acionador de tempo (recebe o evento), o menu e o
+ * painel. Mesmo motor do OUT, com cursor e continuação próprios (continuarAtualizacaoIn). Não gera o Payload_Tracking.
+ */
+function atualizarTrackingIn(e) {
+  const origem = typeof e === 'string' ? e : e && typeof e === 'object' ? 'gatilho' : 'menu';
+  return executarComLock_(false, false, origem, 'in');
+}
+
+// Disparadas pelos gatilhos de uso único agendados por atualizar_
 function continuarAtualizacao(e) {
+  continuarSegmento_(SEGMENTOS_TRACKING.out, e);
+}
+
+function continuarAtualizacaoIn(e) {
+  continuarSegmento_(SEGMENTOS_TRACKING.in, e);
+}
+
+function continuarSegmento_(seg, e) {
   // gatilhos de uso único continuam listados depois de disparar; apaga só o que disparou
-  removerContinuacao_(e && e.triggerUid);
-  const reprocessar = PropertiesService.getScriptProperties().getProperty(REPROCESSAR_PROP) === 'S';
+  removerContinuacao_(e && e.triggerUid, seg);
+  const reprocessar = PropertiesService.getScriptProperties().getProperty(seg.reprocessar) === 'S';
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) {
-    // outra execução (ex.: cruzamentos) em andamento: tenta de novo depois, sem perder o ciclo
-    agendarContinuacao_(reprocessar, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
+    // outra execução (ex.: cruzamentos, o outro segmento) em andamento: tenta de novo depois, sem perder o ciclo
+    agendarContinuacao_(reprocessar, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS, seg);
     return;
   }
   try {
-    console.log(atualizar_(reprocessar, true, 'continuação'));
-  } catch (e) {
-    gravarStatus_('tracking', { estado: 'erro', execucaoFim: Date.now(), proxima: null, mensagem: mensagemErro_(e) });
-    throw e;
+    console.log(atualizar_(reprocessar, true, 'continuação', seg.id));
+  } catch (erro) {
+    gravarStatus_(seg.processo, { estado: 'erro', execucaoFim: Date.now(), proxima: null, mensagem: mensagemErro_(erro) });
+    throw erro;
   } finally {
     lock.releaseLock();
   }
 }
 
-// origem (painel de execuções): 'menu' | 'gatilho' | 'cadeia' | 'painel'
-function executarComLock_(reprocessar, automatico, origem) {
+// origem (painel de execuções): 'menu' | 'gatilho' | 'cadeia' | 'painel'; segmento: 'out' (padrão) | 'in'
+function executarComLock_(reprocessar, automatico, origem, segmento) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
-    return atualizar_(reprocessar, automatico, origem);
+    return atualizar_(reprocessar, automatico, origem, segmento);
   } catch (e) {
-    gravarStatus_('tracking', { estado: 'erro', execucaoFim: Date.now(), proxima: null, mensagem: mensagemErro_(e) });
+    gravarStatus_(segmentoTracking_(segmento).processo, { estado: 'erro', execucaoFim: Date.now(), proxima: null, mensagem: mensagemErro_(e) });
     throw e;
   } finally {
     lock.releaseLock();
   }
 }
 
-function atualizar_(reprocessar, automatico, origem) {
+function atualizar_(reprocessar, automatico, origem, segmento) {
   const inicio = Date.now();
   const cfg = CONFIG.PLANILHA;
+  const seg = segmentoTracking_(segmento);
+  const ehIn = seg.id === 'in';
   const props = PropertiesService.getScriptProperties();
   credenciais_(); // falha antes de qualquer consulta se faltar configuração
 
   // Execuções automáticas seguidas sem gravar nenhum lote (erro ou "Tempo máximo de execução
   // excedido") param o ciclo; o cursor fica para a próxima execução pelo menu.
-  const falhas = automatico ? Number(props.getProperty(FALHAS_PROP) || 0) : 0;
+  const falhas = automatico ? Number(props.getProperty(seg.falhas) || 0) : 0;
   if (falhas >= cfg.MAX_FALHAS) {
-    removerContinuacao_();
-    props.deleteProperty(FALHAS_PROP);
-    const cursor = props.getProperty(CURSOR_PROP);
+    removerContinuacao_(null, seg);
+    props.deleteProperty(seg.falhas);
+    const cursor = props.getProperty(seg.cursor);
     throw new Error('Continuação automática interrompida após ' + falhas +
       ' execução(ões) seguida(s) sem avanço. Execute pelo menu para ' +
       (cursor ? 'retomar da linha ' + cursor : 'recomeçar') + '.');
@@ -146,10 +185,10 @@ function atualizar_(reprocessar, automatico, origem) {
 
   const total = aba.getLastRow() - cab;
   if (total <= 0) {
-    encerrarCiclo_();
-    statusTrackingInicio_(true, 0, reprocessar, origem);
+    encerrarCiclo_(seg);
+    statusTrackingInicio_(true, 0, reprocessar, origem, '', seg.processo);
     statusTrackingFim_('ok', 'Nenhuma linha para processar.', 0, 0, null);
-    avancarCadeia_('tracking');
+    if (!ehIn) avancarCadeia_('tracking');
     return 'Nenhuma linha para processar.';
   }
 
@@ -166,17 +205,17 @@ function atualizar_(reprocessar, automatico, origem) {
     protocolos: lerColunaOpcional_(aba, cfg.COL_PROTOCOLO, total),
     fuso: aba.getParent().getSpreadsheetTimeZone()
   };
-  // só pedidos OUT (Parceiro_Nome preenchido; cfg.SOMENTE_PARCEIROS): o resto da base fica fora do tracking por enquanto
-  const parceiros = cfg.SOMENTE_PARCEIROS ? lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total) : null;
-  let semParceiro = 0;
+  // OUT: só linhas com Parceiro_Nome (cfg.SOMENTE_PARCEIROS); IN: só as sem parceiro (sem a coluna, tudo é IN)
+  const parceiros = ehIn || cfg.SOMENTE_PARCEIROS ? lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total) : null;
+  let foraSegmento = 0;
 
   // "Reprocessar todas" pelo menu sempre começa da primeira linha de dados
-  if (reprocessar && !automatico) [CURSOR_PROP, CURSOR_ABA_PROP].forEach(function (k) { props.deleteProperty(k); });
+  if (reprocessar && !automatico) [seg.cursor, seg.cursorAba].forEach(function (k) { props.deleteProperty(k); });
 
   // o cursor só vale para a aba em que foi gravado (evita retomar no meio de outra aba)
-  const cursorDaAba = props.getProperty(CURSOR_ABA_PROP) === aba.getName();
-  const primeiro = cursorDaAba ? Math.max(0, Number(props.getProperty(CURSOR_PROP) || 0) - (cab + 1)) : 0;
-  props.setProperty(CURSOR_ABA_PROP, aba.getName());
+  const cursorDaAba = props.getProperty(seg.cursorAba) === aba.getName();
+  const primeiro = cursorDaAba ? Math.max(0, Number(props.getProperty(seg.cursor) || 0) - (cab + 1)) : 0;
+  props.setProperty(seg.cursorAba, aba.getName());
   const comJadlog = intelipostConfigurado_() && !!dados.protocolos;
   // finalizados manualmente no painel (gs/EstadoManual) saem do tracking, também no "Reprocessar todas"
   const manuais = dados.protocolos ? protocolosFinalizadosManualmente_() : {};
@@ -188,18 +227,21 @@ function atualizar_(reprocessar, automatico, origem) {
       (tipo === TIPO_CODIGO.JADLOG && comJadlog && !!codigoIntelipost_(dados.protocolos[i][0]));
     if (!consultavel) continue;
     if (!reprocessar && statusFinalizado_(status[i][0])) continue;
-    if (parceiros && !String(parceiros[i][0] == null ? '' : parceiros[i][0]).trim()) { semParceiro++; continue; }
+    if (parceiros && !String(parceiros[i][0] == null ? '' : parceiros[i][0]).trim() !== ehIn) { foraSegmento++; continue; }
     pendentes.push(i);
   }
-  const notaParceiros = !cfg.SOMENTE_PARCEIROS ? ''
-    : parceiros ? ' Só pedidos OUT (' + cfg.COL_PARCEIRO + ' preenchido): ' + semParceiro + ' linha(s) sem parceiro fora do tracking.'
+  const notaParceiros = ehIn
+    ? (parceiros ? ' Só pedidos IN (' + cfg.COL_PARCEIRO + ' vazio): ' + foraSegmento + ' linha(s) com parceiro ficam com o tracking do OUT.'
+      : ' Coluna "' + cfg.COL_PARCEIRO + '" não encontrada: a base inteira conta como IN.')
+    : !cfg.SOMENTE_PARCEIROS ? ''
+    : parceiros ? ' Só pedidos OUT (' + cfg.COL_PARCEIRO + ' preenchido): ' + foraSegmento + ' linha(s) sem parceiro fora do tracking.'
       : ' Coluna "' + cfg.COL_PARCEIRO + '" não encontrada: consultando a base inteira.';
-  const interrompida = statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem, notaParceiros);
+  const interrompida = statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem, notaParceiros, seg.processo);
 
   // Rede de segurança: se o Apps Script encerrar esta execução à força, este gatilho
   // retoma do último lote gravado. É substituído no fim normal da execução.
-  props.setProperty(FALHAS_PROP, String(falhas + 1)); // volta a 0 quando um lote é gravado
-  agendarContinuacao_(reprocessar, cfg.ESPERA_SEGURANCA_MS);
+  props.setProperty(seg.falhas, String(falhas + 1)); // volta a 0 quando um lote é gravado
+  agendarContinuacao_(reprocessar, cfg.ESPERA_SEGURANCA_MS, seg);
 
   let proxima = null; // índice da primeira linha ainda não consultada
   let feitas = 0;
@@ -224,7 +266,7 @@ function atualizar_(reprocessar, automatico, origem) {
       aba.getRange(cab + 1 + de, colData, ate - de + 1, 1).setValues(dados.datas.slice(de, ate + 1));
       aba.getRange(cab + 1 + de, colCidade, ate - de + 1, 1).setValues(dados.cidades.slice(de, ate + 1));
       aba.getRange(cab + 1 + de, colPrevisao, ate - de + 1, 1).setValues(dados.previsoes.slice(de, ate + 1));
-      registrarLinhasBaseSeguro_(aba, cab + 1 + de, ate - de + 1, 'tracking'); // chega aos painéis em até 30 s
+      registrarLinhasBaseSeguro_(aba, cab + 1 + de, ate - de + 1, 'tracking', seg.id); // chega aos painéis em até 30 s
 
       somarContagem_(rastro, r);
       somarContagem_(intelipost, r.intelipost);
@@ -242,12 +284,12 @@ function atualizar_(reprocessar, automatico, origem) {
     maiorLote = Math.max(maiorLote, Date.now() - t0);
     feitas += lote.length;
     proxima = p + cfg.LOTE < pendentes.length ? pendentes[p + cfg.LOTE] : null;
-    if (proxima !== null) props.setProperty(CURSOR_PROP, String(cab + 1 + proxima));
-    if (feitas === lote.length) props.setProperty(FALHAS_PROP, '0');
+    if (proxima !== null) props.setProperty(seg.cursor, String(cab + 1 + proxima));
+    if (feitas === lote.length) props.setProperty(seg.falhas, '0');
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
   }
 
-  let msg = feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros +
+  let msg = (ehIn ? 'Tracking IN: ' : '') + feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros +
     resumoConsultas_('Rastro', rastro) + resumoConsultas_('Intelipost', intelipost) +
     (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').') +
     (interrompida ? ' ' + interrompida : '');
@@ -256,8 +298,12 @@ function atualizar_(reprocessar, automatico, origem) {
   // Painel_JSON): se o Apps Script encerrar a execução por tempo, o ciclo não perde a contagem (dez/2026: o
   // progresso "voltava" para o número do início da execução a cada retomada).
   if (proxima === null) {
-    encerrarCiclo_();
+    encerrarCiclo_(seg);
     statusTrackingFim_('ok', msg, feitas, 0, null);
+    if (ehIn) { // IN: sem Payload_Tracking (só tem pedidos OUT) e fora da cadeia
+      if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+      return msg;
+    }
     // ciclo completo: atualiza o arquivo Payload_Tracking (falha aqui não desfaz a atualização).
     // Na cadeia ele fica para a última etapa, depois dos relatórios Ordem de serviço e Lista MSPC (Cadeia.gs).
     let alertaJson = null;
@@ -272,14 +318,14 @@ function atualizar_(reprocessar, automatico, origem) {
     }
     gravarStatus_('tracking', { mensagem: msg, ultimaConclusaoMensagem: msg });
     avancarCadeia_('tracking', alertaJson);
-    if (feitas) regerarPainelNoTracking_(inicio);
+    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
     return msg;
   }
 
   const linha = cab + 1 + proxima;
-  props.setProperty(CURSOR_PROP, String(linha));
+  props.setProperty(seg.cursor, String(linha));
   const esperaMs = sobrecarga ? cfg.ESPERA_SOBRECARGA_MS : cfg.ESPERA_CONTINUACAO_MS;
-  agendarContinuacao_(reprocessar, esperaMs);
+  agendarContinuacao_(reprocessar, esperaMs, seg);
   const espera = Math.round(esperaMs / 60000) + ' min';
 
   const restantes = pendentes.length - feitas;
@@ -289,7 +335,7 @@ function atualizar_(reprocessar, automatico, origem) {
     msg += ' A API Rastro recusou as consultas (' + sobrecarga + '); nova tentativa automática em ~' +
       espera + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
-    if (feitas) regerarPainelNoTracking_(inicio);
+    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
     return msg;
   }
 
@@ -298,12 +344,12 @@ function atualizar_(reprocessar, automatico, origem) {
     console.warn('Falha na linha ' + linha + ': ' + texto);
     msg += ' Falha de comunicação na linha ' + linha + ' (' + texto + '); nova tentativa automática em ~' + espera + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
-    if (feitas) regerarPainelNoTracking_(inicio);
+    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
     return msg;
   }
   msg += ' Tempo limite atingido: a atualização continua sozinha em ~' + espera + ' a partir da linha ' + linha + '.';
   statusTrackingFim_('aguardando', msg, feitas, restantes, esperaMs);
-  if (feitas) regerarPainelNoTracking_(inicio);
+  if (feitas) regerarPainelNoTracking_(inicio, seg.id);
   return msg;
 }
 
@@ -312,25 +358,30 @@ function atualizar_(reprocessar, automatico, origem) {
  * duração da última regeneração). Sem tempo, fica pendente para o acionador manterPainelDados; as linhas do
  * ciclo já chegaram aos painéis pelo Registro_Alteracoes (registrarLinhasBaseSeguro_ a cada lote).
  */
-function regerarPainelNoTracking_(inicio) {
-  const duracao = Number(PropertiesService.getScriptProperties().getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
+function regerarPainelNoTracking_(inicio, segmento) {
+  const ehIn = segmento === 'in';
+  if (ehIn && !painelInAtivo_()) return; // ninguém abriu a tela IN ainda: nada a manter
+  const dados = ehIn ? PAINEL_IN : PAINEL_DADOS;
+  const duracao = Number(PropertiesService.getScriptProperties().getProperty(dados.DURACAO_PROP) || 60000);
   if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
-    console.log('Painel_JSON: sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) + ' s); fica para a manutenção.');
-    marcarPainelPendente_();
+    console.log(dados.ABA_JSON + ': sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) + ' s); fica para a manutenção.');
+    marcarPainelPendente_(dados);
     return;
   }
-  regerarPainelDadosSeguro_('tracking');
+  if (ehIn) regerarPainelInSeguro_('tracking IN'); else regerarPainelDadosSeguro_('tracking');
 }
 
 /* ---------- Continuação automática (gatilho de tempo de uso único) ---------- */
 
-function agendarContinuacao_(reprocessar, esperaMs) {
-  PropertiesService.getScriptProperties().setProperty(REPROCESSAR_PROP, reprocessar ? 'S' : 'N');
-  agendarGatilho_(FUNCAO_CONTINUACAO, esperaMs);
+// seg: SEGMENTOS_TRACKING.out (padrão) ou .in
+function agendarContinuacao_(reprocessar, esperaMs, seg) {
+  const s = seg || SEGMENTOS_TRACKING.out;
+  PropertiesService.getScriptProperties().setProperty(s.reprocessar, reprocessar ? 'S' : 'N');
+  agendarGatilho_(s.continuacao, esperaMs);
 }
 
-function removerContinuacao_(uid) {
-  removerGatilhos_(FUNCAO_CONTINUACAO, uid);
+function removerContinuacao_(uid, seg) {
+  removerGatilhos_((seg || SEGMENTOS_TRACKING.out).continuacao, uid);
 }
 
 // Gatilho de tempo de uso único para `funcao` (substitui o que estiver pendente para ela)
@@ -349,10 +400,19 @@ function removerGatilhos_(funcao, uid) {
 }
 
 // Fim da planilha (ou cancelamento): limpa cursor, modo, contador de falhas e gatilho pendente
-function encerrarCiclo_() {
+function encerrarCiclo_(seg) {
+  const s = seg || SEGMENTOS_TRACKING.out;
   const props = PropertiesService.getScriptProperties();
-  [CURSOR_PROP, CURSOR_ABA_PROP, REPROCESSAR_PROP, FALHAS_PROP].forEach(function (k) { props.deleteProperty(k); });
-  removerContinuacao_();
+  [s.cursor, s.cursorAba, s.reprocessar, s.falhas].forEach(function (k) { props.deleteProperty(k); });
+  removerContinuacao_(null, s);
+}
+
+// Linhas da base mudaram de posição (importação): os cursores dos dois segmentos deixam de valer
+function apagarCursoresTracking_() {
+  const props = PropertiesService.getScriptProperties();
+  Object.keys(SEGMENTOS_TRACKING).forEach(function (k) {
+    [SEGMENTOS_TRACKING[k].cursor, SEGMENTOS_TRACKING[k].cursorAba].forEach(function (p) { props.deleteProperty(p); });
+  });
 }
 
 /**
