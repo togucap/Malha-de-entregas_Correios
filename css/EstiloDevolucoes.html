@@ -3,9 +3,7 @@
    modal-shopee, shopee-det-*, modal-massa…); aqui só o que é desta vista. Só tokens. */
 #avisoDevolucoes, #acaoDevolucoes { margin-bottom: 12px; }
 #acaoDevolucoes:focus { outline: none; }
-/* 3 colunas: Em transporte (azul), Problema operacional (vermelho = bloqueio), Entregue (verde) */
+/* 4 colunas (grade padrão do .kanban): Em transporte (azul), Problema operacional (vermelho = bloqueio), Entregue (verde),
+   Finalizados (neutro) */
 #kanbanDevolucoes .kanban-coluna[data-coluna="problema"] { --kanban-cor: var(--red-alert); }
-@media (min-width: 1201px) {
-  #kanbanDevolucoes:not(.kanban-foco) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 </style>

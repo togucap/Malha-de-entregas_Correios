@@ -18,7 +18,7 @@
   var INTERVALO = 30000;
   var LOCAL = 'malha-painel-in';
   var VISTAS = ['acompanhamento-in', 'devolucoes'];
-  var CODIGO_DADOS = 2; // = PAINEL_IN.CODIGO (gs/PainelIn): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 3; // = PAINEL_IN.CODIGO (gs/PainelIn): dados com código menor pedem regeneração uma vez
   var ENTREGA_PADRAO = { trechos: ['entregue'], exceto: ['nao entregue', 'entregue ao remetente'] };
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, manual: null, conferido: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false, iniciado: false, aberta: false };
@@ -250,13 +250,14 @@
     };
   }
 
-  // Coluna da vista Devoluções (gs/Devolucoes): '' = fora do quadro. Problema antes de entrega/encerramento
-  // ("Não entregue", "Etiqueta cancelada pelo sistema de captação" são problema); entregue fica até a Lista MSPC ("Sim").
+  // Coluna da vista Devoluções (gs/Devolucoes): '' = fora do quadro. Finalizado manualmente → Finalizados (qualquer
+  // status); problema antes de entrega/encerramento ("Não entregue", "Etiqueta cancelada pelo sistema de captação" são
+  // problema); entregue fica em Entregue até a Lista MSPC ("Sim") e depois vai para Finalizados.
   function colunaDevolucao(l, manual, regras) {
-    if (manual) return '';
+    if (manual) return 'finalizados';
     var t = norm(l.status);
     if (regras.problema.some(function (p) { return p && t.indexOf(p) >= 0; })) return 'problema';
-    if (entregue(l.status)) return norm(l.entradaLista) === 'sim' ? '' : 'entregue';
+    if (entregue(l.status)) return norm(l.entradaLista) === 'sim' ? 'finalizados' : 'entregue';
     if (finalizado(l.status)) return '';
     if (regras.encerrados.some(function (p) { return p && t.indexOf(p) >= 0; })) return '';
     return 'transporte';
@@ -268,7 +269,8 @@
     var ib = {}; d.base.colunas.forEach(function (c, i) { ib[c] = i; });
     var v = function (l, nome) { var i = ib[nome]; return i == null ? '' : (l[i] == null ? '' : String(l[i])); };
     var kanban = cfg ? cfg.kanban : [{ id: 'transporte', titulo: 'Em transporte' }, { id: 'problema', titulo: 'Problema operacional' },
-      { id: 'entregue', titulo: 'Entregue' }];
+      { id: 'entregue', titulo: 'Entregue' }, { id: 'finalizados', titulo: 'Finalizados' }];
+    var existe = {}; kanban.forEach(function (c) { existe[c.id] = true; });
     var regras = { problema: (cfg ? cfg.problema : []).map(norm), encerrados: (cfg ? cfg.encerrados : []).map(norm) };
     var cartoes = [], fora = { manual: 0, lista: 0, encerrado: 0 };
     st.base.forEach(function (r) {
@@ -278,12 +280,13 @@
         entradaLista: v(r, 'Entrada_Lista'), assistencia: v(r, 'Assistencia_Tecnica') };
       var manual = manualDe(l.protocolo);
       var coluna = cfg ? colunaDevolucao(l, manual, regras) : '';
+      if (coluna && !existe[coluna]) coluna = ''; // regras de uma versão sem a coluna (ex.: Devolucoes antigo, sem Finalizados)
       if (!coluna) {
         if (manual) fora.manual++; else if (entregue(l.status)) fora.lista++; else fora.encerrado++;
         return;
       }
       var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedido || l.protocolo, pedido: l.pedido, status: l.status,
-        manual: null, duplicidade: duplicidadeDe(l.protocolo), assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista,
+        manual: manual, duplicidade: duplicidadeDe(l.protocolo), assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista,
         protocolo: l.protocolo, autorizacao: l.autorizacao, codigo: l.convertido || l.autorizacao, transporte: l.transporte,
         dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
       if (coluna === 'transporte') cartao.conferido = conferidoDe(l.protocolo);
@@ -299,7 +302,11 @@
             : '; regeneração automática: ' + st.formato.msg)) + ')');
     }
     return {
-      colunas: kanban.map(function (c) { return { id: c.id, titulo: c.titulo, definida: true, totalFora: 0 }; }),
+      // "+ N com mais de 25 dias" no topo de Finalizados (entregues com "Sim" e finalizados manualmente antigos)
+      colunas: kanban.map(function (c) {
+        return { id: c.id, titulo: c.titulo, definida: true,
+          totalFora: c.id === 'finalizados' ? Number(d.totais.finalizadosForaDevolucoes || 0) : 0 };
+      }),
       cartoes: cartoes,
       fora: fora,
       foraDoQuadro: fora.manual + fora.lista + fora.encerrado,

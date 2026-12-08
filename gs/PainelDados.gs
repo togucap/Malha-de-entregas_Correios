@@ -332,7 +332,8 @@ function montarJsonPainel_() {
 /**
  * Linhas da base de um segmento (ctx.segmento: OUT = com Parceiro_Nome, IN = sem; gs/PainelIn) para o JSON:
  * { linhas, fora (finalizados antigos, só no total), foraPorGrupo (por parceiro no OUT, por transporte no IN),
- *   duplicidades: { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }, noPainel: { PROTOCOLO: true } }.
+ *   duplicidades: { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }, noPainel: { PROTOCOLO: true },
+ *   entreguesSemLista, finalizadosForaDevolucoes (IN: antigos que seriam da coluna Finalizados da Devoluções) }.
  * A duplicidade olha a base inteira (o protocolo resolvido pode ser do outro segmento).
  */
 function secaoBasePainel_(aba, ctx, fuso) {
@@ -345,6 +346,7 @@ function secaoBasePainel_(aba, ctx, fuso) {
   const candidatos = [];
   const noPainel = {}; // protocolos com linha no JSON (o conferido só vai para esses)
   let entreguesSemLista = 0; // IN: entregues ainda sem Lista MSPC (vista Devoluções), mantidos mesmo antigos
+  let finalizadosForaDevolucoes = 0; // IN: antigos da coluna Finalizados da Devoluções (entregue com "Sim" ou manual)
   if (ctx.total) {
     aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
       const s = situacaoNoPainel_(r, ctx, limite);
@@ -364,6 +366,8 @@ function secaoBasePainel_(aba, ctx, fuso) {
         fora++;
         const g = grupoDaLinhaPainel_(r, ctx);
         foraPorGrupo[g] = (foraPorGrupo[g] || 0) + 1;
+        if (ctx.segmento === 'in' && ((chave && ctx.manual[chave]) ||
+          (ctx.iStatus >= 0 && statusEntregue_(r[ctx.iStatus]) && !entregueSemListaPainel_(r, ctx)))) finalizadosForaDevolucoes++;
       }
     });
   }
@@ -373,7 +377,7 @@ function secaoBasePainel_(aba, ctx, fuso) {
     if (outro && outro !== c[0]) duplicidades[c[0]] = outro;
   });
   return { linhas: linhas, fora: fora, foraPorGrupo: foraPorGrupo, duplicidades: duplicidades, noPainel: noPainel,
-    entreguesSemLista: entreguesSemLista };
+    entreguesSemLista: entreguesSemLista, finalizadosForaDevolucoes: finalizadosForaDevolucoes };
 }
 
 // Grupo do total dos finalizados antigos (respeita o filtro da tela): parceiro no OUT, transporte no IN

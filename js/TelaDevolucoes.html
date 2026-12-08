@@ -3,17 +3,18 @@
  * Vista "Devoluções" (caixa IN, dez/2026): quadro kanban dos protocolos do IN (Base_Dados sem Parceiro_Nome), cópia
  * estrutural da vista Amazon (js/TelaAmazon) sem a aba de retorno. Dados de js/DadosPainelIn (telaDevolucoes; regras
  * de gs/Devolucoes em config.devolucoes do Painel_JSON_IN), que só começa ao abrir esta vista ou a Acompanhamento - IN.
- * - Colunas: Em transporte (status em andamento), Problema operacional (STATUS_PROBLEMA_DEVOLUCOES) e Entregue (entregue
- *   de fato sem "Sim" na Entrada_Lista: fica até entrar na Lista MSPC). Encerrados sem entrega, entregues já na lista
- *   e finalizados manualmente ficam fora do quadro (contados no resumo).
+ * - Colunas: Em transporte (status em andamento), Problema operacional (STATUS_PROBLEMA_DEVOLUCOES), Entregue (entregue
+ *   de fato sem "Sim" na Entrada_Lista: fica até entrar na Lista MSPC) e Finalizados (entregue com "Sim" na Entrada_Lista
+ *   ou finalizado manualmente; fora do tracking; os de mais de 25 dias só no total "+ N com mais de 25 dias").
+ *   Encerrados sem entrega ficam fora do quadro (contados no resumo).
  * - Cartão: título = Pedido; Protocolo, Status tracking + última ocorrência, Transporte, Assist. técnica, Entrada lista,
- *   marca "Possível duplicidade" e "Conferido" (só Em transporte).
+ *   marcas "Finalizado manualmente" / "Possível duplicidade" e "Conferido" (só Em transporte).
  * - Filtros FiltroMultiplo em cascata: Status tracking, Transporte, Possível duplicidade, Entrada na lista, Assistência
  *   técnica (aplicarFiltrosDevolucoes). Coluna em foco, copiar em massa (Pedido / Protocolo), consulta em massa no
- *   campo de pesquisa (js/ConsultaMassa), seleção nas três colunas (copiar, finalizar; conferido só em Em transporte),
+ *   campo de pesquisa (js/ConsultaMassa), seleção nas três primeiras colunas (copiar, finalizar; conferido só em Em transporte),
  *   switch "Conferidos" e finalizar em massa (pedidos ou protocolos colados), como nas vistas dos marketplaces.
- * - Janela do cartão: dados, tracking, "Consultar tracking em tempo real" (js/HistoricoTracking) e "Forçar finalizado"
- *   (o cartão sai do quadro; "Desfazer finalização" fica disponível enquanto a janela estiver aberta).
+ * - Janela do cartão: dados, tracking, "Consultar tracking em tempo real" (js/HistoricoTracking) e "Forçar finalizado" /
+ *   "Desfazer finalização" (o cartão vai para Finalizados / volta à coluna pela regra; a janela reabre com ele).
  * Depende de js/StatusVisual (window.classeStatus), js/HistoricoTracking e js/DadosPainelIn.
  */
 (function () {
@@ -36,7 +37,7 @@
       dicaDesligar: 'Mostrar todos os protocolos em transporte', vazio: 'Nenhum protocolo conferido.' }
   };
 
-  // colunas com caixinha de seleção (copiar, finalizar; "Marcar como conferido" só em Em transporte)
+  // colunas com caixinha de seleção (copiar, finalizar; "Marcar como conferido" só em Em transporte); Finalizados não tem
   var SELECAO = { transporte: { conferir: true }, problema: { conferir: false }, entregue: { conferir: false } };
   var ICONE_CONFERIDO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
   var OCORRENCIA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>';
@@ -163,10 +164,13 @@
   // "fora do quadro: …" do resumo
   function textoFora(d) {
     var f = d.fora || {}, partes = [];
-    if (f.lista) partes.push(numero(f.lista) + ' entregue(s) já na Lista MSPC');
     if (f.encerrado) partes.push(numero(f.encerrado) + ' encerrado(s) sem entrega');
+    // dados de regras antigas (sem a coluna Finalizados)
+    if (f.lista) partes.push(numero(f.lista) + ' entregue(s) já na Lista MSPC');
     if (f.manual) partes.push(numero(f.manual) + ' finalizado(s) manualmente');
-    if (d.finalizadosFora) partes.push(numero(d.finalizadosFora) + ' finalizado(s) há mais de ' + (d.diasFinalizados || 25) + ' dias');
+    var finAntigos = (d.colunas.filter(function (c) { return c.id === 'finalizados'; })[0] || {}).totalFora || 0;
+    var antigos = Math.max(0, (d.finalizadosFora || 0) - finAntigos);
+    if (antigos) partes.push(numero(antigos) + ' encerrado(s) há mais de ' + (d.diasFinalizados || 25) + ' dias');
     return partes.length ? ' · Fora do quadro: ' + partes.join(', ') : '';
   }
 
@@ -222,6 +226,7 @@
           ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
           '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
           '<span class="interruptor-numero">' + numero(marcados[col.id]) + '</span></button></div>' : '') +
+        (col.totalFora ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         barraSelecao(col.id, titulo, itens) +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
@@ -376,7 +381,7 @@
     var max = 10, n = r.naoEncontrados;
     return 'Consulta de ' + numero(r.total) + ' termo(s): ' + numero(r.encontrados) + ' no quadro' +
       (n.length ? ', ' + numero(n.length) + ' não encontrado(s): ' + n.slice(0, max).join(', ') + (n.length > max ? ' e mais ' + numero(n.length - max) : '') +
-        ' (encerrados, entregues já na Lista MSPC e finalizados manualmente não ficam no quadro; veja na Acompanhamento - IN)' : '');
+        ' (encerrados sem entrega e finalizados há mais de ' + (estado.dados.diasFinalizados || 25) + ' dias não ficam no quadro; veja na Acompanhamento - IN)' : '');
   }
 
   function msData(texto) {
@@ -418,7 +423,7 @@
     var acoes = !sel.length ? '' : '<div class="kanban-selecao-acoes">' + menuCopiar('sel-' + id, titulo, sel, 'Copiar') +
       (cfg.conferir ? botao('conferir', 'Marcar como conferido', 'Marca os selecionados como conferidos hoje (borda verde e data)') : '') +
       (cfg.conferir && sel.some(function (c) { return c.conferido; }) ? botao('remover', 'Remover conferido', 'Tira a marca de conferido dos selecionados') : '') +
-      botao('finalizar', 'Finalizar', 'Forçar finalizado nos protocolos selecionados (saem do quadro e do tracking)') +
+      botao('finalizar', 'Finalizar', 'Forçar finalizado nos protocolos selecionados (vão para Finalizados e saem do tracking)') +
       '<button type="button" class="btn btn-fantasma btn-compacto" data-sel-limpar="' + id + '"' + (ocupado ? ' disabled' : '') + '>Limpar seleção</button></div>';
     return '<div class="kanban-selecao">' +
       '<label class="kanban-selecao-todos"><input type="checkbox" data-sel-todos="' + id + '"' + (tudo ? ' checked' : '') +
@@ -432,7 +437,7 @@
     if (a.tipo !== 'finalizar' || !a.confirmando) return erro;
     var id = 'selComentarioDevolucoes' + a.coluna;
     return '<div class="kanban-tick-painel kanban-selecao-painel">' +
-      '<p class="kanban-tick-texto">Forçar finalizado em ' + numero(sel.length) + ' protocolo(s)? Saem do quadro e do tracking ' +
+      '<p class="kanban-tick-texto">Forçar finalizado em ' + numero(sel.length) + ' protocolo(s)? Vão para Finalizados e saem do tracking ' +
       '(aparecem como "Finalizado manualmente" na Acompanhamento - IN).</p>' +
       '<label class="campo-rotulo" for="' + id + '">Comentário (opcional)</label>' +
       '<textarea class="textarea kanban-tick-comentario" id="' + id + '" rows="2" maxlength="' + MAX_COMENTARIO + '" data-sel-comentario="' + a.coluna + '"' +
@@ -500,7 +505,7 @@
     var promessa = tipo === 'finalizar'
       ? dp().finalizarEmMassa({ protocolos: protocolos, comentario: a.comentario }).then(function (r) {
         var n = Object.keys(r.manual || {}).length;
-        return { msg: n + ' protocolo(s) finalizado(s) manualmente: saíram do quadro.' +
+        return { msg: n + ' protocolo(s) finalizado(s) manualmente: foram para Finalizados.' +
           (r.jaEstavam && r.jaEstavam.length ? ' ' + r.jaEstavam.length + ' já estavam finalizados.' : '') +
           (r.naoEncontrados && r.naoEncontrados.length ? ' ' + r.naoEncontrados.length + ' não encontrado(s) na planilha.' : '') };
       })
@@ -539,13 +544,18 @@
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>'
     ];
-    if (c.duplicidade) partes.push('<div class="kanban-linha"><span class="chip chip-divergencia" title="' +
-      escapar('O protocolo ' + c.duplicidade + ' do mesmo pedido já foi resolvido') + '">Possível duplicidade</span></div>');
+    var marcas = [];
+    if (c.manual) marcas.push('<span class="chip chip-divergencia" title="' + escapar('Por ' + c.manual.por + ' em ' + c.manual.em) + '">Finalizado manualmente</span>');
+    if (c.duplicidade) marcas.push('<span class="chip chip-divergencia" title="' +
+      escapar('O protocolo ' + c.duplicidade + ' do mesmo pedido já foi resolvido') + '">Possível duplicidade</span>');
+    if (marcas.length) partes.push('<div class="kanban-linha">' + marcas.join('') + '</div>');
     if (c.conferido) partes.push(linhaConferido(c.conferido));
-    var botao = '<button type="button" class="kanban-cartao com-tick' + (c.conferido ? ' conferido' : '') +
+    var comSel = !!SELECAO[c.coluna];
+    var botao = '<button type="button" class="kanban-cartao' + (comSel ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
       '" data-cartao="' + k + '" aria-label="' + escapar('Pedido ' + c.titulo + ', protocolo ' + c.protocolo + ': ver detalhes' +
         (c.conferido ? ' (conferido em ' + c.conferido.em + ')' : '')) + '">' +
       '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button>';
+    if (!comSel) return '<li class="kanban-item">' + botao + '</li>';
     var marcado = !!estado.sel[c.coluna][chaveProt(c)];
     return '<li class="kanban-item' + (marcado ? ' selecionado' : '') + '">' + botao +
       '<label class="kanban-tick" title="Selecionar"><input type="checkbox" data-sel="' + k + '"' + (marcado ? ' checked' : '') +
@@ -591,18 +601,21 @@
     document.querySelector('[data-fechar-devolucoes]').focus();
   }
 
-  // c.manual só existe depois de "Forçar finalizado" com a janela aberta (o cartão finalizado sai do quadro)
   function mostrarManual(c) {
     $('devolucoesAcaoErro').hidden = true;
     $('devolucoesManualTexto').textContent = c.manual
-      ? 'Finalizado manualmente por ' + c.manual.por + ' em ' + c.manual.em + '. Saiu do quadro e do tracking; aparece como finalizado na Acompanhamento - IN.'
-      : 'Sem ação manual. "Forçar finalizado" tira o protocolo do quadro e do tracking (pode ser desfeito enquanto esta janela estiver aberta).';
+      ? 'Finalizado manualmente por ' + c.manual.por + ' em ' + c.manual.em + '. Na coluna Finalizados e fora do tracking; aparece como finalizado na Acompanhamento - IN.'
+      : c.coluna === 'finalizados'
+        ? 'Sem ação manual: entregue e já na Lista MSPC (fora do tracking).'
+        : 'Sem ação manual. "Forçar finalizado" leva o protocolo para Finalizados e o tira do tracking (pode ser desfeito).';
     $('devolucoesDuplicidade').textContent = c.duplicidade
       ? 'Possível duplicidade: o protocolo ' + c.duplicidade + ' do mesmo pedido já foi entregue e entrou na lista (ou foi finalizado manualmente).' : '';
     $('devolucoesDuplicidade').hidden = !c.duplicidade;
     $('devolucoesManualRotulo').textContent = c.manual ? 'Desfazer finalização' : 'Forçar finalizado';
     $('devolucoesIconeForcar').hidden = !!c.manual;
     $('devolucoesIconeDesfazer').hidden = !c.manual;
+    // entregue com "Sim" na lista já é finalizado pela regra: forçar não muda nada
+    $('devolucoesManual').hidden = !c.manual && c.coluna === 'finalizados';
     $('devolucoesManual').disabled = !c.protocolo;
   }
 
@@ -613,10 +626,15 @@
     botao.disabled = true;
     $('devolucoesManualRotulo').textContent = 'Salvando…';
     $('devolucoesAcaoErro').hidden = true;
-    dp().acaoManual(c.protocolo, c.manual ? 'desfazer' : 'finalizar').then(function (r) {
-      // o quadro já foi redesenhado; a janela continua com o cartão (para poder desfazer)
-      c.manual = r.manual || null;
-      if (!$('devolucoesFundo').hidden) mostrarManual(c);
+    var protocolo = c.protocolo;
+    dp().acaoManual(protocolo, c.manual ? 'desfazer' : 'finalizar').then(function (r) {
+      // o quadro já foi redesenhado: reabre a janela com o cartão na coluna nova; se ele saiu do quadro (ex.: desfeito
+      // um encerrado sem entrega), a janela continua com o cartão antigo para poder refazer
+      var novo = (estado.dados ? estado.dados.cartoes : []).filter(function (x) { return x.protocolo === protocolo; })[0];
+      if (!$('devolucoesFundo').hidden) {
+        if (novo) abrirDetalhes(novo, document.querySelector('#kanbanDevolucoes [data-cartao="' + novo.i + '"]') || estado.origem);
+        else { c.manual = r.manual || null; mostrarManual(c); }
+      }
       mostrarAcao(r.msg);
     }).catch(function (e) {
       botao.disabled = false;
@@ -671,12 +689,15 @@
         if (k) (porChave[k] = porChave[k] || []).push(c);
       });
     });
-    var r = { tokens: tokens, protocolos: [], achados: 0, naoEncontrados: [] }, protVistos = {};
+    var r = { tokens: tokens, protocolos: [], achados: 0, naoEncontrados: [], jaFinalizados: [] }, protVistos = {};
     tokens.forEach(function (t) {
       var cs = porChave[t] || [];
       if (!cs.length) { r.naoEncontrados.push(t); return; }
+      // já em Finalizados (entregue na lista ou finalizado manualmente): nada a fazer
+      var abertos = cs.filter(function (c) { return c.coluna !== 'finalizados'; });
+      if (!abertos.length) { r.jaFinalizados.push(t); return; }
       r.achados++;
-      cs.forEach(function (c) { var k = chaveMassa(c.protocolo); if (k && !protVistos[k]) { protVistos[k] = true; r.protocolos.push(k); } });
+      abertos.forEach(function (c) { var k = chaveMassa(c.protocolo); if (k && !protVistos[k]) { protVistos[k] = true; r.protocolos.push(k); } });
     });
     return r;
   }
@@ -694,6 +715,7 @@
     if (r.tokens.length) {
       partes.push('<p class="massa-linha"><strong>' + numero(r.tokens.length) + '</strong> pedido(s)/protocolo(s) colado(s).</p>');
       partes.push('<p class="massa-linha massa-ok">' + numero(r.achados) + ' no quadro → "Forçar finalizado" em ' + numero(r.protocolos.length) + ' protocolo(s).</p>');
+      if (r.jaFinalizados.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.jaFinalizados.length) + ' já em Finalizados (não serão alterados): ' + listaCurta(r.jaFinalizados) + '</p>');
       if (r.naoEncontrados.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.naoEncontrados.length) + ' não encontrado(s) no quadro: ' + listaCurta(r.naoEncontrados) + '</p>');
     }
     $('massaDevolucoesResumo').innerHTML = partes.join('');

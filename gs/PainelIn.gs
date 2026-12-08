@@ -29,9 +29,9 @@ const PAINEL_IN = {
   MANUTENCAO_MIN: 30,
   PEDACO: 45000,
   FORMATO: 1,
-  // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções
+  // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções, 3 = coluna Finalizados da Devoluções
   // (config.devolucoes, seção conferido, entregues sem Lista MSPC mantidos)
-  CODIGO: 2,
+  CODIGO: 3,
   // Vista Devoluções: entregue sem "Sim" na Entrada_Lista fica no JSON até entrar na Lista MSPC. 0 = sem limite;
   // N = só os entregues com Data Ocorrencia dos últimos N dias (usar se o JSON do IN ficar grande demais)
   DIAS_ENTREGUE_SEM_LISTA: 0
@@ -237,7 +237,8 @@ function montarJsonPainelIn_() {
     manual: manual,
     conferido: conferido,
     duplicidades: sec.duplicidades,
-    totais: { finalizadosFora: sec.fora, finalizadosForaPorTransporte: sec.foraPorGrupo, entreguesSemLista: sec.entreguesSemLista },
+    totais: { finalizadosFora: sec.fora, finalizadosForaPorTransporte: sec.foraPorGrupo, entreguesSemLista: sec.entreguesSemLista,
+      finalizadosForaDevolucoes: sec.finalizadosForaDevolucoes },
     faltando: { base: COLUNAS_ACOMPANHAMENTO_IN.filter(function (c, k) { return ctx.pos[k] < 0 && !ctx.calculada[k]; }) }
   };
 }
