@@ -53,6 +53,7 @@ function onOpen() {
       .addItem('OUT via API dos Correios (Reversa + Rastro)', 'menuAtualizarApiCorreios')
       .addItem('IN via Intelipost (Protocolo + RE)', 'menuAtualizarInIntelipost')
       .addItem('IN via API dos Correios (Reversa + Rastro)', 'menuAtualizarInApiCorreios'))
+    .addItem('Contar consultas pendentes (OUT e IN)', 'menuContarPendentes')
     .addItem('Cancelar continuação automática', 'menuCancelarContinuacao')
     .addSeparator()
     .addItem('Importar protocolos e atualizar tudo (Anymarket → tracking → OS/MSPC → JSON)', 'menuImportarProtocolos')
@@ -344,6 +345,16 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     if (proxima !== null) props.setProperty(seg.cursor, String(cab + 1 + proxima));
     if (feitas === lote.length) { props.setProperty(seg.falhas, '0'); props.deleteProperty(seg.motivo); props.deleteProperty(seg.sobrecargas); }
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
+  }
+
+  // consultas pendentes na base (OUT e IN) com os status já atualizados em memória: sem nova leitura da base
+  // além da coluna Parceiro_Nome (dez/2026; painel de execuções)
+  try {
+    gravarPendentesTracking_(contarPendentesTracking_({ codigos: codigos, status: status, protocolos: dados.protocolos,
+      parceiros: parceiros || lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total), fuso: dados.fuso, manuais: manuais }),
+      ehIn ? 'trackingIn' : 'trackingOut');
+  } catch (e) {
+    console.warn('Contagem de pendentes: ' + mensagemErro_(e));
   }
 
   let msg = (ehIn ? 'Tracking IN: ' : '') + feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros + notaFonte +

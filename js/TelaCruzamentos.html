@@ -90,6 +90,7 @@
     desenharTracking(p.tracking, 'tracking');
     if (p.trackingIn) desenharTracking(p.trackingIn, 'trackingIn');
     desenharAcionadores(estado.dados.acionadores);
+    desenharPendentes(estado.dados.pendentes);
     $('painelLido').textContent = 'Status lido em ' + estado.dados.agoraTexto + ' · relê sozinho a cada ' +
       (estado.dados.emAndamento ? '10 s (há execução em andamento)' : '1 min');
   }
@@ -150,6 +151,47 @@
     $(id + 'Mensagem').textContent = t.mensagem || '';
   }
 
+  // consultas pendentes na base, OUT e IN (dez/2026): contagem gravada pelo tracking ou pelo botão "Contar agora"
+  function desenharPendentes(r) {
+    var vazio = { total: 0, correios: 0, jadlog: 0, semProtocolo: 0 };
+    var detalhe = function (s) {
+      return numero(s.correios) + ' Correios · ' + numero(s.jadlog) + ' Jadlog' +
+        (s.semProtocolo ? ' · ' + numero(s.semProtocolo) + ' sem Protocolo' : '');
+    };
+    var valor = function (id, s) {
+      var el = $(id);
+      el.textContent = r ? numero(s.total) : '—';
+      el.classList.toggle('vazio', !r || !s.total); // 0 fica neutro
+    };
+    var out = r ? r.out || vazio : vazio, inn = r ? r['in'] || vazio : vazio;
+    var tot = { total: out.total + inn.total, correios: out.correios + inn.correios, jadlog: out.jadlog + inn.jadlog,
+      semProtocolo: out.semProtocolo + inn.semProtocolo };
+    valor('pendOut', out); valor('pendIn', inn); valor('pendTotal', tot);
+    $('pendOutDetalhe').textContent = r ? detalhe(out) : '';
+    $('pendInDetalhe').textContent = r ? detalhe(inn) : '';
+    $('pendTotalDetalhe').textContent = r ? detalhe(tot) : '';
+    $('pendInfo').textContent = r
+      ? 'Contado em ' + r.emTexto + ' (' + ha(r.em) + ') ' + (r.origemTexto || '') + '. Atualiza sozinho no fim de cada execução do tracking (OUT ou IN).' +
+        (tot.semProtocolo ? ' Sem Protocolo = fora da consulta pela Intelipost (Protocolo + "RE").' : '') +
+        (r.colunaParceiro === false ? ' Coluna Parceiro_Nome não encontrada: tudo contado como IN.' : '')
+      : 'Ainda não contado. Clique em "Contar agora" (ou espere o fim da próxima execução do tracking).';
+  }
+
+  function contarPendentes() {
+    if (!window.google || !google.script || !google.script.run) return;
+    var botao = $('contarPendentes');
+    botao.disabled = true;
+    botao.textContent = 'Contando…';
+    var pronto = function () { botao.disabled = false; botao.textContent = 'Contar agora'; };
+    google.script.run.withSuccessHandler(function (r) {
+      pronto();
+      if (estado.dados) { estado.dados.pendentes = r; desenharPendentes(r); }
+    }).withFailureHandler(function (e) {
+      pronto();
+      avisar('Não foi possível contar as consultas pendentes: ' + (e && e.message ? e.message : e), true);
+    }).contarConsultasPendentes('painel');
+  }
+
   function desenharAcionadores(lista) {
     var ul = $('listaAcionadores');
     if (!lista || !lista.length) {
@@ -191,6 +233,7 @@
       b.addEventListener('click', function () { executar(b.getAttribute('data-acao-painel'), b); });
     });
     $('recarregarPainel').addEventListener('click', carregar);
+    $('contarPendentes').addEventListener('click', contarPendentes);
   });
 
   // lê ao abrir a vista e ao voltar para a aba do navegador

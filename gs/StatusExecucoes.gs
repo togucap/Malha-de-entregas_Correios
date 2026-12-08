@@ -214,6 +214,7 @@ function statusExecucoes() {
     agoraTexto: Utilities.formatDate(new Date(agora), fuso, 'dd/MM/yyyy HH:mm:ss'),
     processos: processos,
     acionadores: acionadores,
+    pendentes: lerPendentesTracking_(), // consultas pendentes na base, OUT e IN (dez/2026)
     emAndamento: PROCESSOS_PAINEL.some(function (p) { return vivos[p]; })
   };
 }
@@ -239,3 +240,100 @@ const ROTULOS_GATILHOS = {
   continuarCruzamentoAmazon: 'Continuação do cruzamento Pedido (Amazon) (uso único)',
   manterPainelDados: 'Manutenção dos dados do painel (a cada 30 min)'
 };
+
+/* ---------- Consultas pendentes na base (dez/2026) ---------- */
+
+// { em, origem, out, in, colunaParceiro } com out/in = { total, correios, jadlog, semProtocolo }
+const PROP_PENDENTES_TRACKING = 'TRACKING_PENDENTES';
+const ORIGENS_PENDENTES = { trackingOut: 'no fim do tracking OUT', trackingIn: 'no fim do tracking IN', painel: 'pelo painel', menu: 'pelo menu' };
+
+/**
+ * Quantas linhas da base ainda precisam de tracking: código consultável (autorização de 10, rastreio de 13 ou
+ * Jadlog de 14), Status tracking sem status finalizador (statusFinalizado_: vazio, "Erro…" e "Não entregue"
+ * contam como pendentes) e não finalizadas manualmente no painel. Separadas em OUT (com Parceiro_Nome) e IN
+ * (sem; sem a coluna, tudo é IN). É o tamanho do próximo ciclo completo de cada tracking.
+ * d = { codigos, status, protocolos, parceiros, fuso, manuais } (colunas já lidas: [[valor]]).
+ */
+function contarPendentesTracking_(d) {
+  const vazio = function () { return { total: 0, correios: 0, jadlog: 0, semProtocolo: 0 }; };
+  const r = { out: vazio(), in: vazio(), colunaParceiro: !!d.parceiros };
+  for (let i = 0; i < d.codigos.length; i++) {
+    const tipo = classificarCodigo_(d.codigos[i][0]);
+    const jadlog = tipo === TIPO_CODIGO.JADLOG;
+    if (!jadlog && tipo !== TIPO_CODIGO.AUTORIZACAO && tipo !== TIPO_CODIGO.RASTREIO) continue;
+    if (statusFinalizado_(d.status[i][0])) continue;
+    const protocolo = d.protocolos ? d.protocolos[i][0] : '';
+    if (d.manuais && protocolo !== '' && d.manuais[chavePainel_(protocolo, d.fuso)]) continue;
+    const comParceiro = d.parceiros && String(d.parceiros[i][0] == null ? '' : d.parceiros[i][0]).trim() !== '';
+    const s = comParceiro ? r.out : r.in;
+    s.total++;
+    if (jadlog) s.jadlog++; else s.correios++;
+    if (!codigoIntelipost_(protocolo)) s.semProtocolo++; // sem Protocolo: fora da consulta pela Intelipost
+  }
+  return r;
+}
+
+function gravarPendentesTracking_(r, origem) {
+  r.em = Date.now();
+  r.origem = origem || '';
+  try { PropertiesService.getScriptProperties().setProperty(PROP_PENDENTES_TRACKING, JSON.stringify(r)); } catch (e) { /* só informativo */ }
+  return r;
+}
+
+function lerPendentesTracking_() {
+  try {
+    const r = JSON.parse(PropertiesService.getScriptProperties().getProperty(PROP_PENDENTES_TRACKING) || 'null');
+    if (r && r.em) {
+      r.emTexto = Utilities.formatDate(new Date(r.em), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm');
+      r.origemTexto = ORIGENS_PENDENTES[r.origem] || r.origem || '';
+    }
+    return r;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Lê a base (só leitura, sem trava) e grava a contagem. Painel: botão "Contar agora"; menu Correios.
+function contarConsultasPendentes(origem) {
+  const cfg = CONFIG.PLANILHA;
+  const aba = obterAba_();
+  const total = aba.getLastRow() - cfg.LINHA_CABECALHO;
+  const vazio = { total: 0, correios: 0, jadlog: 0, semProtocolo: 0 };
+  if (total <= 0) {
+    gravarPendentesTracking_({ out: vazio, in: vazio, colunaParceiro: !!indiceColuna_(aba, cfg.COL_PARCEIRO) }, origem || 'painel');
+    return lerPendentesTracking_();
+  }
+  const codigos = lerColunaOpcional_(aba, cfg.COL_CODIGO, total);
+  if (!codigos) throw new Error('Coluna "' + cfg.COL_CODIGO + '" não encontrada na aba "' + aba.getName() + '".');
+  const protocolos = lerColunaOpcional_(aba, cfg.COL_PROTOCOLO, total);
+  let manuais = {};
+  try { manuais = protocolos ? protocolosFinalizadosManualmente_() : {}; } catch (e) { /* sem a aba Estado_Manual */ }
+  gravarPendentesTracking_(contarPendentesTracking_({
+    codigos: codigos,
+    status: lerColunaOpcional_(aba, cfg.COL_STATUS, total) || codigos.map(function () { return ['']; }),
+    protocolos: protocolos,
+    parceiros: lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total),
+    fuso: aba.getParent().getSpreadsheetTimeZone(),
+    manuais: manuais
+  }), origem || 'painel');
+  return lerPendentesTracking_();
+}
+
+function textoPendentes_(r) {
+  const n = function (x) { return Number(x || 0).toLocaleString('pt-BR'); };
+  const parte = function (nome, s) {
+    return nome + ': ' + n(s.total) + ' (' + n(s.correios) + ' Correios, ' + n(s.jadlog) + ' Jadlog' +
+      (s.semProtocolo ? '; ' + n(s.semProtocolo) + ' sem Protocolo' : '') + ')';
+  };
+  return 'Consultas pendentes na base: ' + n(r.out.total + r.in.total) + ' no total. ' + parte('OUT', r.out) + '. ' + parte('IN', r.in) + '.' +
+    (r.colunaParceiro ? '' : ' Coluna "' + CONFIG.PLANILHA.COL_PARCEIRO + '" não encontrada: tudo contado como IN.');
+}
+
+function menuContarPendentes() {
+  const ss = SpreadsheetApp.getActive();
+  try {
+    ss.toast(textoPendentes_(contarConsultasPendentes('menu')), 'Correios', 20);
+  } catch (e) {
+    ss.toast('Erro: ' + mensagemErro_(e), 'Correios', 15);
+  }
+}

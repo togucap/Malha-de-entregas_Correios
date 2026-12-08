@@ -28,6 +28,35 @@
 
   <div class="aviso aviso-info" id="avisoPainel" role="status" hidden></div>
 
+  <!-- consultas pendentes na base (dez/2026): contagem gravada no fim de cada execução do tracking ou pelo botão -->
+  <div class="card-container">
+    <div class="painel-cabecalho">
+      <div>
+        <div class="card-titulo">Consultas pendentes na base</div>
+        <div class="card-legenda">Linhas da Base_Dados com código de rastreio/autorização e sem status finalizador de tracking (fora as finalizadas manualmente): o tamanho do próximo ciclo completo de cada tracking</div>
+      </div>
+      <button class="btn btn-secundario" type="button" id="contarPendentes" title="Lê a Base_Dados agora e conta as linhas pendentes">Contar agora</button>
+    </div>
+    <div class="kpis pendentes-kpis">
+      <div class="kpi">
+        <div class="kpi-titulo">OUT (com Parceiro_Nome)</div>
+        <div class="kpi-valor" id="pendOut">—</div>
+        <div class="kpi-legenda" id="pendOutDetalhe"></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-titulo">IN (sem Parceiro_Nome)</div>
+        <div class="kpi-valor" id="pendIn">—</div>
+        <div class="kpi-legenda" id="pendInDetalhe"></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-titulo">Total</div>
+        <div class="kpi-valor" id="pendTotal">—</div>
+        <div class="kpi-legenda" id="pendTotalDetalhe"></div>
+      </div>
+    </div>
+    <p class="texto-apoio painel-nota" id="pendInfo"></p>
+  </div>
+
   <!-- cadeia desenhada como agência de triagem (js/Agencia): cada funcionário é responsável por uma tarefa -->
   <div class="card-container">
     <div class="painel-cabecalho">
