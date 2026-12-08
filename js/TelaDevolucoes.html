@@ -820,8 +820,10 @@
       if (e.key === 'Escape') { e.stopPropagation(); fecharSelecaoAcao(); }
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); executarSelecao(estado.selAcao.coluna, 'finalizar', true); }
     });
+    // clique fora do menu de copiar fecha. Sem "#kanbanDevolucoes" no seletor: o clique que abre o menu redesenha o
+    // quadro antes de chegar aqui, e o botão clicado (já fora da página) só acha o .kanban-copiar dele mesmo
     document.addEventListener('click', function (e) {
-      if (estado.copiarAberto && !e.target.closest('#kanbanDevolucoes .kanban-copiar')) { estado.copiarAberto = null; desenhar(); }
+      if (estado.copiarAberto && !e.target.closest('.kanban-copiar')) { estado.copiarAberto = null; desenhar(); }
     });
     $('kanbanDevolucoes').addEventListener('keydown', function (e) {
       if (e.key !== 'Escape' || !estado.copiarAberto || !e.target.closest('.kanban-copiar')) return;
