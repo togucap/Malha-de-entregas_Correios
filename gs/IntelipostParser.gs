@@ -16,8 +16,8 @@ function interpretarIntelipost_(resp) {
   let j = null;
   try { j = JSON.parse(resp.body); } catch (e) { /* corpo não-JSON (ex.: página de login do Google) */ }
 
-  if (resp.status !== 200) return { erro: 'HTTP ' + resp.status + (j && j.erro ? ': ' + j.erro : ''), pedidos: {} };
-  if (!j) return { erro: 'resposta não é JSON (sem acesso ao proxy?)', pedidos: {} };
+  if (resp.status !== 200) return { erro: 'HTTP ' + resp.status + (j && j.erro ? ': ' + j.erro : textoErroProxy_(resp.body)), pedidos: {} };
+  if (!j) return { erro: 'resposta não é JSON (sem acesso ao proxy?)' + textoErroProxy_(resp.body), pedidos: {} };
   if (!j.sucesso) return { erro: String(j.erro || 'proxy respondeu sem sucesso'), pedidos: {} };
 
   const pedidos = {};
@@ -57,6 +57,14 @@ function interpretarIntelipost_(resp) {
     };
   });
   return { erro: null, pedidos: pedidos };
+}
+
+// Trecho do texto de uma resposta de erro do proxy (página HTML do Google ou texto), para a mensagem: " (…)"
+function textoErroProxy_(body) {
+  const t = String(body == null ? '' : body)
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return t ? ' (' + (t.length > 140 ? t.slice(0, 140) + '…' : t) + ')' : '';
 }
 
 /**

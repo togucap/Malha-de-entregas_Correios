@@ -349,6 +349,9 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
   let msg = (ehIn ? 'Tracking IN: ' : '') + feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros + notaFonte +
     resumoConsultas_('Rastro', rastro) + resumoConsultas_('Intelipost', intelipost) +
     (intelipost.semCorreios ? ' Intelipost sem evento dos Correios (ainda não postado; status anterior mantido): ' + intelipost.semCorreios + '.' : '') +
+    (intelipost.lotesSeparados ? ' O proxy da Intelipost falhou em ' + intelipost.lotesSeparados + ' lote(s) inteiro(s); consultados pedido a pedido' +
+      (intelipost.codigosComErro && intelipost.codigosComErro.length ? ', o proxy falhou em ' + intelipost.codigosComErro.length + ' pedido(s): ' +
+        intelipost.codigosComErro.slice(0, 5).join(', ') + (intelipost.codigosComErro.length > 5 ? ' e mais ' + (intelipost.codigosComErro.length - 5) : '') : '') + '.' : '') +
     (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').') +
     (interrompida ? ' ' + interrompida : '');
   console.log(msg);
@@ -643,12 +646,24 @@ function processarIntelipost_(lote, dados, tipo, correios) {
   } catch (e) {
     r = { erro: 'falha de comunicação com o proxy (' + mensagemErro_(e) + ')', pedidos: {} };
   }
+  // proxy falhou no lote (ex.: HTTP 500 por causa de um pedido, dez/2026): consulta pedido a pedido para isolar o
+  // que derruba a resposta; só é recusa da fonte (erroGeral) se nenhum pedido sozinho responder
+  if (r.erro && codigos.length > 1) {
+    const separado = consultarIntelipostSeparado_(codigos);
+    if (separado) {
+      contagem.lotesSeparados = 1;
+      contagem.codigosComErro = Object.keys(separado.errosPorCodigo);
+      r = separado;
+    }
+  }
   if (r.erro) contagem.erroGeral = r.erro;
 
   linhas.forEach(function (i, k) {
     const pedido = r.pedidos[codigos[k]];
     const jadlog = tipo(i) === TIPO_CODIGO.JADLOG;
-    const erro = r.erro || (!pedido ? 'pedido não encontrado na Intelipost' : !pedido.ultimo ? 'pedido sem eventos' : '');
+    const erroPedido = r.errosPorCodigo && r.errosPorCodigo[codigos[k]];
+    const erro = r.erro || (erroPedido ? 'proxy falhou neste pedido (' + erroPedido.split(' (')[0] + ')' : '') ||
+      (!pedido ? 'pedido não encontrado na Intelipost' : !pedido.ultimo ? 'pedido sem eventos' : '');
     if (erro) {
       contagem.falhas++;
       contagem.erros[erro] = (contagem.erros[erro] || 0) + 1;
@@ -681,11 +696,35 @@ function processarIntelipost_(lote, dados, tipo, correios) {
   return contagem;
 }
 
+/**
+ * Um pedido por chamada ao proxy (fetchAll em grupos de CONFIG.HTTP.SIMULTANEAS), depois que o lote inteiro falhou.
+ * Devolve { erro: null, pedidos, errosPorCodigo } se ao menos um pedido respondeu; null se todos falharam.
+ */
+function consultarIntelipostSeparado_(codigos) {
+  let resps;
+  try {
+    resps = buscarTodos_(codigos.map(function (c) { return requisicaoIntelipost_([c]); }));
+  } catch (e) {
+    return null;
+  }
+  const pedidos = {}, errosPorCodigo = {};
+  let respondeu = false;
+  resps.forEach(function (resp, k) {
+    const x = interpretarIntelipost_({ status: resp.getResponseCode(), body: resp.getContentText() });
+    if (x.erro) { errosPorCodigo[codigos[k]] = x.erro; return; }
+    respondeu = true;
+    Object.keys(x.pedidos).forEach(function (c) { pedidos[c] = x.pedidos[c]; });
+  });
+  return respondeu ? { erro: null, pedidos: pedidos, errosPorCodigo: errosPorCodigo } : null;
+}
+
 function somarContagem_(total, parcial) {
   total.ok += parcial.ok;
   total.falhas += parcial.falhas;
   Object.keys(parcial.erros).forEach(function (m) { total.erros[m] = (total.erros[m] || 0) + parcial.erros[m]; });
   if (parcial.semCorreios) total.semCorreios = (total.semCorreios || 0) + parcial.semCorreios;
+  if (parcial.lotesSeparados) total.lotesSeparados = (total.lotesSeparados || 0) + parcial.lotesSeparados;
+  if (parcial.codigosComErro && parcial.codigosComErro.length) total.codigosComErro = (total.codigosComErro || []).concat(parcial.codigosComErro);
 }
 
 // " Rastro: 5 ok, 45 sem resposta (HTTP 429: ... ×45)." para o toast e o registro de execuções
