@@ -6,12 +6,14 @@
  * Colunas (definidas pelo usuário em dez/2026), pelo Status tracking (sem acento/maiúsculas, trecho em qualquer parte):
  *   1. "Problema operacional": status com um dos trechos de STATUS_PROBLEMA_DEVOLUCOES (conferido antes dos demais:
  *      "Não entregue" e "Etiqueta cancelada pelo sistema de captação" são problema, não entrega nem encerramento);
- *   2. "Entregue": entregue de fato (statusEntregue_, gs/Status) SEM "Sim" na Entrada_Lista. O Painel_JSON_IN mantém
+ *   2. "Entregue": entregue de fato (statusEntregue_, gs/Status) SEM "Sim" na Entrada_Lista e, com
+ *      ASSISTENCIA_FINALIZA_DEVOLUCOES, SEM Assistencia_Tecnica preenchida. O Painel_JSON_IN mantém
  *      esses entregues mesmo com mais de 25 dias (situacaoNoPainel_, gs/PainelDados; limite opcional em
  *      PAINEL_IN.DIAS_ENTREGUE_SEM_LISTA);
  *   3. "Em transporte": o resto que ainda está em andamento (status não finalizador: vazio, "Erro…", "Postado",
  *      "Objeto em transferência", "Criado na transportadora"…);
- *   4. "Finalizados": entregue de fato COM "Sim" na Entrada_Lista (entrou na Lista MSPC) ou finalizado manualmente
+ *   4. "Finalizados": entregue de fato COM "Sim" na Entrada_Lista (entrou na Lista MSPC) ou COM Assistencia_Tecnica
+ *      preenchida (foi para a assistência; dez/2026, ASSISTENCIA_FINALIZA_DEVOLUCOES) ou finalizado manualmente
  *      ("Forçar finalizado", qualquer status). Como nos Finalizados da Shopee/Amazon, saem do quadro aos 25 dias (só no
  *      total "+ N com mais de 25 dias") e o tracking não os consulta mais (entregue é status final; finalizado
  *      manualmente é pulado pelo Estado_Manual).
@@ -42,6 +44,9 @@ const STATUS_PROBLEMA_DEVOLUCOES = [
   'Embalagem em analise',
   'Objeto não localizado no fluxo postal'
 ];
+
+// Entregue com Assistencia_Tecnica preenchida vai para Finalizados (dez/2026, pedido do usuário); false = só a Lista MSPC
+const ASSISTENCIA_FINALIZA_DEVOLUCOES = true;
 
 // Encerrados sem entrega que não estão em STATUS_FINAIS (o tracking continua consultando): fora do quadro
 const ENCERRADOS_DEVOLUCOES = ['Devolvido'];

@@ -518,7 +518,9 @@ function contextoBasePainel_(aba, segmento) {
     semCorte: PAINEL_DADOS.PARCEIROS_SEM_CORTE.map(normalizarTexto_),
     // IN (vista Devoluções, dez/2026): entregue sem "Sim" na Entrada_Lista fica até entrar na Lista MSPC
     // (PAINEL_IN.DIAS_ENTREGUE_SEM_LISTA: 0 = sem limite; N = só os entregues dos últimos N dias)
-    limiteSemListaIn: ehIn ? limiteEntregueSemListaIn_() : null
+    limiteSemListaIn: ehIn ? limiteEntregueSemListaIn_() : null,
+    // IN: entregue com Assistencia_Tecnica preenchida já é finalizado (coluna Finalizados da Devoluções; corte de 25 dias)
+    iAssist: ehIn && assistenciaFinalizaDevolucoes_() ? indice('Assistencia_Tecnica') : -1
   };
 }
 
@@ -597,9 +599,16 @@ function situacaoNoPainel_(r, ctx, limite) {
   return data && data.getTime() < limite ? 'antigo' : 'incluir';
 }
 
-// Entregue de fato (statusEntregue_) ainda sem "Sim" na Entrada_Lista (não entrou na Lista MSPC)
+// Entregue de fato (statusEntregue_) ainda sem "Sim" na Entrada_Lista (não entrou na Lista MSPC); no IN, também sem
+// Assistencia_Tecnica (ctx.iAssist; com assistência já é finalizado na Devoluções)
 function entregueSemListaPainel_(r, ctx) {
-  return ctx.iStatus >= 0 && statusEntregue_(r[ctx.iStatus]) && (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim');
+  return ctx.iStatus >= 0 && statusEntregue_(r[ctx.iStatus]) && (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim') &&
+    !(ctx.iAssist >= 0 && String(r[ctx.iAssist] == null ? '' : r[ctx.iAssist]).trim());
+}
+
+// ASSISTENCIA_FINALIZA_DEVOLUCOES (gs/Devolucoes; sem o script ou a constante = true)
+function assistenciaFinalizaDevolucoes_() {
+  return typeof ASSISTENCIA_FINALIZA_DEVOLUCOES === 'undefined' ? true : !!ASSISTENCIA_FINALIZA_DEVOLUCOES;
 }
 
 // Corte dos entregues sem Lista MSPC do IN (null = sem limite)

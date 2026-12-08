@@ -4,8 +4,8 @@
  * estrutural da vista Amazon (js/TelaAmazon) sem a aba de retorno. Dados de js/DadosPainelIn (telaDevolucoes; regras
  * de gs/Devolucoes em config.devolucoes do Painel_JSON_IN), que só começa ao abrir esta vista ou a Acompanhamento - IN.
  * - Colunas: Em transporte (status em andamento), Problema operacional (STATUS_PROBLEMA_DEVOLUCOES), Entregue (entregue
- *   de fato sem "Sim" na Entrada_Lista: fica até entrar na Lista MSPC) e Finalizados (entregue com "Sim" na Entrada_Lista
- *   ou finalizado manualmente; fora do tracking; os de mais de 25 dias só no total "+ N com mais de 25 dias").
+ *   de fato sem "Sim" na Entrada_Lista e sem assistência técnica) e Finalizados (entregue com "Sim" na Entrada_Lista ou
+ *   com assistência técnica, ou finalizado manualmente; fora do tracking; os de mais de 25 dias só no total "+ N com mais de 25 dias").
  *   Encerrados sem entrega ficam fora do quadro (contados no resumo).
  * - Cartão: título = Pedido; Protocolo, Status tracking + última ocorrência, Transporte, Assist. técnica, Entrada lista,
  *   marcas "Finalizado manualmente" / "Possível duplicidade" e "Conferido" (só Em transporte).
@@ -606,7 +606,7 @@
     $('devolucoesManualTexto').textContent = c.manual
       ? 'Finalizado manualmente por ' + c.manual.por + ' em ' + c.manual.em + '. Na coluna Finalizados e fora do tracking; aparece como finalizado na Acompanhamento - IN.'
       : c.coluna === 'finalizados'
-        ? 'Sem ação manual: entregue e já na Lista MSPC (fora do tracking).'
+        ? 'Sem ação manual: entregue e ' + (normalizar(c.entradaLista) === 'sim' ? 'já na Lista MSPC' : 'com assistência técnica') + ' (fora do tracking).'
         : 'Sem ação manual. "Forçar finalizado" leva o protocolo para Finalizados e o tira do tracking (pode ser desfeito).';
     $('devolucoesDuplicidade').textContent = c.duplicidade
       ? 'Possível duplicidade: o protocolo ' + c.duplicidade + ' do mesmo pedido já foi entregue e entrou na lista (ou foi finalizado manualmente).' : '';
@@ -614,7 +614,7 @@
     $('devolucoesManualRotulo').textContent = c.manual ? 'Desfazer finalização' : 'Forçar finalizado';
     $('devolucoesIconeForcar').hidden = !!c.manual;
     $('devolucoesIconeDesfazer').hidden = !c.manual;
-    // entregue com "Sim" na lista já é finalizado pela regra: forçar não muda nada
+    // entregue com "Sim" na lista ou com assistência já é finalizado pela regra: forçar não muda nada
     $('devolucoesManual').hidden = !c.manual && c.coluna === 'finalizados';
     $('devolucoesManual').disabled = !c.protocolo;
   }

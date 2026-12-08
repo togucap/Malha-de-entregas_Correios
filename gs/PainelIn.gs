@@ -29,9 +29,10 @@ const PAINEL_IN = {
   MANUTENCAO_MIN: 30,
   PEDACO: 45000,
   FORMATO: 1,
-  // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções, 3 = coluna Finalizados da Devoluções
+  // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções, 3 = coluna Finalizados da Devoluções,
+  // 4 = entregue com assistência técnica em Finalizados (config.devolucoes.finalizaAssistencia)
   // (config.devolucoes, seção conferido, entregues sem Lista MSPC mantidos)
-  CODIGO: 3,
+  CODIGO: 4,
   // Vista Devoluções: entregue sem "Sim" na Entrada_Lista fica no JSON até entrar na Lista MSPC. 0 = sem limite;
   // N = só os entregues com Data Ocorrencia dos últimos N dias (usar se o JSON do IN ficar grande demais)
   DIAS_ENTREGUE_SEM_LISTA: 0
@@ -219,7 +220,8 @@ function montarJsonPainelIn_() {
   // regras da vista Devoluções (gs/Devolucoes); script ausente não derruba a tela Acompanhamento - IN
   let devolucoes = null, erroDevolucoes = '';
   if (typeof KANBAN_DEVOLUCOES === 'undefined') erroDevolucoes = 'script Devolucoes ausente no projeto';
-  else devolucoes = { kanban: KANBAN_DEVOLUCOES, problema: STATUS_PROBLEMA_DEVOLUCOES, encerrados: ENCERRADOS_DEVOLUCOES };
+  else devolucoes = { kanban: KANBAN_DEVOLUCOES, problema: STATUS_PROBLEMA_DEVOLUCOES, encerrados: ENCERRADOS_DEVOLUCOES,
+    finalizaAssistencia: assistenciaFinalizaDevolucoes_() };
   return {
     formato: PAINEL_IN.FORMATO,
     codigo: PAINEL_IN.CODIGO,
