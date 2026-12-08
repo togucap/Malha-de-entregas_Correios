@@ -352,6 +352,8 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     (intelipost.lotesSeparados ? ' O proxy da Intelipost falhou em ' + intelipost.lotesSeparados + ' lote(s) inteiro(s); consultados pedido a pedido' +
       (intelipost.codigosComErro && intelipost.codigosComErro.length ? ', o proxy falhou em ' + intelipost.codigosComErro.length + ' pedido(s): ' +
         intelipost.codigosComErro.slice(0, 5).join(', ') + (intelipost.codigosComErro.length > 5 ? ' e mais ' + (intelipost.codigosComErro.length - 5) : '') : '') + '.' : '') +
+    (esperaCotaIntelipost_.ms >= 1000 ? ' Limite de ' + CONFIG.HTTP.INTELIPOST_POR_MINUTO + ' pedidos/min da Intelipost: ' +
+      Math.round(esperaCotaIntelipost_.ms / 1000) + ' s de espera nesta execução.' : '') +
     (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').') +
     (interrompida ? ' ' + interrompida : '');
   console.log(msg);
@@ -703,7 +705,7 @@ function processarIntelipost_(lote, dados, tipo, correios) {
 function consultarIntelipostSeparado_(codigos) {
   let resps;
   try {
-    resps = buscarTodos_(codigos.map(function (c) { return requisicaoIntelipost_([c]); }));
+    resps = buscarIntelipost_(codigos.map(function (c) { return requisicaoIntelipost_([c]); }));
   } catch (e) {
     return null;
   }

@@ -54,7 +54,11 @@ const CONFIG = {
     SIMULTANEAS: 5,              // requisições em paralelo por vez (muitas juntas causam 504 no gateway)
     RETENTATIVAS: 2,             // novas tentativas para 429/502/503/504
     ESPERA_RETENTATIVA_MS: 2000, // espera antes da 1ª nova tentativa (2ª espera o dobro)
-    ESPERA_MAXIMA_MS: 30000      // teto da espera, mesmo que o Retry-After peça mais
+    ESPERA_MAXIMA_MS: 30000,     // teto da espera, mesmo que o Retry-After peça mais
+    // Intelipost (dez/2026): o time da IP recomenda no máximo 600 consultas por minuto; usamos metade de margem.
+    // Conta PEDIDOS (cada pedido enviado ao proxy = uma consulta à API da IP), em janela móvel de 60 s,
+    // somando tracking OUT/IN, janela de histórico e tela de teste (janela guardada no CacheService).
+    INTELIPOST_POR_MINUTO: 300
   }
 };
 

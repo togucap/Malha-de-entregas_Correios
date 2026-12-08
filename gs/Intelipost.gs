@@ -39,6 +39,7 @@ function consultarIntelipost(req) {
   if (!codigos.length) return { etapa: 'Validação', url: '', status: 0, body: 'Informe ao menos um protocolo.' };
 
   const requisicao = requisicaoIntelipost_(codigos);
+  aguardarCotaIntelipost_(codigos.length);
   const resp = UrlFetchApp.fetch(requisicao.url, requisicao);
   return { etapa: 'Intelipost (' + codigos.join(', ') + ')', url: requisicao.url, status: resp.getResponseCode(), body: resp.getContentText() };
 }
@@ -46,8 +47,72 @@ function consultarIntelipost(req) {
 // Todos os códigos do lote numa única chamada ao proxy (com novas tentativas para 429/5xx)
 function consultarIntelipostLote_(codigos) {
   const req = requisicaoIntelipost_(codigos);
-  const resp = buscarTodos_([req])[0];
+  const resp = buscarIntelipost_([req])[0];
   return { etapa: 'Intelipost', url: req.url, status: resp.getResponseCode(), body: resp.getContentText() };
+}
+
+// buscarTodos_ respeitando o limite de pedidos por minuto da Intelipost (inclusive nas novas tentativas)
+function buscarIntelipost_(reqs) {
+  return buscarTodos_(reqs, function (grupo) {
+    aguardarCotaIntelipost_(grupo.reduce(function (s, r) { return s + pedidosDaRequisicao_(r); }, 0));
+  });
+}
+
+function pedidosDaRequisicao_(req) {
+  try { return Math.max(1, (JSON.parse(req.payload).pedidos || []).length); } catch (e) { return 1; }
+}
+
+/**
+ * Limite de consultas à API da Intelipost (dez/2026, recomendação do time da IP: até 600/min; usamos
+ * CONFIG.HTTP.INTELIPOST_POR_MINUTO = 300). Janela móvel de 60 s com os pedidos enviados, guardada no
+ * CacheService do script (vale entre execuções: tracking OUT/IN, histórico, tela de teste). Se enviar `n`
+ * pedidos agora passaria do limite, espera (Utilities.sleep) até os envios mais antigos saírem da janela.
+ * Devolve quantos ms esperou (somados em esperaCotaIntelipost_.ms para a mensagem da execução).
+ */
+const JANELA_INTELIPOST_MS = 60000;
+const CHAVE_JANELA_INTELIPOST = 'INTELIPOST_JANELA';
+const esperaCotaIntelipost_ = { ms: 0, memoria: null }; // memoria: reserva se o CacheService falhar
+
+function aguardarCotaIntelipost_(n) {
+  const limite = Math.max(1, Number(CONFIG.HTTP.INTELIPOST_POR_MINUTO) || 300);
+  n = Math.min(Math.max(1, n || 1), limite);
+  let esperou = 0;
+  for (;;) {
+    const agora = Date.now();
+    const janela = lerJanelaIntelipost_().filter(function (e) { return agora - e[0] < JANELA_INTELIPOST_MS; })
+      .sort(function (a, b) { return a[0] - b[0]; });
+    const usados = janela.reduce(function (s, e) { return s + e[1]; }, 0);
+    if (usados + n <= limite) {
+      janela.push([agora, n]);
+      gravarJanelaIntelipost_(janela);
+      esperaCotaIntelipost_.ms += esperou;
+      return esperou;
+    }
+    // espera até sair da janela o suficiente para caber `n`
+    let sobra = usados + n - limite, libera = agora;
+    for (let k = 0; k < janela.length && sobra > 0; k++) {
+      sobra -= janela[k][1];
+      libera = janela[k][0] + JANELA_INTELIPOST_MS;
+    }
+    const espera = Math.max(100, libera - agora + 50);
+    Utilities.sleep(espera);
+    esperou += espera;
+  }
+}
+
+function lerJanelaIntelipost_() {
+  try {
+    const v = CacheService.getScriptCache().get(CHAVE_JANELA_INTELIPOST);
+    if (v) return JSON.parse(v);
+    return esperaCotaIntelipost_.memoria || [];
+  } catch (e) {
+    return esperaCotaIntelipost_.memoria || [];
+  }
+}
+
+function gravarJanelaIntelipost_(janela) {
+  esperaCotaIntelipost_.memoria = janela;
+  try { CacheService.getScriptCache().put(CHAVE_JANELA_INTELIPOST, JSON.stringify(janela), 120); } catch (e) { /* fica a memória */ }
 }
 
 function requisicaoIntelipost_(codigos) {

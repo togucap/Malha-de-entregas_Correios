@@ -7,7 +7,9 @@
 
 const HTTP_TEMPORARIOS = [429, 502, 503, 504];
 
-function buscarTodos_(reqs) {
+// antesDoGrupo (opcional): chamada com os pedidos de cada fetchAll, antes de enviar (ex.: limite por minuto
+// da Intelipost, que conta também as novas tentativas)
+function buscarTodos_(reqs, antesDoGrupo) {
   const cfg = CONFIG.HTTP;
   const resps = new Array(reqs.length);
   let pendentes = reqs.map(function (_, i) { return i; });
@@ -19,6 +21,7 @@ function buscarTodos_(reqs) {
     }
     for (let p = 0; p < pendentes.length; p += cfg.SIMULTANEAS) {
       const grupo = pendentes.slice(p, p + cfg.SIMULTANEAS);
+      if (antesDoGrupo) antesDoGrupo(grupo.map(function (i) { return reqs[i]; }));
       UrlFetchApp.fetchAll(grupo.map(function (i) { return reqs[i]; }))
         .forEach(function (r, k) { resps[grupo[k]] = r; });
     }
