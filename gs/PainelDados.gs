@@ -344,6 +344,7 @@ function secaoBasePainel_(aba, ctx, fuso) {
   const resolvidoPorPedido = {};
   const candidatos = [];
   const noPainel = {}; // protocolos com linha no JSON (o conferido só vai para esses)
+  let entreguesSemLista = 0; // IN: entregues ainda sem Lista MSPC (vista Devoluções), mantidos mesmo antigos
   if (ctx.total) {
     aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
       const s = situacaoNoPainel_(r, ctx, limite);
@@ -357,6 +358,7 @@ function secaoBasePainel_(aba, ctx, fuso) {
       if (s === 'incluir') {
         linhas.push(registroBasePainel_(r, ctx, fuso));
         if (chave) noPainel[chave] = true;
+        if (ctx.segmento === 'in' && entregueSemListaPainel_(r, ctx)) entreguesSemLista++;
         if (!resolvido && !semEntrega && chave && pedido) candidatos.push([chave, pedido]);
       } else if (s === 'antigo') {
         fora++;
@@ -370,7 +372,8 @@ function secaoBasePainel_(aba, ctx, fuso) {
     const outro = resolvidoPorPedido[c[1]];
     if (outro && outro !== c[0]) duplicidades[c[0]] = outro;
   });
-  return { linhas: linhas, fora: fora, foraPorGrupo: foraPorGrupo, duplicidades: duplicidades, noPainel: noPainel };
+  return { linhas: linhas, fora: fora, foraPorGrupo: foraPorGrupo, duplicidades: duplicidades, noPainel: noPainel,
+    entreguesSemLista: entreguesSemLista };
 }
 
 // Grupo do total dos finalizados antigos (respeita o filtro da tela): parceiro no OUT, transporte no IN
@@ -508,7 +511,10 @@ function contextoBasePainel_(aba, segmento) {
     iStatus: indice('Status tracking'),
     iData: indice('Data Ocorrencia'),
     iLista: indice('Entrada_Lista'),
-    semCorte: PAINEL_DADOS.PARCEIROS_SEM_CORTE.map(normalizarTexto_)
+    semCorte: PAINEL_DADOS.PARCEIROS_SEM_CORTE.map(normalizarTexto_),
+    // IN (vista Devoluções, dez/2026): entregue sem "Sim" na Entrada_Lista fica até entrar na Lista MSPC
+    // (PAINEL_IN.DIAS_ENTREGUE_SEM_LISTA: 0 = sem limite; N = só os entregues dos últimos N dias)
+    limiteSemListaIn: ehIn ? limiteEntregueSemListaIn_() : null
   };
 }
 
@@ -579,10 +585,23 @@ function situacaoNoPainel_(r, ctx, limite) {
   if (manual) return manual.emMs && manual.emMs < limite ? 'antigo' : 'incluir';
   if (ctx.iStatus < 0 || !statusFinalizado_(r[ctx.iStatus])) return 'incluir';
   // só entrega de fato aguarda a Entrada_Lista; expirado/cancelado segue o corte de 25 dias em todos os parceiros
-  if (ctx.semCorte.indexOf(normalizarTexto_(parceiro)) >= 0 && statusEntregue_(r[ctx.iStatus]) &&
-      (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim')) return 'incluir';
   const data = ctx.iData < 0 ? null : dataDoPainel_(r[ctx.iData]);
+  if (entregueSemListaPainel_(r, ctx)) {
+    if (ctx.segmento === 'in') return ctx.limiteSemListaIn && data && data.getTime() < ctx.limiteSemListaIn ? 'antigo' : 'incluir';
+    if (ctx.semCorte.indexOf(normalizarTexto_(parceiro)) >= 0) return 'incluir';
+  }
   return data && data.getTime() < limite ? 'antigo' : 'incluir';
+}
+
+// Entregue de fato (statusEntregue_) ainda sem "Sim" na Entrada_Lista (não entrou na Lista MSPC)
+function entregueSemListaPainel_(r, ctx) {
+  return ctx.iStatus >= 0 && statusEntregue_(r[ctx.iStatus]) && (ctx.iLista < 0 || normalizarTexto_(r[ctx.iLista]) !== 'sim');
+}
+
+// Corte dos entregues sem Lista MSPC do IN (null = sem limite)
+function limiteEntregueSemListaIn_() {
+  const dias = typeof PAINEL_IN === 'undefined' ? 0 : Number(PAINEL_IN.DIAS_ENTREGUE_SEM_LISTA || 0);
+  return dias > 0 ? Date.now() - dias * 864e5 : null;
 }
 
 function registroBasePainel_(r, ctx, fuso) {
@@ -683,7 +702,23 @@ function registrarAlteracoes_(entradas, origem, dados) {
   garantirLinhas_(aba, inicio + linhas.length - 1);
   aba.getRange(inicio, 1, linhas.length, linhas[0].length).setValues(linhas);
   props.setProperty(cfg.SEQ_PROP, String(seq));
+  if (cfg === PAINEL_DADOS) espelharNoPainelIn_(entradas, origem);
   return linhas.map(function (l) { return [l[0], l[2], l[3], l[4], l[5]]; }); // formato de lerAlteracoesPainel_
+}
+
+// Ações por protocolo (finalizado manualmente, conferido) valem também para as telas do IN (Devoluções, dez/2026):
+// vão para o Registro_Alteracoes_IN, se a tela IN já tiver dados. Falha: o IN fica pendente (a manutenção regera).
+const CONJUNTOS_ESPELHO_IN = ['manual', 'conferido'];
+function espelharNoPainelIn_(entradas, origem) {
+  if (typeof PAINEL_IN === 'undefined' || !painelInAtivo_()) return;
+  const doIn = entradas.filter(function (e) { return CONJUNTOS_ESPELHO_IN.indexOf(e[0]) >= 0; });
+  if (!doIn.length) return;
+  try {
+    registrarAlteracoes_(doIn, origem, PAINEL_IN);
+  } catch (e) {
+    console.warn('Registro_Alteracoes_IN não gravado: ' + mensagemErro_(e));
+    marcarPainelPendente_(PAINEL_IN);
+  }
 }
 
 // [[nº, conjunto, ação, chave, dados], …] com nº > desde, em ordem

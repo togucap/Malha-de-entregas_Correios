@@ -10,7 +10,9 @@
  * importação/cruzamentos (regerarPainelInSeguro_ junto com o OUT), acionador manterPainelIn (a cada 30 min) e o menu
  * Correios › "Regerar dados do painel IN".
  * Mesmas regras do OUT: finalizados (statusFinalizado_) com Data Ocorrencia de mais de 25 dias ficam só no total
- * (por transporte) e na busca "Buscar nos finalizados antigos" (painelBuscarAntigosIn).
+ * (por transporte) e na busca "Buscar nos finalizados antigos" (painelBuscarAntigosIn) — exceto os entregues sem "Sim"
+ * na Entrada_Lista (coluna "Entregue" da vista Devoluções, dez/2026: ficam até entrar na Lista MSPC).
+ * A vista Devoluções (gs/Devolucoes, js/TelaDevolucoes) usa estes mesmos dados (config.devolucoes, conferido).
  */
 
 const PAINEL_IN = {
@@ -27,7 +29,12 @@ const PAINEL_IN = {
   MANUTENCAO_MIN: 30,
   PEDACO: 45000,
   FORMATO: 1,
-  CODIGO: 1 // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar)
+  // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções
+  // (config.devolucoes, seção conferido, entregues sem Lista MSPC mantidos)
+  CODIGO: 2,
+  // Vista Devoluções: entregue sem "Sim" na Entrada_Lista fica no JSON até entrar na Lista MSPC. 0 = sem limite;
+  // N = só os entregues com Data Ocorrencia dos últimos N dias (usar se o JSON do IN ficar grande demais)
+  DIAS_ENTREGUE_SEM_LISTA: 0
 };
 
 // A tela IN já foi aberta alguma vez (há dados gerados)? Sem isso, o tracking e as edições não mantêm o IN.
@@ -60,6 +67,21 @@ function painelInSincronizar(versaoCliente, ultimoNumCliente) {
     }
     return JSON.stringify({ tipo: 'nada', versao: versao, ultimoNum: seq });
   });
+}
+
+/** Dados do IN gerados por uma versão anterior (código menor): o navegador pede uma vez por abertura para regerar. */
+function painelInAtualizarFormato() {
+  try {
+    const aba = obterAbaPainel_(PAINEL_IN.ABA_JSON, null);
+    let meta = {};
+    try { meta = JSON.parse(String(aba.getRange(1, 1).getValue() || '{}')); } catch (e) { meta = {}; }
+    if (Number(meta.codigo || 0) >= PAINEL_IN.CODIGO) {
+      return JSON.stringify({ ok: true, regerado: false, msg: 'Os dados do IN já são da versão atual (gerados em ' + meta.geradoEm + ').' });
+    }
+    return JSON.stringify({ ok: true, regerado: true, msg: regerarPainelInComTrava_('dados de versão antiga (painel)', 60000) });
+  } catch (e) {
+    return JSON.stringify({ ok: false, regerado: false, msg: mensagemErro_(e) });
+  }
 }
 
 // Navegador sem DecompressionStream: o JSON já descomprimido
@@ -147,7 +169,8 @@ function regerarPainelIn_(motivo) {
   for (let i = 0; i < b64.length; i += PAINEL_IN.PEDACO) pedacos.push(b64.slice(i, i + PAINEL_IN.PEDACO));
   const meta = {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
-    bytesJson: texto.length, linhasBase: dados.base.linhas.length, codigo: PAINEL_IN.CODIGO, motivo: motivo || ''
+    bytesJson: texto.length, linhasBase: dados.base.linhas.length, entreguesSemLista: dados.totais.entreguesSemLista,
+    codigo: PAINEL_IN.CODIGO, motivo: motivo || ''
   };
 
   // bloco novo por cima e só depois limpa o que sobrou (quem lê no meio vê o antigo ou o novo)
@@ -167,9 +190,11 @@ function regerarPainelIn_(motivo) {
   props.deleteProperty(PAINEL_IN.PENDENTE_PROP);
   try { garantirManutencaoPainel_(PAINEL_IN); } catch (e) { console.warn('Acionador manterPainelIn não criado: ' + mensagemErro_(e)); }
 
-  return 'Painel_JSON_IN regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) do IN, ' +
+  return 'Painel_JSON_IN regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) do IN (' +
+    dados.totais.entreguesSemLista + ' entregue(s) sem Lista MSPC), ' +
     Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
-    dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.';
+    dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.' +
+    (dados.erroDevolucoes ? ' Vista Devoluções sem regras: ' + dados.erroDevolucoes : '');
 }
 
 /** O JSON da tela IN (lê a base uma vez). */
@@ -181,6 +206,20 @@ function montarJsonPainelIn_() {
   // finalizados manualmente (feitos nos kanbans; raro no IN): só os protocolos que estão nesta tela
   const manual = {};
   Object.keys(ctx.manual).forEach(function (k) { if (sec.noPainel[k]) manual[k] = publicoManual_(ctx.manual[k]); });
+  // conferido (coluna "Em transporte" da Devoluções; gs/EstadoManual): só dos protocolos que estão nesta tela
+  const conferido = {};
+  try {
+    const mapa = lerConferidos_().mapa;
+    Object.keys(mapa).forEach(function (k) {
+      if (sec.noPainel[k]) conferido[k] = { situacao: mapa[k].situacao, por: mapa[k].por, em: mapa[k].em };
+    });
+  } catch (e) {
+    console.warn('Painel_JSON_IN: conferidos não lidos: ' + mensagemErro_(e));
+  }
+  // regras da vista Devoluções (gs/Devolucoes); script ausente não derruba a tela Acompanhamento - IN
+  let devolucoes = null, erroDevolucoes = '';
+  if (typeof KANBAN_DEVOLUCOES === 'undefined') erroDevolucoes = 'script Devolucoes ausente no projeto';
+  else devolucoes = { kanban: KANBAN_DEVOLUCOES, problema: STATUS_PROBLEMA_DEVOLUCOES, encerrados: ENCERRADOS_DEVOLUCOES };
   return {
     formato: PAINEL_IN.FORMATO,
     codigo: PAINEL_IN.CODIGO,
@@ -189,12 +228,16 @@ function montarJsonPainelIn_() {
     config: {
       finais: STATUS_FINAIS,
       marcaExpirado: MARCA_RASTREIO_EXPIRADO,
-      rotulos: ROTULOS_ACOMPANHAMENTO_OUT
+      entrega: STATUS_ENTREGA,
+      rotulos: ROTULOS_ACOMPANHAMENTO_OUT,
+      devolucoes: devolucoes // vista Devoluções (gs/Devolucoes); null se o script faltar
     },
+    erroDevolucoes: erroDevolucoes,
     base: { colunas: COLUNAS_ACOMPANHAMENTO_IN, chave: 'Protocolo', linhas: sec.linhas },
     manual: manual,
+    conferido: conferido,
     duplicidades: sec.duplicidades,
-    totais: { finalizadosFora: sec.fora, finalizadosForaPorTransporte: sec.foraPorGrupo },
+    totais: { finalizadosFora: sec.fora, finalizadosForaPorTransporte: sec.foraPorGrupo, entreguesSemLista: sec.entreguesSemLista },
     faltando: { base: COLUNAS_ACOMPANHAMENTO_IN.filter(function (c, k) { return ctx.pos[k] < 0 && !ctx.calculada[k]; }) }
   };
 }

@@ -9,12 +9,18 @@
  * - cópia no localStorage ('malha-painel-in'); conjuntos do registro: "base" (chave Protocolo) e "manual".
  * Tela: DadosPainelIn.assinar(fn), telaAcompanhamento() no formato de DadosPainel.telaAcompanhamento()
  * (finalizadosForaPorGrupo = finalizados antigos por Transporte).
+ * Vista "Devoluções" (dez/2026; caixa IN): mesmos dados, telaDevolucoes() no formato de DadosPainel.telaAmazon()
+ * (regras de gs/Devolucoes em config.devolucoes); começa também ao abrir essa vista. Ações por protocolo
+ * (acaoManual, finalizarEmMassa, conferir) chamam as mesmas funções do servidor que os kanbans do OUT
+ * (gs/EstadoManual), que também gravam no Registro_Alteracoes_IN (conjuntos "manual" e "conferido").
  */
 (function () {
   var INTERVALO = 30000;
   var LOCAL = 'malha-painel-in';
-  var VISTA = 'acompanhamento-in';
-  var st = { versao: '', ultimoNum: 0, dados: null, base: null, manual: null, b64: '', alteracoes: [], repetir: false,
+  var VISTAS = ['acompanhamento-in', 'devolucoes'];
+  var CODIGO_DADOS = 2; // = PAINEL_IN.CODIGO (gs/PainelIn): dados com código menor pedem regeneração uma vez
+  var ENTREGA_PADRAO = { trechos: ['entregue'], exceto: ['nao entregue', 'entregue ao remetente'] };
+  var st = { versao: '', ultimoNum: 0, dados: null, base: null, manual: null, conferido: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false, iniciado: false, aberta: false };
   var ouvintes = [];
 
@@ -35,7 +41,7 @@
 
   function aplicar(alteracoes) {
     (alteracoes || []).forEach(function (a) {
-      var mapas = { base: st.base, manual: st.manual };
+      var mapas = { base: st.base, manual: st.manual, conferido: st.conferido };
       var num = a[0], mapa = mapas[a[1]];
       if (num <= st.ultimoNum) return;
       st.ultimoNum = num;
@@ -50,6 +56,7 @@
     st.dados = JSON.parse(texto);
     st.base = indexar(st.dados.base);
     st.manual = new Map(Object.keys(st.dados.manual || {}).map(function (k) { return [k, st.dados.manual[k]]; }));
+    st.conferido = new Map(Object.keys(st.dados.conferido || {}).map(function (k) { return [k, st.dados.conferido[k]]; }));
     st.versao = versao;
     st.ultimoNum = ultimoNum;
     st.alteracoes = [];
@@ -117,6 +124,7 @@
           st.falhas = 0;
           st.conferidoEm = new Date();
           avisar(mudou ? 'dados' : 'conferido');
+          conferirFormato();
           if (st.repetir) { st.repetir = false; sincronizar(); }
         }).catch(falharLocal);
       }).withFailureHandler(function (e) {
@@ -129,6 +137,27 @@
       st.falhas = ESPERAS_NOVA_TENTATIVA.length;
       falhar(new Error('o servidor não tem o script PainelIn (' + (e && e.message ? e.message : e) + ')'));
     }
+  }
+
+  // Dados do IN gerados por um PainelIn antigo (sem a vista Devoluções): pede ao servidor que regere, uma vez por abertura
+  function conferirFormato() {
+    if (!st.dados || Number(st.dados.codigo || 0) >= CODIGO_DADOS || st.formato) return;
+    st.formato = { estado: 'pedindo', msg: '' };
+    avisar('dados');
+    function semFuncao(e) {
+      st.formato = { estado: 'erro', msg: 'o servidor que atende este painel não tem o script PainelIn novo (' +
+        (e && e.message ? e.message : e) + '). Pelo link /exec do App da Web, crie uma nova versão da implantação' };
+      avisar('dados');
+    }
+    try {
+      google.script.run.withSuccessHandler(function (texto) {
+        var r;
+        try { r = JSON.parse(texto); } catch (e) { r = { ok: false, msg: String(texto) }; }
+        st.formato = { estado: r.ok ? 'ok' : 'erro', msg: r.msg || '' };
+        avisar('dados');
+        if (r.ok) sincronizar();
+      }).withFailureHandler(semFuncao).painelInAtualizarFormato();
+    } catch (e) { semFuncao(e); }
   }
 
   function falharLocal(e) {
@@ -188,7 +217,14 @@
     if (!t || /^erro/.test(t) || t.indexOf('nao entregue') >= 0) return false;
     return cfg.finais.some(function (f) { return t.indexOf(f) >= 0; });
   }
+  function entregue(status) {
+    if (!finalizado(status)) return false;
+    var e = st.dados.config.entrega || ENTREGA_PADRAO, t = norm(status);
+    if ((e.exceto || []).some(function (f) { return t.indexOf(norm(f)) >= 0; })) return false;
+    return (e.trechos || []).some(function (f) { return t.indexOf(norm(f)) >= 0; });
+  }
   function manualDe(protocolo) { return st.manual ? st.manual.get(chave(protocolo)) || null : null; }
+  function conferidoDe(protocolo) { return st.conferido ? st.conferido.get(chave(protocolo)) || null : null; }
   function duplicidadeDe(protocolo) {
     if (manualDe(protocolo)) return '';
     var d = st.dados.duplicidades || {};
@@ -212,6 +248,82 @@
       finalizadosFora: d.totais.finalizadosFora,
       finalizadosForaPorGrupo: d.totais.finalizadosForaPorTransporte || {}
     };
+  }
+
+  // Coluna da vista Devoluções (gs/Devolucoes): '' = fora do quadro. Problema antes de entrega/encerramento
+  // ("Não entregue", "Etiqueta cancelada pelo sistema de captação" são problema); entregue fica até a Lista MSPC ("Sim").
+  function colunaDevolucao(l, manual, regras) {
+    if (manual) return '';
+    var t = norm(l.status);
+    if (regras.problema.some(function (p) { return p && t.indexOf(p) >= 0; })) return 'problema';
+    if (entregue(l.status)) return norm(l.entradaLista) === 'sim' ? '' : 'entregue';
+    if (finalizado(l.status)) return '';
+    if (regras.encerrados.some(function (p) { return p && t.indexOf(p) >= 0; })) return '';
+    return 'transporte';
+  }
+
+  // Vista Devoluções: mesmo formato de DadosPainel.telaAmazon() (sem cartões "retorno")
+  function telaDevolucoes() {
+    var d = st.dados, cfg = d.config.devolucoes || null;
+    var ib = {}; d.base.colunas.forEach(function (c, i) { ib[c] = i; });
+    var v = function (l, nome) { var i = ib[nome]; return i == null ? '' : (l[i] == null ? '' : String(l[i])); };
+    var kanban = cfg ? cfg.kanban : [{ id: 'transporte', titulo: 'Em transporte' }, { id: 'problema', titulo: 'Problema operacional' },
+      { id: 'entregue', titulo: 'Entregue' }];
+    var regras = { problema: (cfg ? cfg.problema : []).map(norm), encerrados: (cfg ? cfg.encerrados : []).map(norm) };
+    var cartoes = [], fora = { manual: 0, lista: 0, encerrado: 0 };
+    st.base.forEach(function (r) {
+      var l = { protocolo: v(r, 'Protocolo'), pedido: v(r, 'Pedido'), autorizacao: v(r, 'Autorização Postagem'),
+        convertido: v(r, 'Código convertido'), status: v(r, 'Status tracking'), dataOcorrencia: v(r, 'Data Ocorrencia'),
+        cidade: v(r, 'cidade ultima interação'), previsao: v(r, 'Data Prevista Entrega'), transporte: v(r, 'Transporte'),
+        entradaLista: v(r, 'Entrada_Lista'), assistencia: v(r, 'Assistencia_Tecnica') };
+      var manual = manualDe(l.protocolo);
+      var coluna = cfg ? colunaDevolucao(l, manual, regras) : '';
+      if (!coluna) {
+        if (manual) fora.manual++; else if (entregue(l.status)) fora.lista++; else fora.encerrado++;
+        return;
+      }
+      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedido || l.protocolo, pedido: l.pedido, status: l.status,
+        manual: null, duplicidade: duplicidadeDe(l.protocolo), assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista,
+        protocolo: l.protocolo, autorizacao: l.autorizacao, codigo: l.convertido || l.autorizacao, transporte: l.transporte,
+        dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
+      if (coluna === 'transporte') cartao.conferido = conferidoDe(l.protocolo);
+      cartoes.push(cartao);
+    });
+    var faltando = d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; });
+    if (!cfg) {
+      faltando.push('regras da vista Devoluções (dados do IN de ' + d.geradoEm + ' ' +
+        (d.erroDevolucoes ? 'sem as regras: ' + d.erroDevolucoes + '; corrija e rode "Regerar dados do painel IN"'
+          : 'de uma versão antiga' + (!st.formato ? '; buscando os dados novos no servidor…'
+            : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
+            : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
+            : '; regeneração automática: ' + st.formato.msg)) + ')');
+    }
+    return {
+      colunas: kanban.map(function (c) { return { id: c.id, titulo: c.titulo, definida: true, totalFora: 0 }; }),
+      cartoes: cartoes,
+      fora: fora,
+      foraDoQuadro: fora.manual + fora.lista + fora.encerrado,
+      finalizadosFora: d.totais.finalizadosFora || 0,
+      faltando: faltando,
+      atualizadoEm: d.geradoEm,
+      diasFinalizados: d.diasFinalizados
+    };
+  }
+
+  // chamada ao servidor com resposta JSON; aplica na hora (aplicar(r)) e confere com o servidor
+  function chamar(funcao, args, aplicarResposta) {
+    return new Promise(function (ok, erro) {
+      if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+      var exec = google.script.run.withSuccessHandler(function (texto) {
+        var r;
+        try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+        if (st.pronto) aplicarResposta(r);
+        avisar('dados');
+        sincronizar();
+        ok(r);
+      }).withFailureHandler(erro);
+      exec[funcao].apply(exec, args);
+    });
   }
 
   /* ---------- Ciclo ---------- */
@@ -243,11 +355,31 @@
         (st.carregando ? ' · conferindo com o servidor…' : st.conferidoEm ? ' · conferido às ' + horaConferida() : '');
     },
     finalizado: function (s) { return st.dados ? finalizado(s) : false; },
-    telaAcompanhamento: telaAcompanhamento
+    telaAcompanhamento: telaAcompanhamento,
+    telaDevolucoes: telaDevolucoes,
+    // "Forçar finalizado" / "Desfazer finalização" (gs/EstadoManual, painelAcaoManual). Promise<{ ok, msg, manual }>
+    acaoManual: function (protocolo, acao) {
+      return chamar('painelAcaoManual', [protocolo, acao], function (r) {
+        if (r.manual) st.manual.set(chave(protocolo), r.manual); else st.manual.delete(chave(protocolo));
+      });
+    },
+    // finalização em massa por protocolo: { protocolos: [...], comentario }. Promise<resposta>
+    finalizarEmMassa: function (pedido) {
+      return chamar('painelFinalizarEmMassa', [JSON.stringify({ protocolos: pedido.protocolos || [], comentario: pedido.comentario || '' })], function (r) {
+        Object.keys(r.manual || {}).forEach(function (k) { st.manual.set(k, r.manual[k]); });
+      });
+    },
+    // conferido (coluna Em transporte): acao = 'conferir' | 'remover'. Promise<resposta>
+    conferir: function (protocolos, acao) {
+      return chamar('painelConferir', [JSON.stringify({ protocolos: protocolos, acao: acao })], function (r) {
+        Object.keys(r.conferido || {}).forEach(function (k) { st.conferido.set(k, r.conferido[k]); });
+        (r.removidos || []).forEach(function (k) { st.conferido.delete(k); });
+      });
+    }
   };
 
   document.addEventListener('vistamostrada', function (ev) {
-    st.aberta = ev.detail === VISTA;
+    st.aberta = VISTAS.indexOf(ev.detail) >= 0;
     if (st.aberta) iniciar();
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && st.aberta && st.pronto) sincronizar(); });

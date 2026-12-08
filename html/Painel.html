@@ -17,6 +17,7 @@
   <?!= include('EstiloAgencia'); ?>
   <?!= include('EstiloShopee'); ?>
   <?!= include('EstiloAmazon'); ?>
+  <?!= include('EstiloDevolucoes'); ?>
   <?!= include('Tema'); ?>
 </head>
 <body>
@@ -31,19 +32,12 @@
       </div>
     </div>
 
-    <nav class="nav-bloco">
-      <div class="rotulo-secao">Operação</div>
-      <button class="nav-item" data-vista="visao-geral" data-titulo="Visão geral" data-subtitulo="Resumo da malha de entregas">
-        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-        <span class="nav-texto">Visão geral</span>
-      </button>
+    <!-- Caixa OUT: pedidos de parceiros externos (com Parceiro_Nome) -->
+    <nav class="nav-bloco nav-caixa" aria-label="OUT">
+      <div class="rotulo-secao">OUT</div>
       <button class="nav-item" data-vista="acompanhamento-out" data-titulo="Acompanhamento - OUT" data-subtitulo="Protocolos de parceiros externos (com Parceiro_Nome)">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11M9 12h11M9 19h11"/><path d="m3 5 1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2"/></svg>
         <span class="nav-texto">Acompanhamento - OUT</span>
-      </button>
-      <button class="nav-item" data-vista="acompanhamento-in" data-titulo="Acompanhamento - IN" data-subtitulo="Protocolos sem parceiro (Parceiro_Nome vazio): Correios e Jadlog">
-        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h11"/><path d="m10 8 4 4-4 4"/><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
-        <span class="nav-texto">Acompanhamento - IN</span>
       </button>
       <button class="nav-item" data-vista="shopee" data-titulo="Shopee" data-subtitulo="Pedidos Shopee: retornos (aba Retorno_Extensão_Shopee) e envios (Base_Dados)">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
@@ -53,22 +47,40 @@
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
         <span class="nav-texto">Amazon</span>
       </button>
-      <button class="nav-item" data-vista="rastreio" data-titulo="Rastreio" data-subtitulo="Status de tracking dos objetos">
-        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
-        <span class="nav-texto">Rastreio</span>
+    </nav>
+
+    <!-- Caixa IN: protocolos sem parceiro (Parceiro_Nome vazio) -->
+    <nav class="nav-bloco nav-caixa" aria-label="IN">
+      <div class="rotulo-secao">IN</div>
+      <button class="nav-item" data-vista="acompanhamento-in" data-titulo="Acompanhamento - IN" data-subtitulo="Protocolos sem parceiro (Parceiro_Nome vazio): Correios e Jadlog">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h11"/><path d="m10 8 4 4-4 4"/><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
+        <span class="nav-texto">Acompanhamento - IN</span>
       </button>
+      <button class="nav-item" data-vista="pendencias" data-titulo="Pendências" data-subtitulo="Pendências dos protocolos do IN">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span class="nav-texto">Pendências</span>
+      </button>
+      <button class="nav-item" data-vista="devolucoes" data-titulo="Devoluções" data-subtitulo="Protocolos do IN (sem parceiro): em transporte, problema operacional e entregues até a Lista MSPC">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-6.7L3 9"/></svg>
+        <span class="nav-texto">Devoluções</span>
+      </button>
+      <button class="nav-item" data-vista="recebimento" data-titulo="Recebimento" data-subtitulo="Recebimento dos objetos do IN">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
+        <span class="nav-texto">Recebimento</span>
+      </button>
+    </nav>
+
+    <!-- Rodapé da barra: painel de execuções e atalho para a planilha base -->
+    <nav class="nav-bloco nav-rodape" aria-label="Sistema">
       <button class="nav-item" data-vista="cruzamentos" data-titulo="Cruzamentos" data-subtitulo="Painel de execuções: protocolos, relatórios do Drive, tracking e Payload_Tracking">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
         <span class="nav-texto">Cruzamentos</span>
       </button>
-    </nav>
-
-    <nav class="nav-bloco">
-      <div class="rotulo-secao">Sistema</div>
-      <button class="nav-item" data-vista="configuracoes" data-titulo="Configurações" data-subtitulo="Parâmetros do painel">
-        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        <span class="nav-texto">Configurações</span>
-      </button>
+      <a class="nav-item" id="linkPlanilhaBase" href="<?= urlPlanilhaBase_() ?>" target="_blank" rel="noopener" title="Abrir a planilha base em uma nova aba">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+        <span class="nav-texto">Planilha base</span>
+        <svg class="icone nav-externo" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+      </a>
     </nav>
   </aside>
 
@@ -76,7 +88,7 @@
   <main class="principal">
     <header class="cabecalho">
       <div>
-        <h1 class="titulo-pagina" id="tituloPagina">Visão geral</h1>
+        <h1 class="titulo-pagina" id="tituloPagina">Acompanhamento - OUT</h1>
         <p class="subtitulo-pagina" id="subtituloPagina"></p>
       </div>
       <button class="btn btn-secundario btn-icone" id="botaoTema" type="button" onclick="alternarTema()" aria-label="Usar tema claro" title="Tema claro">
@@ -85,15 +97,6 @@
       </button>
     </header>
 
-    <!-- Vistas: por enquanto vazias; cada tela nova entra na sua <section> -->
-    <section class="vista" data-vista="visao-geral">
-      <div class="card-container vazio">
-        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg></div>
-        <div class="vazio-titulo">Visão geral em construção</div>
-        <div class="vazio-texto">Os indicadores da malha de entregas aparecerão aqui.</div>
-      </div>
-    </section>
-
     <?!= include('VistaAcompanhamento'); ?>
     <?!= include('VistaAcompanhamentoIn'); ?>
 
@@ -101,23 +104,26 @@
 
     <?!= include('VistaAmazon'); ?>
 
-    <section class="vista" data-vista="rastreio" hidden>
+    <section class="vista" data-vista="pendencias" hidden>
       <div class="card-container vazio">
-        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 3h15v13H1z"/><path d="M16 8h4l3 3v5h-7V8z"/></svg></div>
-        <div class="vazio-titulo">Rastreio em construção</div>
-        <div class="vazio-texto">O acompanhamento dos status de tracking aparecerá aqui.</div>
+        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+        <div class="vazio-titulo">Pendências em construção</div>
+        <div class="vazio-texto">As pendências dos protocolos do IN aparecerão aqui.</div>
+      </div>
+    </section>
+
+    <?!= include('VistaDevolucoes'); ?>
+
+    <section class="vista" data-vista="recebimento" hidden>
+      <div class="card-container vazio">
+        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg></div>
+        <div class="vazio-titulo">Recebimento em construção</div>
+        <div class="vazio-texto">O recebimento dos objetos do IN aparecerá aqui.</div>
       </div>
     </section>
 
     <?!= include('VistaCruzamentos'); ?>
 
-    <section class="vista" data-vista="configuracoes" hidden>
-      <div class="card-container vazio">
-        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></div>
-        <div class="vazio-titulo">Configurações em construção</div>
-        <div class="vazio-texto">Os parâmetros do painel aparecerão aqui.</div>
-      </div>
-    </section>
   </main>
 
   <?!= include('ModalHistorico'); ?>
@@ -133,6 +139,7 @@
   <?!= include('TelaCruzamentos'); ?>
   <?!= include('TelaShopee'); ?>
   <?!= include('TelaAmazon'); ?>
+  <?!= include('TelaDevolucoes'); ?>
   <?!= include('Navegacao'); ?>
 </body>
 </html>

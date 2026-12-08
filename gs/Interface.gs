@@ -40,3 +40,16 @@ function include(nome) {
 function getConfigPublica() {
   return { urlPadrao: CONFIG.ENDPOINTS.PREPOSTAGEM, urlReversa: CONFIG.ENDPOINTS.REVERSA };
 }
+
+// Atalho "Planilha base" da barra lateral (html/Painel): a planilha do projeto aberta na aba base; sem acesso, o endereço fixo
+const URL_PLANILHA_BASE = 'https://docs.google.com/spreadsheets/d/1FApiWFY6neQ2yGlhA7adHp7ePL10naqmQJwv7RRHEUM/edit?gid=1831425043#gid=1831425043';
+function urlPlanilhaBase_() {
+  try {
+    const ss = SpreadsheetApp.getActive();
+    if (!ss) return URL_PLANILHA_BASE;
+    const aba = ss.getSheetByName(CONFIG.PLANILHA.ABA);
+    return ss.getUrl() + (aba ? '#gid=' + aba.getSheetId() : '');
+  } catch (e) {
+    return URL_PLANILHA_BASE;
+  }
+}
