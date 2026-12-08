@@ -35,15 +35,23 @@ function interpretarIntelipost_(resp) {
         estadoTraduzido: micro.shipment_volume_state_localized || h.shipment_order_volume_state_localized || '',
         data: isFinite(ms) && ms > 0 ? new Date(ms) : null,
         cidade: local.city || '',
-        uf: local.state_code || ''
+        uf: local.state_code || '',
+        // evento da transportadora repassado pela Intelipost (Correios: descrição + unidade; dez/2026)
+        transportadora: mensagemTransportadora_(h.provider_message)
       };
     }).sort(function (a, b) { return (a.data ? a.data.getTime() : 0) - (b.data ? b.data.getTime() : 0); });
 
+    eventos.forEach(function (e) { // sem cidade na localização: a da unidade da transportadora
+      if (!e.cidade && e.transportadora && e.transportadora.cidade) { e.cidade = e.transportadora.cidade; e.uf = e.transportadora.uf; }
+    });
     const comCidade = eventos.filter(function (e) { return e.cidade; });
+    const daTransportadora = eventos.filter(function (e) { return e.transportadora && e.transportadora.cidade; });
     pedidos[normalizarCodigo_(d.pedido)] = {
       ultimaOcorrencia: d.ultimaOcorrencia || '',
       eventos: eventos,
       ultimo: eventos[eventos.length - 1] || null,
+      // último evento dos Correios (com unidade) repassado pela Intelipost; null = ainda sem movimentação nos Correios
+      ultimoTransportadora: daTransportadora[daTransportadora.length - 1] || null,
       cidade: comCidade.length ? comCidade[comCidade.length - 1].cidade.toUpperCase() : '',
       previsao: previsaoIntelipost_(d)
     };
@@ -72,6 +80,32 @@ function previsaoIntelipost_(d) {
     }
   }
   return null;
+}
+
+/**
+ * provider_message dos Correios repassado pela Intelipost (dez/2026):
+ *   "Objeto entregue ao destinatário\nUnidade de Distribuição\nLIMEIRA\n/\nSP"
+ *   -> { descricao: "Objeto entregue ao destinatário", unidade: "Unidade de Distribuição", cidade: "LIMEIRA", uf: "SP" }
+ * Só conta como evento da transportadora com a linha "/" entre cidade e UF (ex.: "Etiqueta emitida\nINTERFACE DO
+ * SISTEMA\n\n\nBR" não conta). É a unidade dos Correios, não o endereço do cliente.
+ */
+function mensagemTransportadora_(msg) {
+  const linhas = String(msg == null ? '' : msg).split(/\r?\n/).map(function (l) { return l.trim(); });
+  const barra = linhas.indexOf('/');
+  if (barra < 2 || !linhas[0] || !linhas[barra - 1]) return null;
+  return {
+    descricao: linhas[0],
+    unidade: barra >= 3 ? linhas[barra - 2] : '',
+    cidade: linhas[barra - 1].toUpperCase(),
+    uf: (linhas[barra + 1] || '').toUpperCase()
+  };
+}
+
+// Status dos Correios pela Intelipost: descrição do último evento dos Correios, resumida como a do Rastro
+// ("Objeto entregue ao destinatário" -> "Entregue"); null se a Intelipost ainda não tem evento dos Correios
+function statusCorreiosIntelipost_(pedido) {
+  const e = pedido.ultimoTransportadora;
+  return e ? resumirStatus_(e.transportadora.descricao) : null;
 }
 
 // Texto do "Status tracking": estado geral conhecido (ESTADOS_INTELIPOST) ou nome do último evento resumido

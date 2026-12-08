@@ -10,6 +10,9 @@
  *   vem do Rastro; sem código (ainda não postado) ou com o Rastro indisponível, fica o da reversa.
  * - Jadlog (14 dígitos) -> Intelipost pelo proxy, com Protocolo + "RE" (ex.: 4293792261107RE);
  *   também aceita o código já com "RE".
+ * - Fonte do tracking = Intelipost (CONFIG.PLANILHA.FONTE_CORREIOS, dez/2026) e `protocolo` da linha: rastreio/autorização
+ *   também vão primeiro à Intelipost (Protocolo + "RE", eventos dos Correios repassados por ela); se ela não tiver o
+ *   pedido, cai na API dos Correios com aviso.
  *
  * Devolve (só texto, nada de Date, para o google.script.run):
  *   { codigo, fonte, status, atualizadoEm, previsao ("dd/MM/yyyy" ou ''), eventos: [{ titulo, detalhe, de, para, local, dataHora }],
@@ -21,7 +24,8 @@
 const FONTE_HISTORICO = {
   RASTRO: 'Correios · Rastro',
   REVERSA: 'Correios · Logística Reversa',
-  INTELIPOST: 'Jadlog · Intelipost'
+  INTELIPOST: 'Jadlog · Intelipost',
+  CORREIOS_INTELIPOST: 'Correios · Intelipost'
 };
 
 function historicoTracking(req) {
@@ -38,7 +42,15 @@ function historicoTracking(req) {
     } else if (/^\d+RE$/.test(codigo)) {
       r = historicoIntelipost_(codigo);
     } else {
-      switch (classificarCodigo_(codigo)) {
+      const tipo = classificarCodigo_(codigo);
+      let avisoIntelipost = null;
+      if ((tipo === TIPO_CODIGO.RASTREIO || tipo === TIPO_CODIGO.AUTORIZACAO) && protocolo &&
+          fonteTracking_().id === 'intelipost' && intelipostConfigurado_()) {
+        r = historicoIntelipost_(codigoIntelipost_(protocolo), true);
+        if (!r.erro) r.avisos.push('Consulta pela Intelipost com o Protocolo + "RE" (fonte do tracking).');
+        else { avisoIntelipost = comPonto_(r.erro) + ' Consultando a API dos Correios.'; r = null; }
+      }
+      if (!r) switch (tipo) {
         case TIPO_CODIGO.RASTREIO: {
           r = historicoRastro_(codigo);
           const autorizacao = normalizarCodigo_(req && req.autorizacao);
@@ -54,6 +66,7 @@ function historicoTracking(req) {
         default:
           r = historicoErro_(codigo, 'Código não reconhecido. Use código de rastreio (AA123456789BR), autorização (10 dígitos) ou protocolo Jadlog + RE.');
       }
+      if (avisoIntelipost) r.avisos = [avisoIntelipost].concat(r.avisos || []);
     }
   } catch (e) {
     r = historicoErro_(codigo, e && e.message ? e.message : String(e));
@@ -174,17 +187,19 @@ function dataHoraReversa_(data, hora) {
 
 /* ---------- Jadlog (Intelipost) ---------- */
 
-function historicoIntelipost_(codigo) {
+// correios = pedido dos Correios consultado pela Intelipost (status e eventos pela mensagem dos Correios)
+function historicoIntelipost_(codigo, correios) {
+  const nomeFonte = correios ? FONTE_HISTORICO.CORREIOS_INTELIPOST : FONTE_HISTORICO.INTELIPOST;
   if (!intelipostConfigurado_()) {
     const r = historicoErro_(codigo, 'Intelipost não configurada: cadastre ' + PROP_INTELIPOST_URL + ' nas Propriedades do script.');
-    r.fonte = FONTE_HISTORICO.INTELIPOST;
+    r.fonte = nomeFonte;
     return r;
   }
   const ip = interpretarIntelipost_(consultarIntelipostLote_([codigo]));
   const pedido = ip.pedidos[codigo];
   if (ip.erro || !pedido || !pedido.eventos.length) {
     const r = historicoErro_(codigo, 'Intelipost: ' + (ip.erro || (pedido ? 'pedido sem eventos' : 'pedido não encontrado')));
-    r.fonte = FONTE_HISTORICO.INTELIPOST;
+    r.fonte = nomeFonte;
     return r;
   }
 
@@ -192,12 +207,17 @@ function historicoIntelipost_(codigo) {
   const quando = function (d) { return d ? Utilities.formatDate(d, fuso, 'dd/MM/yyyy, HH:mm:ss') : ''; };
   return {
     codigo: codigo,
-    fonte: FONTE_HISTORICO.INTELIPOST,
-    status: statusIntelipost_(pedido),
+    fonte: nomeFonte,
+    status: (correios && statusCorreiosIntelipost_(pedido)) || statusIntelipost_(pedido),
     atualizadoEm: quando(pedido.ultimo.data),
     previsao: pedido.previsao ? Utilities.formatDate(pedido.previsao, fuso, 'dd/MM/yyyy') : '',
     // o parser entrega do mais antigo para o mais recente
     eventos: pedido.eventos.slice().reverse().map(function (e) {
+      const t = e.transportadora;
+      if (t) { // evento dos Correios repassado pela Intelipost: texto e unidade dos Correios
+        return { titulo: t.descricao, detalhe: '', de: '', para: '', local: [t.unidade, [t.cidade, t.uf].filter(Boolean).join(' / ')].filter(Boolean).join(' - '),
+          dataHora: quando(e.data) };
+      }
       const titulo = frase_(e.nome || e.estadoTraduzido);
       return {
         titulo: titulo,

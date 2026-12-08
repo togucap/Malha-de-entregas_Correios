@@ -16,7 +16,7 @@
  */
 (function () {
   // inicial/autorizacao: a autorização da linha só vai junto enquanto o código do campo for o da linha
-  var estado = { origem: null, pedido: 0, inicial: '', autorizacao: '' };
+  var estado = { origem: null, pedido: 0, inicial: '', autorizacao: '', protocolo: '' };
 
   var ICONES = {
     entregue: '<path d="M20 6 9 17l-5-5"/>',
@@ -66,6 +66,7 @@
     $('historicoCodigo').value = codigo;
     estado.inicial = codigo;
     estado.autorizacao = String(dados.autorizacao || '').trim();
+    estado.protocolo = protocolo; // fonte Intelipost: o servidor consulta Protocolo + "RE" também para os Correios
     $('historicoFundo').hidden = false;
     document.body.style.overflow = 'hidden';
     document.querySelector('[data-fechar-historico]').focus();
@@ -97,7 +98,8 @@
     google.script.run
       .withSuccessHandler(function (r) { if (pedido === estado.pedido) receber(r); })
       .withFailureHandler(function (e) { if (pedido === estado.pedido) { pronto(); mostrarErro(e && e.message ? e.message : String(e)); } })
-      .historicoTracking({ codigo: codigo, autorizacao: codigo === estado.inicial ? estado.autorizacao : '' });
+      .historicoTracking({ codigo: codigo, autorizacao: codigo === estado.inicial ? estado.autorizacao : '',
+        protocolo: codigo === estado.inicial ? estado.protocolo : '' });
   }
 
   function pronto() {
@@ -119,7 +121,7 @@
 
     var fonte = normalizar(r.fonte);
     $('historicoRotuloCodigo').textContent = fonte.indexOf('reversa') >= 0 ? 'Autorização de postagem'
-      : fonte.indexOf('intelipost') >= 0 ? 'Pedido Jadlog' : 'Código de rastreio';
+      : fonte.indexOf('jadlog') >= 0 ? 'Pedido Jadlog' : fonte.indexOf('intelipost') >= 0 ? 'Pedido na Intelipost' : 'Código de rastreio';
     $('historicoCodigoTexto').textContent = r.codigo;
     $('historicoFonte').textContent = 'Fonte: ' + r.fonte;
     var classe = window.classeStatus(r.status);

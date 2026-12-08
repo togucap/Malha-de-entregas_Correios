@@ -17,18 +17,42 @@
  */
 const SEGMENTOS_TRACKING = {
   out: { id: 'out', nome: 'OUT', processo: 'tracking', cursor: 'REVERSA_PROXIMA_LINHA', cursorAba: 'REVERSA_ABA', reprocessar: 'REVERSA_REPROCESSAR',
-    falhas: 'REVERSA_FALHAS', motivo: 'REVERSA_FALHAS_MOTIVO', sobrecargas: 'REVERSA_SOBRECARGAS', continuacao: 'continuarAtualizacao' },
+    falhas: 'REVERSA_FALHAS', motivo: 'REVERSA_FALHAS_MOTIVO', sobrecargas: 'REVERSA_SOBRECARGAS', fonte: 'REVERSA_FONTE',
+    continuacao: 'continuarAtualizacao' },
   in: { id: 'in', nome: 'IN', processo: 'trackingIn', cursor: 'TRACKING_IN_PROXIMA_LINHA', cursorAba: 'TRACKING_IN_ABA',
     reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', motivo: 'TRACKING_IN_FALHAS_MOTIVO',
-    sobrecargas: 'TRACKING_IN_SOBRECARGAS', continuacao: 'continuarAtualizacaoIn' }
+    sobrecargas: 'TRACKING_IN_SOBRECARGAS', fonte: 'TRACKING_IN_FONTE', continuacao: 'continuarAtualizacaoIn' }
 };
 function segmentoTracking_(id) { return SEGMENTOS_TRACKING[id] || SEGMENTOS_TRACKING.out; }
 
+/**
+ * Fonte do tracking das linhas dos Correios (dez/2026, pedido do usuário):
+ * - 'intelipost': proxy da Intelipost com Protocolo + "RE" (como o Jadlog). Sem Logística Reversa (a autorização não
+ *   vira "Código convertido") e sem previsão de entrega; status, data e cidade vêm do último evento dos Correios que a
+ *   Intelipost repassa. Pedido que a Intelipost não tem fica como está.
+ * - 'correios': API dos Correios (Logística Reversa + Rastro), o fluxo original.
+ * Padrão em CONFIG.PLANILHA.FONTE_CORREIOS (cadeia, acionadores, painel, menu "Atualizar status"); o submenu
+ * "Tracking por fonte" escolhe na hora. A fonte fica guardada no ciclo (continuações seguem com ela).
+ */
+const FONTES_TRACKING = {
+  intelipost: { id: 'intelipost', nome: 'Intelipost (Protocolo + RE)', sujeito: 'O proxy da Intelipost' },
+  correios: { id: 'correios', nome: 'API dos Correios (Logística Reversa + Rastro)', sujeito: 'A API Rastro' }
+};
+function fonteTracking_(id) {
+  return FONTES_TRACKING[id] || FONTES_TRACKING[CONFIG.PLANILHA.FONTE_CORREIOS] || FONTES_TRACKING.intelipost;
+}
+
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('Correios')
+  const ui = SpreadsheetApp.getUi();
+  ui.createMenu('Correios')
     .addItem('Atualizar status (autorizações e rastreio)', 'menuAtualizarAutorizacoes')
     .addItem('Reprocessar todas (inclusive finalizadas)', 'menuReprocessarAutorizacoes')
     .addItem('Atualizar status do IN (pedidos sem parceiro)', 'menuAtualizarIn')
+    .addSubMenu(ui.createMenu('Tracking por fonte')
+      .addItem('OUT via Intelipost (Protocolo + RE)', 'menuAtualizarIntelipost')
+      .addItem('OUT via API dos Correios (Reversa + Rastro)', 'menuAtualizarApiCorreios')
+      .addItem('IN via Intelipost (Protocolo + RE)', 'menuAtualizarInIntelipost')
+      .addItem('IN via API dos Correios (Reversa + Rastro)', 'menuAtualizarInApiCorreios'))
     .addItem('Cancelar continuação automática', 'menuCancelarContinuacao')
     .addSeparator()
     .addItem('Importar protocolos e atualizar tudo (Anymarket → tracking → OS/MSPC → JSON)', 'menuImportarProtocolos')
@@ -48,22 +72,20 @@ function onOpen() {
 
 function menuAtualizarAutorizacoes() { executarPeloMenu_(false); }
 function menuReprocessarAutorizacoes() { executarPeloMenu_(true); }
-function menuAtualizarIn() {
-  const ss = SpreadsheetApp.getActive();
-  ss.toast('Consultando o tracking do IN (pedidos sem parceiro). Se o tempo limite for atingido, continua sozinho.', 'Correios', 10);
-  try {
-    ss.toast(atualizarTrackingIn('menu'), 'Correios', 30);
-  } catch (e) {
-    ss.toast(String(e && e.message ? e.message : e), 'Correios – erro', 60);
-  }
-}
+function menuAtualizarIn() { executarPeloMenu_(false, null, 'in'); }
+// submenu "Tracking por fonte" (dez/2026): fonte escolhida na hora, sem mudar CONFIG.PLANILHA.FONTE_CORREIOS
+function menuAtualizarIntelipost() { executarPeloMenu_(false, 'intelipost'); }
+function menuAtualizarApiCorreios() { executarPeloMenu_(false, 'correios'); }
+function menuAtualizarInIntelipost() { executarPeloMenu_(false, 'intelipost', 'in'); }
+function menuAtualizarInApiCorreios() { executarPeloMenu_(false, 'correios', 'in'); }
 
 // Avisos por toast (canto da planilha): não bloqueiam a execução nem pedem clique
-function executarPeloMenu_(reprocessar) {
+function executarPeloMenu_(reprocessar, fonte, segmento) {
   const ss = SpreadsheetApp.getActive();
-  ss.toast('Consultando autorizações e rastreios. Se o tempo limite for atingido, a atualização continua sozinha.', 'Correios', 10);
+  ss.toast((segmento === 'in' ? 'Consultando o tracking do IN (pedidos sem parceiro)' : 'Consultando autorizações e rastreios') +
+    ' via ' + fonteTracking_(fonte).nome + '. Se o tempo limite for atingido, a atualização continua sozinha.', 'Correios', 10);
   try {
-    ss.toast(atualizarAutorizacoes(reprocessar), 'Correios', 30);
+    ss.toast(executarComLock_(reprocessar === true, false, 'menu', segmento, fonte), 'Correios', 30);
   } catch (e) {
     ss.toast(String(e && e.message ? e.message : e), 'Correios – erro', 60);
   }
@@ -140,12 +162,13 @@ function continuarSegmento_(seg, e) {
   }
 }
 
-// origem (painel de execuções): 'menu' | 'gatilho' | 'cadeia' | 'painel'; segmento: 'out' (padrão) | 'in'
-function executarComLock_(reprocessar, automatico, origem, segmento) {
+// origem (painel de execuções): 'menu' | 'gatilho' | 'cadeia' | 'painel'; segmento: 'out' (padrão) | 'in';
+// fonte: 'intelipost' | 'correios' (sem ela, CONFIG.PLANILHA.FONTE_CORREIOS)
+function executarComLock_(reprocessar, automatico, origem, segmento, fonte) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
-    return atualizar_(reprocessar, automatico, origem, segmento);
+    return atualizar_(reprocessar, automatico, origem, segmento, fonte);
   } catch (e) {
     gravarStatus_(segmentoTracking_(segmento).processo, { estado: 'erro', execucaoFim: Date.now(), proxima: null, mensagem: mensagemErro_(e) });
     throw e;
@@ -154,13 +177,21 @@ function executarComLock_(reprocessar, automatico, origem, segmento) {
   }
 }
 
-function atualizar_(reprocessar, automatico, origem, segmento) {
+function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
   const inicio = Date.now();
   const cfg = CONFIG.PLANILHA;
   const seg = segmentoTracking_(segmento);
   const ehIn = seg.id === 'in';
   const props = PropertiesService.getScriptProperties();
-  credenciais_(); // falha antes de qualquer consulta se faltar configuração
+  // continuação segue com a fonte do ciclo; execução nova usa a escolhida (submenu) ou a padrão
+  const fonte = fonteTracking_(automatico ? props.getProperty(seg.fonte) : fonteEscolhida);
+  const viaIntelipost = fonte.id === 'intelipost';
+  if (viaIntelipost && !intelipostConfigurado_()) {
+    throw new Error('Fonte Intelipost: cadastre ' + PROP_INTELIPOST_URL + ' nas Propriedades do script ou use menu Correios › ' +
+      'Tracking por fonte › "via API dos Correios".');
+  }
+  if (!viaIntelipost) credenciais_(); // falha antes de qualquer consulta se faltar configuração
+  props.setProperty(seg.fonte, fonte.id);
 
   // Execuções automáticas seguidas sem gravar nenhum lote (erro ou "Tempo máximo de execução
   // excedido") param o ciclo; o cursor fica para a próxima execução pelo menu.
@@ -210,8 +241,12 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     cidades: aba.getRange(cab + 1, colCidade, total, 1).getValues(),
     previsoes: aba.getRange(cab + 1, colPrevisao, total, 1).getValues(),
     protocolos: lerColunaOpcional_(aba, cfg.COL_PROTOCOLO, total),
-    fuso: aba.getParent().getSpreadsheetTimeZone()
+    fuso: aba.getParent().getSpreadsheetTimeZone(),
+    fonte: fonte.id
   };
+  if (viaIntelipost && !dados.protocolos) {
+    throw new Error('Fonte Intelipost: coluna "' + cfg.COL_PROTOCOLO + '" não encontrada na aba "' + aba.getName() + '" (a consulta usa Protocolo + "RE").');
+  }
   // OUT: só linhas com Parceiro_Nome (cfg.SOMENTE_PARCEIROS); IN: só as sem parceiro (sem a coluna, tudo é IN)
   const parceiros = ehIn || cfg.SOMENTE_PARCEIROS ? lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total) : null;
   let foraSegmento = 0;
@@ -224,15 +259,21 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
   const primeiro = cursorDaAba ? Math.max(0, Number(props.getProperty(seg.cursor) || 0) - (cab + 1)) : 0;
   props.setProperty(seg.cursorAba, aba.getName());
   const comJadlog = intelipostConfigurado_() && !!dados.protocolos;
+  let semProtocolo = 0; // fonte Intelipost: linhas dos Correios sem Protocolo (não dá para montar Protocolo + RE)
   // finalizados manualmente no painel (gs/EstadoManual) saem do tracking, também no "Reprocessar todas"
   const manuais = dados.protocolos ? protocolosFinalizadosManualmente_() : {};
   const pendentes = [];
   for (let i = primeiro; i < total; i++) {
     if (dados.protocolos && manuais[chavePainel_(dados.protocolos[i][0], dados.fuso)]) continue;
     const tipo = classificarCodigo_(codigos[i][0]);
-    const consultavel = tipo === TIPO_CODIGO.AUTORIZACAO || tipo === TIPO_CODIGO.RASTREIO ||
-      (tipo === TIPO_CODIGO.JADLOG && comJadlog && !!codigoIntelipost_(dados.protocolos[i][0]));
-    if (!consultavel) continue;
+    const correios = tipo === TIPO_CODIGO.AUTORIZACAO || tipo === TIPO_CODIGO.RASTREIO;
+    const comProtocolo = comJadlog && !!codigoIntelipost_(dados.protocolos[i][0]);
+    const consultavel = viaIntelipost ? (correios || tipo === TIPO_CODIGO.JADLOG) && comProtocolo
+      : correios || (tipo === TIPO_CODIGO.JADLOG && comProtocolo);
+    if (!consultavel) {
+      if (viaIntelipost && correios && !comProtocolo && (reprocessar || !statusFinalizado_(status[i][0]))) semProtocolo++;
+      continue;
+    }
     if (!reprocessar && statusFinalizado_(status[i][0])) continue;
     if (parceiros && !String(parceiros[i][0] == null ? '' : parceiros[i][0]).trim() !== ehIn) { foraSegmento++; continue; }
     pendentes.push(i);
@@ -243,7 +284,11 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     : !cfg.SOMENTE_PARCEIROS ? ''
     : parceiros ? ' Só pedidos OUT (' + cfg.COL_PARCEIRO + ' preenchido): ' + foraSegmento + ' linha(s) sem parceiro fora do tracking.'
       : ' Coluna "' + cfg.COL_PARCEIRO + '" não encontrada: consultando a base inteira.';
-  const interrompida = statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem, notaParceiros, seg.processo);
+  const notaFonte = ' Fonte: ' + fonte.nome + '.' + (viaIntelipost
+    ? ' Sem conversão das autorizações em código de rastreio nem previsão de entrega por essa fonte.' +
+      (semProtocolo ? ' ' + semProtocolo + ' linha(s) dos Correios sem ' + cfg.COL_PROTOCOLO + ' fora da consulta.' : '')
+    : '');
+  const interrompida = statusTrackingInicio_(primeiro === 0, pendentes.length, reprocessar, origem, notaParceiros + notaFonte, seg.processo);
 
   // Rede de segurança: se o Apps Script encerrar esta execução à força, este gatilho
   // retoma do último lote gravado. É substituído no fim normal da execução.
@@ -281,10 +326,10 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
 
       somarContagem_(rastro, r);
       somarContagem_(intelipost, r.intelipost);
-      // Rastro recusou todo o lote com erro temporário (ex.: 429/504): para aqui e tenta este lote
+      // a fonte recusou todo o lote (Rastro: 429/504…; Intelipost: erro do proxy): para aqui e tenta este lote
       // de novo mais tarde, em vez de continuar disparando requisições que vão falhar
-      if (r.temporarias && r.temporarias === r.ok + r.falhas) {
-        sobrecarga = Object.keys(r.erros)[0];
+      if (r.sobrecarga) {
+        sobrecarga = r.sobrecarga;
         retryAfterMs = r.retryAfterMs || 0;
         break;
       }
@@ -301,8 +346,9 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
   }
 
-  let msg = (ehIn ? 'Tracking IN: ' : '') + feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros +
+  let msg = (ehIn ? 'Tracking IN: ' : '') + feitas + ' linha(s) atualizada(s) na aba "' + aba.getName() + '".' + notaParceiros + notaFonte +
     resumoConsultas_('Rastro', rastro) + resumoConsultas_('Intelipost', intelipost) +
+    (intelipost.semCorreios ? ' Intelipost sem evento dos Correios (ainda não postado; status anterior mantido): ' + intelipost.semCorreios + '.' : '') +
     (comJadlog ? '' : ' Jadlog não consultado (' + (dados.protocolos ? PROP_INTELIPOST_URL + ' não configurada' : 'coluna "' + cfg.COL_PROTOCOLO + '" não encontrada') + ').') +
     (interrompida ? ' ' + interrompida : '');
   console.log(msg);
@@ -342,15 +388,16 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     // Rastro recusou tudo (limite de requisições do contrato, 429, ou instabilidade): espera crescente, sem contar
     // para MAX_FALHAS (dez/2026: 3 tentativas a cada 5 min paravam a cadeia enquanto o limite ainda valia)
     const seguidas = feitas ? 1 : sobrecargas + 1;
-    console.warn('Rastro recusou as consultas na linha ' + linha + ' (' + seguidas + 'ª seguida): ' + sobrecarga);
+    console.warn(fonte.sujeito + ' recusou as consultas na linha ' + linha + ' (' + seguidas + 'ª seguida): ' + sobrecarga);
     const maxSobrecargas = cfg.MAX_SOBRECARGAS || cfg.MAX_FALHAS;
     const rotulo = sobrecarga + (retryAfterMs ? ', a API pediu para esperar ' + (retryAfterMs < 60000 ? Math.round(retryAfterMs / 1000) + ' s' : duracaoTexto_(retryAfterMs)) : '');
     if (seguidas > maxSobrecargas) {
       encerrarSobrecarga_(seg, props);
       props.setProperty(seg.falhas, String(falhas)); // a execução terminou normalmente: não conta como queda
-      msg += ' A API Rastro recusou as consultas em ' + (seguidas - 1) + ' tentativa(s) automática(s) seguida(s) (' + rotulo +
-        '): continuação automática interrompida. O limite de requisições do contrato dos Correios ainda não liberou; ' +
-        'execute pelo menu mais tarde para retomar da linha ' + linha + '.';
+      msg += ' ' + fonte.sujeito + ' recusou as consultas em ' + (seguidas - 1) + ' tentativa(s) automática(s) seguida(s) (' + rotulo +
+        '): continuação automática interrompida. ' + (viaIntelipost ? 'O proxy continua indisponível' :
+        'O limite de requisições do contrato dos Correios ainda não liberou') +
+        '; execute pelo menu mais tarde para retomar da linha ' + linha + '.';
       statusTrackingFim_('erro', msg, feitas, restantes, null);
       return msg;
     }
@@ -358,8 +405,8 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     agendarContinuacao_(reprocessar, esperaMs, seg);
     props.setProperty(seg.sobrecargas, String(seguidas));
     if (!feitas) props.setProperty(seg.falhas, String(falhas)); // recusa do Rastro não é queda da execução
-    props.setProperty(seg.motivo, 'a API Rastro recusou as consultas na linha ' + linha + ' (' + rotulo + ')');
-    msg += ' A API Rastro recusou as consultas (' + rotulo + '; ' + seguidas + 'ª vez seguida de até ' + maxSobrecargas +
+    props.setProperty(seg.motivo, fonte.sujeito.charAt(0).toLowerCase() + fonte.sujeito.slice(1) + ' recusou as consultas na linha ' + linha + ' (' + rotulo + ')');
+    msg += ' ' + fonte.sujeito + ' recusou as consultas (' + rotulo + '; ' + seguidas + 'ª vez seguida de até ' + maxSobrecargas +
       '); nova tentativa automática em ~' + duracaoTexto_(esperaMs) + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
     if (feitas) regerarPainelNoTracking_(inicio, seg.id);
@@ -435,7 +482,7 @@ function removerGatilhos_(funcao, uid) {
 function encerrarCiclo_(seg) {
   const s = seg || SEGMENTOS_TRACKING.out;
   const props = PropertiesService.getScriptProperties();
-  [s.cursor, s.cursorAba, s.reprocessar, s.falhas, s.motivo, s.sobrecargas].forEach(function (k) { props.deleteProperty(k); });
+  [s.cursor, s.cursorAba, s.reprocessar, s.falhas, s.motivo, s.sobrecargas, s.fonte].forEach(function (k) { props.deleteProperty(k); });
   removerContinuacao_(null, s);
 }
 
@@ -474,12 +521,18 @@ function apagarCursoresTracking_() {
  *    do rastro é o veredito do "Status tracking" (resumido, ver Status.gs), da "Data Ocorrencia"
  *    e da "cidade ultima interação".
  *    Se o rastro falhar, valem o status e a data da reversa.
- * 3) Intelipost para as linhas Jadlog (ver processarJadlog_).
+ * 3) Intelipost para as linhas Jadlog (ver processarIntelipost_). Fonte Intelipost: só o passo 3, para todas as linhas.
  * Devolve a contagem do Rastro { ok, falhas, temporarias, erros: { mensagem: quantidade } }
  * com a da Intelipost em `intelipost`.
  */
 function processarLote_(lote, dados) {
   const tipo = function (i) { return classificarCodigo_(dados.codigos[i][0]); };
+
+  // fonte Intelipost (dez/2026): o lote inteiro (Correios e Jadlog) numa chamada ao proxy, com Protocolo + "RE"
+  if (dados.fonte === 'intelipost') {
+    const ip = processarIntelipost_(lote, dados, tipo, true);
+    return { ok: 0, falhas: 0, temporarias: 0, erros: {}, intelipost: ip, sobrecarga: ip.erroGeral || null };
+  }
 
   const paraReversa = lote.filter(function (i) {
     return tipo(i) === TIPO_CODIGO.AUTORIZACAO && !codigosDaCelula_(dados.convertidos[i][0]).length;
@@ -497,7 +550,7 @@ function processarLote_(lote, dados) {
     });
   }
 
-  const contagem = { ok: 0, falhas: 0, temporarias: 0, erros: {}, intelipost: processarJadlog_(lote, dados, tipo) };
+  const contagem = { ok: 0, falhas: 0, temporarias: 0, erros: {}, intelipost: processarIntelipost_(lote, dados, tipo, false) };
 
   const alvos = []; // { i, codigo }
   lote.forEach(function (i) {
@@ -549,6 +602,8 @@ function processarLote_(lote, dados) {
       dados.status[i][0] = 'Erro rastro: ' + erros[i];
     }
   });
+  // Rastro recusou todo o lote com erro temporário (ex.: 429/504): atualizar_ para e tenta mais tarde
+  if (contagem.temporarias && contagem.temporarias === contagem.ok + contagem.falhas) contagem.sobrecarga = Object.keys(contagem.erros)[0];
   return contagem;
 }
 
@@ -560,40 +615,64 @@ function marcarRastreioExpirado_(status) {
 }
 
 /**
- * Linhas Jadlog do lote: uma chamada ao proxy da Intelipost com "Protocolo" + "RE" de cada linha.
- * O último evento define "Status tracking" (estado geral em ESTADOS_INTELIPOST ou o nome do
- * evento resumido), "Data Ocorrencia" e "cidade ultima interação" (cidade do evento mais recente
- * que tiver cidade) e, se o proxy enviar, "Data Prevista Entrega". Erro só é gravado se a linha não
- * tiver status anterior válido.
- * Devolve { ok, falhas, erros }.
+ * Linhas do lote consultadas no proxy da Intelipost, numa chamada, com "Protocolo" + "RE" de cada linha.
+ * - Jadlog (sempre): o último evento define "Status tracking" (estado geral em ESTADOS_INTELIPOST ou o nome do evento
+ *   resumido), "Data Ocorrencia", "cidade ultima interação" e, se o proxy enviar, "Data Prevista Entrega". Erro só é
+ *   gravado se a linha não tiver status anterior válido.
+ * - Correios (só com correios = true, fonte Intelipost; dez/2026): status pela descrição do último evento dos Correios
+ *   repassado pela Intelipost (resumida como a do Rastro), com a data e a cidade da unidade dele. Sem evento dos
+ *   Correios (ainda não postado): só preenche status vazio/erro com o estado da Intelipost; senão mantém o anterior.
+ *   Pedido que a Intelipost não tem: a linha fica como está (sem "Erro…").
+ * Devolve { ok, falhas, erros, semCorreios, erroGeral } (erroGeral = o proxy falhou no lote todo).
  */
-function processarJadlog_(lote, dados, tipo) {
-  const contagem = { ok: 0, falhas: 0, erros: {} };
+function processarIntelipost_(lote, dados, tipo, correios) {
+  const contagem = { ok: 0, falhas: 0, erros: {}, semCorreios: 0, erroGeral: null };
   const linhas = dados.protocolos ? lote.filter(function (i) {
-    return tipo(i) === TIPO_CODIGO.JADLOG && codigoIntelipost_(dados.protocolos[i][0]);
+    const t = tipo(i);
+    const daFonte = t === TIPO_CODIGO.JADLOG || (correios && (t === TIPO_CODIGO.AUTORIZACAO || t === TIPO_CODIGO.RASTREIO));
+    return daFonte && codigoIntelipost_(dados.protocolos[i][0]);
   }) : [];
   if (!linhas.length) return contagem;
 
   const codigos = linhas.map(function (i) { return codigoIntelipost_(dados.protocolos[i][0]); });
-  // falha de comunicação com o proxy (ex.: tempo limite) vira erro nas linhas Jadlog do lote, sem derrubar o lote
-  // inteiro: as linhas dos Correios seguem sendo gravadas e a execução avança (dez/2026)
+  // falha de comunicação com o proxy (ex.: tempo limite) vira erro nas linhas do lote, sem derrubar o lote
+  // inteiro: as linhas dos Correios (fonte API dos Correios) seguem sendo gravadas e a execução avança (dez/2026)
   let r;
   try {
     r = interpretarIntelipost_(consultarIntelipostLote_(codigos));
   } catch (e) {
     r = { erro: 'falha de comunicação com o proxy (' + mensagemErro_(e) + ')', pedidos: {} };
   }
+  if (r.erro) contagem.erroGeral = r.erro;
 
   linhas.forEach(function (i, k) {
     const pedido = r.pedidos[codigos[k]];
+    const jadlog = tipo(i) === TIPO_CODIGO.JADLOG;
     const erro = r.erro || (!pedido ? 'pedido não encontrado na Intelipost' : !pedido.ultimo ? 'pedido sem eventos' : '');
     if (erro) {
       contagem.falhas++;
       contagem.erros[erro] = (contagem.erros[erro] || 0) + 1;
+      if (!jadlog) return; // Correios: a linha fica como está (a Intelipost não tem todos os pedidos)
       if (!statusValido_(dados.status[i][0])) dados.status[i][0] = 'Erro intelipost: ' + erro;
       return;
     }
     contagem.ok++;
+    if (!jadlog) {
+      const statusCorreios = statusCorreiosIntelipost_(pedido);
+      if (statusCorreios) {
+        const ev = pedido.ultimoTransportadora;
+        dados.status[i][0] = statusCorreios;
+        if (ev.data) dados.datas[i][0] = ev.data;
+        dados.cidades[i][0] = ev.transportadora.cidade; // cidade da unidade do último evento (como o Rastro)
+      } else {
+        contagem.semCorreios++;
+        if (statusValido_(dados.status[i][0])) return; // ex.: "Aguardando objeto na agência" da reversa continua valendo
+        dados.status[i][0] = statusIntelipost_(pedido);
+        if (pedido.ultimo.data) dados.datas[i][0] = pedido.ultimo.data;
+      }
+      if (pedido.previsao) dados.previsoes[i][0] = pedido.previsao; // só se o proxy enviar a previsão
+      return;
+    }
     dados.status[i][0] = statusIntelipost_(pedido);
     if (pedido.ultimo.data) dados.datas[i][0] = pedido.ultimo.data;
     if (pedido.cidade) dados.cidades[i][0] = pedido.cidade;
@@ -606,6 +685,7 @@ function somarContagem_(total, parcial) {
   total.ok += parcial.ok;
   total.falhas += parcial.falhas;
   Object.keys(parcial.erros).forEach(function (m) { total.erros[m] = (total.erros[m] || 0) + parcial.erros[m]; });
+  if (parcial.semCorreios) total.semCorreios = (total.semCorreios || 0) + parcial.semCorreios;
 }
 
 // " Rastro: 5 ok, 45 sem resposta (HTTP 429: ... ×45)." para o toast e o registro de execuções

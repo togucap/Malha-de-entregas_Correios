@@ -32,6 +32,11 @@ const CONFIG = {
     // Só pedidos OUT (dez/2026, pedido do usuário): o tracking consulta só as linhas com Parceiro_Nome preenchido
     // (cruzamento Anymarket). false = base inteira. Sem a coluna na aba, consulta a base inteira e avisa.
     COL_PARCEIRO: 'Parceiro_Nome',
+    // Fonte do tracking das linhas dos Correios (dez/2026, pedido do usuário): 'intelipost' = proxy da Intelipost com
+    // Protocolo + "RE" (sem converter autorizações nem previsão de entrega); 'correios' = API dos Correios (Reversa +
+    // Rastro). Vale para a cadeia, os acionadores, o painel e o menu "Atualizar status"; o submenu "Tracking por fonte"
+    // escolhe na hora.
+    FONTE_CORREIOS: 'intelipost',
     SOMENTE_PARCEIROS: true,
     LOTE: 10,                         // linhas por lote (gravadas juntas na planilha)
     TEMPO_MAXIMO_MS: 4.5 * 60 * 1000,   // não inicia lote que possa passar disso (limite do Apps Script: 6 min)
