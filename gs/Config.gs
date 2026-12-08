@@ -38,7 +38,11 @@ const CONFIG = {
     LIMITE_EXECUCAO_MS: 5.5 * 60 * 1000, // depois dos lotes: só regera o Painel_JSON se couber antes disso
     ESPERA_CONTINUACAO_MS: 60 * 1000,   // intervalo até a continuação automática
     ESPERA_SEGURANCA_MS: 7 * 60 * 1000, // retomada se a execução for encerrada à força pelo Apps Script
-    ESPERA_SOBRECARGA_MS: 5 * 60 * 1000, // pausa quando o Rastro recusa o lote inteiro (429/5xx)
+    ESPERA_SOBRECARGA_MS: 5 * 60 * 1000, // pausa quando o Rastro recusa o lote inteiro (429/5xx); 1ª espera
+    // dez/2026: recusa seguida (limite de requisições do contrato, HTTP 429) espera cada vez mais: 5, 15, 30, 60, 60… min.
+    // Não conta para MAX_FALHAS; para depois de MAX_SOBRECARGAS execuções seguidas recusadas (~6 h) e avisa.
+    ESPERAS_SOBRECARGA_MS: [5 * 60 * 1000, 15 * 60 * 1000, 30 * 60 * 1000, 60 * 60 * 1000],
+    MAX_SOBRECARGAS: 8,
     MAX_FALHAS: 3                       // execuções automáticas seguidas sem gravar nenhum lote antes de desistir
   },
   HTTP: {

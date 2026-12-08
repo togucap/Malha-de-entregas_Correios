@@ -51,6 +51,6 @@ function buscarRastro_(urls, token) {
     };
   });
   return buscarTodos_(reqs).map(function (resp, i) {
-    return { etapa: 'Rastro', url: urls[i], status: resp.getResponseCode(), body: resp.getContentText() };
+    return { etapa: 'Rastro', url: urls[i], status: resp.getResponseCode(), body: resp.getContentText(), retryAfterMs: retryAfterMs_(resp) };
   });
 }

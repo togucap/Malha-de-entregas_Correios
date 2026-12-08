@@ -17,9 +17,10 @@
  */
 const SEGMENTOS_TRACKING = {
   out: { id: 'out', nome: 'OUT', processo: 'tracking', cursor: 'REVERSA_PROXIMA_LINHA', cursorAba: 'REVERSA_ABA', reprocessar: 'REVERSA_REPROCESSAR',
-    falhas: 'REVERSA_FALHAS', motivo: 'REVERSA_FALHAS_MOTIVO', continuacao: 'continuarAtualizacao' },
+    falhas: 'REVERSA_FALHAS', motivo: 'REVERSA_FALHAS_MOTIVO', sobrecargas: 'REVERSA_SOBRECARGAS', continuacao: 'continuarAtualizacao' },
   in: { id: 'in', nome: 'IN', processo: 'trackingIn', cursor: 'TRACKING_IN_PROXIMA_LINHA', cursorAba: 'TRACKING_IN_ABA',
-    reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', motivo: 'TRACKING_IN_FALHAS_MOTIVO', continuacao: 'continuarAtualizacaoIn' }
+    reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', motivo: 'TRACKING_IN_FALHAS_MOTIVO',
+    sobrecargas: 'TRACKING_IN_SOBRECARGAS', continuacao: 'continuarAtualizacaoIn' }
 };
 function segmentoTracking_(id) { return SEGMENTOS_TRACKING[id] || SEGMENTOS_TRACKING.out; }
 
@@ -164,6 +165,9 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
   // Execuções automáticas seguidas sem gravar nenhum lote (erro ou "Tempo máximo de execução
   // excedido") param o ciclo; o cursor fica para a próxima execução pelo menu.
   const falhas = automatico ? Number(props.getProperty(seg.falhas) || 0) : 0;
+  // execuções seguidas em que o Rastro recusou tudo (429…): contadas à parte, com espera crescente (dez/2026)
+  const sobrecargas = automatico ? Number(props.getProperty(seg.sobrecargas) || 0) : 0;
+  if (!automatico) props.deleteProperty(seg.sobrecargas);
   if (falhas >= cfg.MAX_FALHAS) {
     removerContinuacao_(null, seg);
     props.deleteProperty(seg.falhas);
@@ -254,6 +258,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
   let maiorLote = 0;  // duração do lote mais demorado, usada para prever o próximo
   let erro = null;
   let sobrecarga = null; // mensagem quando o Rastro recusa o lote inteiro (limite/instabilidade)
+  let retryAfterMs = 0;  // maior Retry-After pedido pelo Rastro no lote recusado
   const rastro = { ok: 0, falhas: 0, erros: {} };
   const intelipost = { ok: 0, falhas: 0, erros: {} };
   for (let p = 0; p < pendentes.length; p += cfg.LOTE) {
@@ -280,6 +285,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
       // de novo mais tarde, em vez de continuar disparando requisições que vão falhar
       if (r.temporarias && r.temporarias === r.ok + r.falhas) {
         sobrecarga = Object.keys(r.erros)[0];
+        retryAfterMs = r.retryAfterMs || 0;
         break;
       }
     } catch (e) {
@@ -291,7 +297,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     feitas += lote.length;
     proxima = p + cfg.LOTE < pendentes.length ? pendentes[p + cfg.LOTE] : null;
     if (proxima !== null) props.setProperty(seg.cursor, String(cab + 1 + proxima));
-    if (feitas === lote.length) { props.setProperty(seg.falhas, '0'); props.deleteProperty(seg.motivo); }
+    if (feitas === lote.length) { props.setProperty(seg.falhas, '0'); props.deleteProperty(seg.motivo); props.deleteProperty(seg.sobrecargas); }
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
   }
 
@@ -330,21 +336,39 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
 
   const linha = cab + 1 + proxima;
   props.setProperty(seg.cursor, String(linha));
-  const esperaMs = sobrecarga ? cfg.ESPERA_SOBRECARGA_MS : cfg.ESPERA_CONTINUACAO_MS;
-  agendarContinuacao_(reprocessar, esperaMs, seg);
-  const espera = Math.round(esperaMs / 60000) + ' min';
-
   const restantes = pendentes.length - feitas;
 
   if (sobrecarga) {
-    console.warn('Rastro indisponível na linha ' + linha + ': ' + sobrecarga);
-    if (!feitas) props.setProperty(seg.motivo, 'a API Rastro recusou as consultas na linha ' + linha + ' (' + sobrecarga + ')');
-    msg += ' A API Rastro recusou as consultas (' + sobrecarga + '); nova tentativa automática em ~' +
-      espera + ' a partir da linha ' + linha + '.';
+    // Rastro recusou tudo (limite de requisições do contrato, 429, ou instabilidade): espera crescente, sem contar
+    // para MAX_FALHAS (dez/2026: 3 tentativas a cada 5 min paravam a cadeia enquanto o limite ainda valia)
+    const seguidas = feitas ? 1 : sobrecargas + 1;
+    console.warn('Rastro recusou as consultas na linha ' + linha + ' (' + seguidas + 'ª seguida): ' + sobrecarga);
+    const maxSobrecargas = cfg.MAX_SOBRECARGAS || cfg.MAX_FALHAS;
+    const rotulo = sobrecarga + (retryAfterMs ? ', a API pediu para esperar ' + (retryAfterMs < 60000 ? Math.round(retryAfterMs / 1000) + ' s' : duracaoTexto_(retryAfterMs)) : '');
+    if (seguidas > maxSobrecargas) {
+      encerrarSobrecarga_(seg, props);
+      props.setProperty(seg.falhas, String(falhas)); // a execução terminou normalmente: não conta como queda
+      msg += ' A API Rastro recusou as consultas em ' + (seguidas - 1) + ' tentativa(s) automática(s) seguida(s) (' + rotulo +
+        '): continuação automática interrompida. O limite de requisições do contrato dos Correios ainda não liberou; ' +
+        'execute pelo menu mais tarde para retomar da linha ' + linha + '.';
+      statusTrackingFim_('erro', msg, feitas, restantes, null);
+      return msg;
+    }
+    const esperaMs = Math.max(esperaSobrecarga_(cfg, seguidas), Math.min(retryAfterMs, 2 * 60 * 60 * 1000));
+    agendarContinuacao_(reprocessar, esperaMs, seg);
+    props.setProperty(seg.sobrecargas, String(seguidas));
+    if (!feitas) props.setProperty(seg.falhas, String(falhas)); // recusa do Rastro não é queda da execução
+    props.setProperty(seg.motivo, 'a API Rastro recusou as consultas na linha ' + linha + ' (' + rotulo + ')');
+    msg += ' A API Rastro recusou as consultas (' + rotulo + '; ' + seguidas + 'ª vez seguida de até ' + maxSobrecargas +
+      '); nova tentativa automática em ~' + duracaoTexto_(esperaMs) + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
     if (feitas) regerarPainelNoTracking_(inicio, seg.id);
     return msg;
   }
+
+  const esperaMs = cfg.ESPERA_CONTINUACAO_MS;
+  agendarContinuacao_(reprocessar, esperaMs, seg);
+  const espera = duracaoTexto_(esperaMs);
 
   if (erro) {
     const texto = erro && erro.message ? erro.message : erro;
@@ -411,8 +435,27 @@ function removerGatilhos_(funcao, uid) {
 function encerrarCiclo_(seg) {
   const s = seg || SEGMENTOS_TRACKING.out;
   const props = PropertiesService.getScriptProperties();
-  [s.cursor, s.cursorAba, s.reprocessar, s.falhas, s.motivo].forEach(function (k) { props.deleteProperty(k); });
+  [s.cursor, s.cursorAba, s.reprocessar, s.falhas, s.motivo, s.sobrecargas].forEach(function (k) { props.deleteProperty(k); });
   removerContinuacao_(null, s);
+}
+
+// Para a continuação depois de MAX_SOBRECARGAS recusas seguidas do Rastro; o cursor fica para o menu
+function encerrarSobrecarga_(seg, props) {
+  removerContinuacao_(null, seg);
+  [seg.sobrecargas, seg.motivo].forEach(function (k) { props.deleteProperty(k); });
+}
+
+// Espera da n-ésima recusa seguida do Rastro: 5, 15, 30, 60, 60… min (cfg.ESPERAS_SOBRECARGA_MS)
+function esperaSobrecarga_(cfg, n) {
+  const lista = cfg.ESPERAS_SOBRECARGA_MS && cfg.ESPERAS_SOBRECARGA_MS.length ? cfg.ESPERAS_SOBRECARGA_MS : [cfg.ESPERA_SOBRECARGA_MS];
+  return lista[Math.min(n, lista.length) - 1];
+}
+
+// 60000 -> "1 min"; 3600000 -> "1 h"; 5400000 -> "1 h 30 min"
+function duracaoTexto_(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 60) return min + ' min';
+  return Math.floor(min / 60) + ' h' + (min % 60 ? ' ' + (min % 60) + ' min' : '');
 }
 
 // Linhas da base mudaram de posição (importação): os cursores dos dois segmentos deixam de valer
@@ -476,6 +519,7 @@ function processarLote_(lote, dados) {
       if (/SRO-012/.test(r.erro)) expirados[i] = true;
       contagem.falhas++;
       if (HTTP_TEMPORARIOS.indexOf(resp.status) >= 0) contagem.temporarias++;
+      if (resp.retryAfterMs > (contagem.retryAfterMs || 0)) contagem.retryAfterMs = resp.retryAfterMs;
       contagem.erros[r.erro] = (contagem.erros[r.erro] || 0) + 1;
       return;
     }
