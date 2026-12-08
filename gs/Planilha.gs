@@ -17,9 +17,9 @@
  */
 const SEGMENTOS_TRACKING = {
   out: { id: 'out', nome: 'OUT', processo: 'tracking', cursor: 'REVERSA_PROXIMA_LINHA', cursorAba: 'REVERSA_ABA', reprocessar: 'REVERSA_REPROCESSAR',
-    falhas: 'REVERSA_FALHAS', continuacao: 'continuarAtualizacao' },
+    falhas: 'REVERSA_FALHAS', motivo: 'REVERSA_FALHAS_MOTIVO', continuacao: 'continuarAtualizacao' },
   in: { id: 'in', nome: 'IN', processo: 'trackingIn', cursor: 'TRACKING_IN_PROXIMA_LINHA', cursorAba: 'TRACKING_IN_ABA',
-    reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', continuacao: 'continuarAtualizacaoIn' }
+    reprocessar: 'TRACKING_IN_REPROCESSAR', falhas: 'TRACKING_IN_FALHAS', motivo: 'TRACKING_IN_FALHAS_MOTIVO', continuacao: 'continuarAtualizacaoIn' }
 };
 function segmentoTracking_(id) { return SEGMENTOS_TRACKING[id] || SEGMENTOS_TRACKING.out; }
 
@@ -168,8 +168,11 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     removerContinuacao_(null, seg);
     props.deleteProperty(seg.falhas);
     const cursor = props.getProperty(seg.cursor);
+    // motivo da última tentativa (dez/2026: antes a mensagem final não dizia por que as execuções falharam)
+    const motivo = props.getProperty(seg.motivo);
+    props.deleteProperty(seg.motivo);
     throw new Error('Continuação automática interrompida após ' + falhas +
-      ' execução(ões) seguida(s) sem avanço. Execute pelo menu para ' +
+      ' execução(ões) seguida(s) sem avanço' + (motivo ? '. Última tentativa: ' + motivo : '') + '. Execute pelo menu para ' +
       (cursor ? 'retomar da linha ' + cursor : 'recomeçar') + '.');
   }
 
@@ -241,6 +244,9 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
   // Rede de segurança: se o Apps Script encerrar esta execução à força, este gatilho
   // retoma do último lote gravado. É substituído no fim normal da execução.
   props.setProperty(seg.falhas, String(falhas + 1)); // volta a 0 quando um lote é gravado
+  // motivo padrão (vale se esta execução for encerrada à força antes de gravar um lote); trocado abaixo pelo erro
+  props.setProperty(seg.motivo, 'a execução foi encerrada pelo Apps Script antes de gravar o primeiro lote (linha ' +
+    (pendentes.length ? cab + 1 + pendentes[0] : '-') + '; tempo máximo de execução)');
   agendarContinuacao_(reprocessar, cfg.ESPERA_SEGURANCA_MS, seg);
 
   let proxima = null; // índice da primeira linha ainda não consultada
@@ -285,7 +291,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
     feitas += lote.length;
     proxima = p + cfg.LOTE < pendentes.length ? pendentes[p + cfg.LOTE] : null;
     if (proxima !== null) props.setProperty(seg.cursor, String(cab + 1 + proxima));
-    if (feitas === lote.length) props.setProperty(seg.falhas, '0');
+    if (feitas === lote.length) { props.setProperty(seg.falhas, '0'); props.deleteProperty(seg.motivo); }
     statusTrackingProgresso_(feitas, pendentes.length - feitas, false);
   }
 
@@ -332,6 +338,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
 
   if (sobrecarga) {
     console.warn('Rastro indisponível na linha ' + linha + ': ' + sobrecarga);
+    if (!feitas) props.setProperty(seg.motivo, 'a API Rastro recusou as consultas na linha ' + linha + ' (' + sobrecarga + ')');
     msg += ' A API Rastro recusou as consultas (' + sobrecarga + '); nova tentativa automática em ~' +
       espera + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
@@ -342,6 +349,7 @@ function atualizar_(reprocessar, automatico, origem, segmento) {
   if (erro) {
     const texto = erro && erro.message ? erro.message : erro;
     console.warn('Falha na linha ' + linha + ': ' + texto);
+    if (!feitas) props.setProperty(seg.motivo, 'falha de comunicação na linha ' + linha + ' (' + String(texto).slice(0, 300) + ')');
     msg += ' Falha de comunicação na linha ' + linha + ' (' + texto + '); nova tentativa automática em ~' + espera + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
     if (feitas) regerarPainelNoTracking_(inicio, seg.id);
@@ -403,7 +411,7 @@ function removerGatilhos_(funcao, uid) {
 function encerrarCiclo_(seg) {
   const s = seg || SEGMENTOS_TRACKING.out;
   const props = PropertiesService.getScriptProperties();
-  [s.cursor, s.cursorAba, s.reprocessar, s.falhas].forEach(function (k) { props.deleteProperty(k); });
+  [s.cursor, s.cursorAba, s.reprocessar, s.falhas, s.motivo].forEach(function (k) { props.deleteProperty(k); });
   removerContinuacao_(null, s);
 }
 
@@ -523,7 +531,14 @@ function processarJadlog_(lote, dados, tipo) {
   if (!linhas.length) return contagem;
 
   const codigos = linhas.map(function (i) { return codigoIntelipost_(dados.protocolos[i][0]); });
-  const r = interpretarIntelipost_(consultarIntelipostLote_(codigos));
+  // falha de comunicação com o proxy (ex.: tempo limite) vira erro nas linhas Jadlog do lote, sem derrubar o lote
+  // inteiro: as linhas dos Correios seguem sendo gravadas e a execução avança (dez/2026)
+  let r;
+  try {
+    r = interpretarIntelipost_(consultarIntelipostLote_(codigos));
+  } catch (e) {
+    r = { erro: 'falha de comunicação com o proxy (' + mensagemErro_(e) + ')', pedidos: {} };
+  }
 
   linhas.forEach(function (i, k) {
     const pedido = r.pedidos[codigos[k]];
