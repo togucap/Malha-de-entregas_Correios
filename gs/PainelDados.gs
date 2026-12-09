@@ -496,7 +496,9 @@ function contextoBasePainel_(aba, segmento) {
   const largura = aba.getLastColumn();
   const cabecalho = largura ? aba.getRange(1, 1, 1, largura).getValues()[0].map(normalizarTexto_) : [];
   const indice = function (nome) { return cabecalho.indexOf(normalizarTexto_(nome)); };
-  const nomes = ehIn ? COLUNAS_ACOMPANHAMENTO_IN : COLUNAS_ACOMPANHAMENTO_OUT;
+  // IN: COLUNAS_PAINEL_IN = as da tela + Assistencia_Tecnica_Nome (lida da coluna Assistencia_Tecnica, em texto)
+  const nomes = ehIn ? COLUNAS_PAINEL_IN : COLUNAS_ACOMPANHAMENTO_OUT;
+  const origem = function (n) { return ehIn && n === COLUNA_ASSISTENCIA_NOME_IN ? 'Assistencia_Tecnica' : n; };
   return {
     segmento: ehIn ? 'in' : 'out',
     nomes: nomes,
@@ -504,7 +506,7 @@ function contextoBasePainel_(aba, segmento) {
     iCodigo: indice(CONFIG.PLANILHA.COL_CODIGO),
     largura: largura,
     total: Math.max(0, aba.getLastRow() - 1),
-    pos: nomes.map(indice),
+    pos: nomes.map(function (n) { return indice(origem(n)); }),
     simNao: nomes.map(function (n) { return SIM_NAO_ACOMPANHAMENTO_OUT.indexOf(n) >= 0; }),
     soData: nomes.map(function (n) { return SO_DATA_ACOMPANHAMENTO_OUT.indexOf(n) >= 0; }),
     fuso: aba.getParent().getSpreadsheetTimeZone(),

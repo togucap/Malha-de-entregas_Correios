@@ -18,7 +18,9 @@
   var INTERVALO = 30000;
   var LOCAL = 'malha-painel-in';
   var VISTAS = ['acompanhamento-in', 'devolucoes'];
-  var CODIGO_DADOS = 4; // = PAINEL_IN.CODIGO (gs/PainelIn): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 5; // = PAINEL_IN.CODIGO (gs/PainelIn): dados com código menor pedem regeneração uma vez
+  var COLUNA_ASSIST_NOME = 'Assistencia_Tecnica_Nome'; // = COLUNA_ASSISTENCIA_NOME_IN (gs/Acompanhamento)
+  var SEM_ASSISTENCIA = 'Sem assistência'; // vista Devoluções: cartão sem nome na Assistencia_Tecnica
   var ENTREGA_PADRAO = { trechos: ['entregue'], exceto: ['nao entregue', 'entregue ao remetente'] };
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, manual: null, conferido: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false, iniciado: false, aberta: false };
@@ -232,7 +234,9 @@
   }
 
   function telaAcompanhamento() {
-    var d = st.dados, cols = d.base.colunas, iStatus = cols.indexOf('Status tracking'), iProt = cols.indexOf('Protocolo');
+    // Assistencia_Tecnica_Nome (só da Devoluções) fica fora da tabela; vem no fim, então as posições não mudam
+    var d = st.dados, cols = d.base.colunas.filter(function (c) { return c !== COLUNA_ASSIST_NOME; });
+    var iStatus = cols.indexOf('Status tracking'), iProt = cols.indexOf('Protocolo');
     var linhas = Array.from(st.base.values());
     var manuais = linhas.map(function (l) { return iProt >= 0 ? manualDe(l[iProt]) : null; });
     return {
@@ -279,7 +283,9 @@
       var l = { protocolo: v(r, 'Protocolo'), pedido: v(r, 'Pedido'), autorizacao: v(r, 'Autorização Postagem'),
         convertido: v(r, 'Código convertido'), status: v(r, 'Status tracking'), dataOcorrencia: v(r, 'Data Ocorrencia'),
         cidade: v(r, 'cidade ultima interação'), previsao: v(r, 'Data Prevista Entrega'), transporte: v(r, 'Transporte'),
-        entradaLista: v(r, 'Entrada_Lista'), assistencia: v(r, 'Assistencia_Tecnica') };
+        entradaLista: v(r, 'Entrada_Lista'), assistencia: v(r, 'Assistencia_Tecnica'),
+        // nome da assistência (dados do IN antigos, sem a coluna: '' e a tela mostra o Sim/Não)
+        assistenciaNome: ib[COLUNA_ASSIST_NOME] == null ? null : v(r, COLUNA_ASSIST_NOME).trim() };
       var manual = manualDe(l.protocolo);
       var coluna = cfg ? colunaDevolucao(l, manual, regras) : '';
       if (coluna && !existe[coluna]) coluna = ''; // regras de uma versão sem a coluna (ex.: Devolucoes antigo, sem Finalizados)
@@ -288,7 +294,10 @@
         return;
       }
       var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedido || l.protocolo, pedido: l.pedido, status: l.status,
-        manual: manual, duplicidade: duplicidadeDe(l.protocolo), assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista,
+        manual: manual, duplicidade: duplicidadeDe(l.protocolo),
+        // nome da assistência no cartão e no filtro (vazio = "Sem assistência"); sem a coluna no JSON, o Sim/Não
+        assistencia: l.assistenciaNome == null ? (l.assistencia || 'Não') : (l.assistenciaNome || SEM_ASSISTENCIA),
+        temAssistencia: l.assistenciaNome == null ? norm(l.assistencia) === 'sim' : !!l.assistenciaNome, entradaLista: l.entradaLista,
         protocolo: l.protocolo, autorizacao: l.autorizacao, codigo: l.convertido || l.autorizacao, transporte: l.transporte,
         dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
       if (coluna === 'transporte') cartao.conferido = conferidoDe(l.protocolo);

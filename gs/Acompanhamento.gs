@@ -35,6 +35,11 @@ const COLUNAS_ACOMPANHAMENTO_IN = [
   'Status tracking', 'Data Ocorrencia', 'cidade ultima interação', 'Data Prevista Entrega', 'Transporte', 'Entrada_Lista',
   'Assistencia_Tecnica'
 ];
+// Só no Painel_JSON_IN (vista Devoluções, dez/2026): o nome da assistência (texto da Assistencia_Tecnica; a coluna
+// Assistencia_Tecnica do painel vai como Sim/Não). Fica no fim, depois das colunas da tela Acompanhamento - IN, que
+// não a mostra (js/DadosPainelIn tira da lista).
+const COLUNA_ASSISTENCIA_NOME_IN = 'Assistencia_Tecnica_Nome';
+const COLUNAS_PAINEL_IN = COLUNAS_ACOMPANHAMENTO_IN.concat([COLUNA_ASSISTENCIA_NOME_IN]);
 
 // Valor da planilha -> texto para a tela (google.script.run não transporta Date); soData = sem a hora
 function valorParaTela_(v, fuso, soData) {

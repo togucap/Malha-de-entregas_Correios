@@ -30,9 +30,10 @@ const PAINEL_IN = {
   PEDACO: 45000,
   FORMATO: 1,
   // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções, 3 = coluna Finalizados da Devoluções,
-  // 4 = entregue com assistência técnica em Finalizados (config.devolucoes.finalizaAssistencia)
+  // 4 = entregue com assistência técnica em Finalizados (config.devolucoes.finalizaAssistencia), 5 = nome da assistência
+  // (coluna Assistencia_Tecnica_Nome, só para a Devoluções)
   // (config.devolucoes, seção conferido, entregues sem Lista MSPC mantidos)
-  CODIGO: 4,
+  CODIGO: 5,
   // Vista Devoluções: entregue sem "Sim" na Entrada_Lista fica no JSON até entrar na Lista MSPC. 0 = sem limite;
   // N = só os entregues com Data Ocorrencia dos últimos N dias (usar se o JSON do IN ficar grande demais)
   DIAS_ENTREGUE_SEM_LISTA: 0
@@ -235,12 +236,12 @@ function montarJsonPainelIn_() {
       devolucoes: devolucoes // vista Devoluções (gs/Devolucoes); null se o script faltar
     },
     erroDevolucoes: erroDevolucoes,
-    base: { colunas: COLUNAS_ACOMPANHAMENTO_IN, chave: 'Protocolo', linhas: sec.linhas },
+    base: { colunas: ctx.nomes, chave: 'Protocolo', linhas: sec.linhas },
     manual: manual,
     conferido: conferido,
     duplicidades: sec.duplicidades,
     totais: { finalizadosFora: sec.fora, finalizadosForaPorTransporte: sec.foraPorGrupo, entreguesSemLista: sec.entreguesSemLista,
       finalizadosForaDevolucoes: sec.finalizadosForaDevolucoes },
-    faltando: { base: COLUNAS_ACOMPANHAMENTO_IN.filter(function (c, k) { return ctx.pos[k] < 0 && !ctx.calculada[k]; }) }
+    faltando: { base: COLUNAS_ACOMPANHAMENTO_IN.filter(function (c, k) { return ctx.pos[k] < 0 && !ctx.calculada[k]; }) } // o nome da assistência sai da Assistencia_Tecnica
   };
 }

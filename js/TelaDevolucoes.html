@@ -541,7 +541,7 @@
       '<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span>' +
         (c.dataOcorrencia ? ultimaOcorrencia(c.dataOcorrencia) : '') + '</div>',
       '<div class="kanban-linha kanban-indicadores">' +
-        '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
+        '<span>Assist. técnica <span class="chip ' + (c.temAssistencia ? 'chip-sucesso' : 'chip-neutro') + '" title="' + escapar(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>'
     ];
     var marcas = [];
