@@ -5,6 +5,9 @@
  *   2) na base, remove linhas sem "Autorização Postagem" e protocolos duplicados (fica a primeira ocorrência);
  *   3) acrescenta no fim os protocolos do relatório que ainda não estão na base e têm "Autorização Postagem"
  *      (protocolo que já existe é ignorado; repetido no relatório entra uma vez só), só com as colunas da base.
+ * Valor do protocolo (dez/2026): "Valor Venda" do relatório vai para a coluna "Valor_Protocolo" da base (criada no
+ * fim se faltar, formato R$) nos protocolos novos e também nos que já estavam na base (o relatório é a fonte do valor;
+ * valor vazio no relatório não apaga o da base). Relatório sem a coluna: importa o resto e avisa.
  * Antes de gravar, guarda uma cópia oculta da aba ("<aba>_backup", substitui a anterior).
  * A chave (Protocolo) é comparada como nos cruzamentos (chaveCruzamento_).
  */
@@ -17,7 +20,9 @@ const IMPORTACAO_PROTOCOLOS = {
   obrigatoria: 'Autorização Postagem',        // linha sem esta informação não fica na base
   // colunas copiadas do relatório para a base (o relatório tem mais; as demais são ignoradas)
   colunas: ['Protocolo', 'Pedido', 'Cliente Prime', 'Dt. autorização', 'Dt. postagem',
-    'Autorização Postagem', 'Tipo da Solicitação', 'Tipo abertura']
+    'Autorização Postagem', 'Tipo da Solicitação', 'Tipo abertura'],
+  // colunas do relatório gravadas em coluna de outro nome na base, atualizadas também nos protocolos que já existiam
+  valores: [{ relatorio: 'Valor Venda', base: 'Valor_Protocolo', formato: '"R$" #,##0.00' }]
 };
 
 // Menu: importa e dispara a cadeia (relatórios do Drive -> tracking -> Payload_Tracking), ver Cadeia.gs
@@ -67,6 +72,7 @@ function importar_() {
   const cab = CONFIG.PLANILHA.LINHA_CABECALHO;
   const aba = obterAba_();
   const vazio = function (v) { return v === '' || v == null || String(v).trim() === ''; };
+  const valores = imp.valores || [];
 
   // posição (0-based) de cada coluna importada na base
   const posBase = imp.colunas.map(function (nome) {
@@ -76,27 +82,47 @@ function importar_() {
   });
   const jChave = imp.colunas.indexOf(imp.chave);
   const jObrig = imp.colunas.indexOf(imp.obrigatoria);
+  const n = imp.colunas.length; // os valores (Valor Venda…) vêm depois das colunas da base, como opcionais
 
-  // 1) relatório: candidatos com autorização, uma vez por protocolo
+  // 1) relatório: candidatos com autorização, uma vez por protocolo; valor = o primeiro preenchido do protocolo
   const candidatos = [];
   const noRelatorio = Object.create(null);
+  const valorRel = valores.map(function () { return Object.create(null); });
   let relSemAutorizacao = 0, relRepetidos = 0;
-  const rel = percorrerRelatorio_(imp.pasta, imp.arquivo, imp.aba, imp.colunas, function (v) {
+  const pedidas = imp.colunas.concat(valores.map(function (x) { return { nome: x.relatorio, opcional: true }; }));
+  const rel = percorrerRelatorio_(imp.pasta, imp.arquivo, imp.aba, pedidas, function (v) {
     const chave = chaveCruzamento_(v[jChave]);
     if (!chave) return;
+    valores.forEach(function (x, k) {
+      if (!vazio(v[n + k]) && !(chave in valorRel[k])) valorRel[k][chave] = v[n + k];
+    });
     if (vazio(v[jObrig])) { relSemAutorizacao++; return; }
     if (noRelatorio[chave]) { relRepetidos++; return; }
     noRelatorio[chave] = true;
     candidatos.push({ chave: chave, valores: v });
   });
+  const ausentes = rel.ausentes || [];
+  // colunas de valor: criadas na base só se o relatório trouxer a coluna
+  const posValor = valores.map(function (x) {
+    return ausentes.indexOf(x.relatorio) >= 0 ? -1 : garantirColuna_(aba, x.base, x.formato) - 1;
+  });
 
-  // 2) base: remove linhas sem autorização e protocolos duplicados
+  // 2) base: remove linhas sem autorização e protocolos duplicados; atualiza os valores dos que estão no relatório
   const largura = aba.getLastColumn();
   const totalAntes = Math.max(0, aba.getLastRow() - cab);
   const linhas = totalAntes ? aba.getRange(cab + 1, 1, totalAntes, largura).getValues() : [];
   const naBase = Object.create(null);
   const final = [];
-  let semAutorizacao = 0, duplicados = 0, vazias = 0;
+  let semAutorizacao = 0, duplicados = 0, vazias = 0, valoresAtualizados = 0;
+  const aplicarValores = function (r, chave) {
+    let mudou = false;
+    posValor.forEach(function (pos, k) {
+      if (pos < 0 || !(chave in valorRel[k])) return;
+      const novo = valorRel[k][chave];
+      if (String(r[pos]) !== String(novo)) { r[pos] = novo; mudou = true; }
+    });
+    return mudou;
+  };
   linhas.forEach(function (r) {
     if (vazio(r[posBase[jObrig]])) {
       if (r.every(vazio)) vazias++; else semAutorizacao++;
@@ -104,7 +130,10 @@ function importar_() {
     }
     const chave = chaveCruzamento_(r[posBase[jChave]]);
     if (chave && naBase[chave]) { duplicados++; return; }
-    if (chave) naBase[chave] = true;
+    if (chave) {
+      naBase[chave] = true;
+      if (aplicarValores(r, chave)) valoresAtualizados++;
+    }
     final.push(r);
   });
 
@@ -116,17 +145,23 @@ function importar_() {
     const linha = [];
     for (let k = 0; k < largura; k++) linha.push('');
     posBase.forEach(function (pos, j) { linha[pos] = c.valores[j]; });
+    aplicarValores(linha, c.chave);
     final.push(linha);
     adicionados++;
   });
 
+  const nomesValor = valores.map(function (x) { return x.base; }).join(', ');
   const resumo = rel.nome + ' (' + rel.linhas + ' linhas): ' + adicionados + ' protocolo(s) novo(s) adicionado(s), ' +
     jaExistiam + ' já existiam' +
     (relSemAutorizacao ? ', ' + relSemAutorizacao + ' sem autorização ignorado(s)' : '') +
     (relRepetidos ? ', ' + relRepetidos + ' repetido(s) no relatório' : '') +
     '. Base: ' + duplicados + ' duplicado(s) removido(s), ' + semAutorizacao + ' sem autorização removido(s)' +
-    '. Total na base: ' + final.length + '.';
-  if (!adicionados && !duplicados && !semAutorizacao && !vazias) return resumo + ' Nada a alterar.';
+    (valores.length && posValor.some(function (p) { return p >= 0; })
+      ? ', ' + valoresAtualizados + ' protocolo(s) já existente(s) com ' + nomesValor + ' atualizado(s)' : '') +
+    '. Total na base: ' + final.length + '.' +
+    (ausentes.length ? ' Atenção: coluna(s) ' + ausentes.map(function (c) { return '"' + c + '"'; }).join(', ') +
+      ' não encontrada(s) no relatório; ' + nomesValor + ' não foi atualizado.' : '');
+  if (!adicionados && !duplicados && !semAutorizacao && !vazias && !valoresAtualizados) return resumo + ' Nada a alterar.';
 
   // 4) grava: cópia de segurança, bloco novo por cima e limpa as linhas que sobraram no fim
   fazerBackupAba_(aba);
@@ -134,6 +169,10 @@ function importar_() {
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), faltam);
   if (final.length) aba.getRange(cab + 1, 1, final.length, largura).setValues(final);
   if (totalAntes > final.length) aba.getRange(cab + 1 + final.length, 1, totalAntes - final.length, largura).clearContent();
+  // linhas novas: formato do valor (garantirColuna_ só formata as linhas que já existiam ao criar a coluna)
+  posValor.forEach(function (pos, k) {
+    if (pos >= 0 && valores[k].formato && final.length) aba.getRange(cab + 1, pos + 1, final.length, 1).setNumberFormat(valores[k].formato);
+  });
   regerarPainelDadosSeguro_('importação de protocolos');
   marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
 

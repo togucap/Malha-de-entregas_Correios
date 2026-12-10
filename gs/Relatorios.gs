@@ -17,9 +17,10 @@ const CSV_PARTE_BYTES = 4 * 1024 * 1024;
 /**
  * Percorre as linhas de dados do relatório chamando aoLer(valores) com os valores das `colunas`
  * pedidas (nomes do cabeçalho, sem diferenciar acentos/maiúsculas), na mesma ordem.
- * Lança erro se alguma coluna não existir. nomeAba vazio = primeira aba (não se aplica a CSV).
+ * Lança erro se alguma coluna não existir (exceto as opcionais, { nome, opcional: true }: valor vazio e o nome
+ * em `ausentes`). nomeAba vazio = primeira aba (não se aplica a CSV).
  * CSV: para quando passar do `prazo` (Date.now() em ms) e continua de `retomada` numa próxima chamada.
- * Devolve { nome, linhas, retomada } — `retomada` é null quando o arquivo foi lido até o fim.
+ * Devolve { nome, linhas, retomada, ausentes } — `retomada` é null quando o arquivo foi lido até o fim.
  */
 function percorrerRelatorio_(pastaId, nomeArquivo, nomeAba, colunas, aoLer, prazo, retomada) {
   const arquivo = acharArquivoRelatorio_(pastaId, nomeArquivo);
@@ -28,7 +29,7 @@ function percorrerRelatorio_(pastaId, nomeArquivo, nomeAba, colunas, aoLer, praz
 
   if (tipo === MimeType.CSV || /\.csv$/i.test(nome)) {
     const r = percorrerCsv_(arquivo, colunas, aoLer, prazo, retomada);
-    return { nome: nome, linhas: r.linhas, retomada: r.retomada };
+    return { nome: nome, linhas: r.linhas, retomada: r.retomada, ausentes: r.ausentes || [] };
   }
 
   let valores;
@@ -48,16 +49,24 @@ function percorrerRelatorio_(pastaId, nomeArquivo, nomeAba, colunas, aoLer, praz
   const idx = indicesColunas_(valores[0] || [], colunas, nome);
   for (let r = 1; r < valores.length; r++) {
     const linha = valores[r];
-    aoLer(idx.map(function (i) { return linha[i]; }));
+    aoLer(idx.map(function (i) { return i < 0 ? '' : linha[i]; }));
   }
-  return { nome: nome, linhas: Math.max(0, valores.length - 1), retomada: null };
+  return { nome: nome, linhas: Math.max(0, valores.length - 1), retomada: null, ausentes: colunasAusentes_(colunas, idx) };
+}
+
+// Nomes das colunas opcionais que não estavam no cabeçalho
+function colunasAusentes_(colunas, idx) {
+  return colunas.filter(function (c, k) { return idx[k] < 0; }).map(function (c) { return typeof c === 'string' ? c : c.nome; });
 }
 
 // Posição de cada coluna pedida no cabeçalho; o erro lista as colunas encontradas, para diagnóstico
+// Coluna opcional: { nome, opcional: true } (ausente = posição -1, valor vazio para quem lê)
 function indicesColunas_(cabecalho, colunas, nome) {
   const norm = cabecalho.map(function (c) { return normalizarTexto_(String(c).replace(/^\uFEFF/, '')); });
-  return colunas.map(function (col) {
+  return colunas.map(function (c) {
+    const col = typeof c === 'string' ? c : c.nome;
     const i = norm.indexOf(normalizarTexto_(col));
+    if (i < 0 && typeof c !== 'string' && c.opcional) return -1;
     if (i < 0) {
       throw new Error('coluna "' + col + '" não encontrada em "' + nome + '" (colunas lidas: ' +
         cabecalho.slice(0, 15).join('; ') + (cabecalho.length > 15 ? '; …' : '') + ')');
@@ -99,7 +108,7 @@ function percorrerCsv_(arquivo, colunas, aoLer, prazo, retomada) {
     pendente = null;
     if (!idx) { idx = indicesColunas_(campos, colunas, nome); return; }
     linhas++;
-    aoLer(idx.map(function (i) { return campos[i] === undefined ? '' : campos[i]; }));
+    aoLer(idx.map(function (i) { return i < 0 || campos[i] === undefined ? '' : campos[i]; }));
   };
 
   for (let inicio = primeiroByte; inicio < tamanho; inicio += CSV_PARTE_BYTES) {
@@ -139,7 +148,7 @@ function percorrerCsv_(arquivo, colunas, aoLer, prazo, retomada) {
     if (status === 200) break;
   }
   if (!idx) throw new Error('"' + nome + '" está vazio');
-  return { linhas: linhas, retomada: null };
+  return { linhas: linhas, retomada: null, ausentes: colunasAusentes_(colunas, idx) };
 }
 
 // Separador mais frequente na linha de cabeçalho
