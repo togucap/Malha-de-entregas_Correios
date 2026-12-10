@@ -455,6 +455,8 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
  * ciclo já chegaram aos painéis pelo Registro_Alteracoes (registrarLinhasBaseSeguro_ a cada lote).
  */
 function regerarPainelNoTracking_(inicio, segmento) {
+  // índice do Recebimento (gs/Recebimento): status mudaram (não urgente: a tela regera quando o índice tiver 15 min)
+  if (typeof marcarIndiceRecebimentoPendente_ === 'function') marcarIndiceRecebimentoPendente_(false);
   const ehIn = segmento === 'in';
   if (ehIn && !painelInAtivo_()) return; // ninguém abriu a tela IN ainda: nada a manter
   const dados = ehIn ? PAINEL_IN : PAINEL_DADOS;

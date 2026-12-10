@@ -1,20 +1,30 @@
 <script>
 /*
  * Vista "Recebimento" (caixa IN, dez/2026): o leitor de código de barras "digita" o código no campo e envia Enter
- * (ou Tab). Cada leitura entra numa fila e vai ao servidor uma por vez (painelRecebimentoBipar, gs/Recebimento),
- * então dá para bipar em sequência sem esperar a resposta. O cartão grande mostra a última bipagem: verde
- * (encontrado, com o parceiro e o alerta PRIME), vermelho (não encontrado ou falha) ou neutro (consultando).
- * A tabela mostra as bipagens do dia (aba Recebimento), mais recente primeiro.
+ * (ou Tab).
+ *
+ * v2 (velocidade): a conferência é feita no navegador, num índice das bases (gs/Recebimento: painelRecebimentoIndice;
+ * gzip/base64 aberto com DecompressionStream, guardado no IndexedDB entre aberturas). Achou no índice → resultado na
+ * hora e a gravação na aba Recebimento vai em segundo plano, em lotes (painelRecebimentoRegistrar). Não achou →
+ * "conferindo na base…" e a planilha é consultada pelo caminho antigo (painelRecebimentoBipar, que também grava): pode
+ * ser protocolo importado depois do índice. Sem índice (carregando/erro) tudo vai pelo caminho antigo.
+ * O índice desatualizado (base mudou) é regerado no servidor a pedido da tela; a tela troca de versão sozinha.
  */
 (function () {
   var VISTA = 'recebimento';
   var LOCAL_SOM = 'malha-receb-som';
-  var LIMITE_ESPERA = 60000;  // sem resposta em 60 s: marca falha e segue a fila (resposta atrasada ainda vale)
-  var RELER_MS = 60000;       // relê as bipagens do dia (outras pessoas bipando) com a vista aberta e a fila vazia
+  var LIMITE_ESPERA = 60000;  // conferência na planilha sem resposta em 60 s: falha e segue a fila
+  var LIMITE_GRAVAR = 90000;  // gravação sem resposta em 90 s: tenta de novo
+  var RELER_MS = 60000;       // relê as bipagens do dia (outras pessoas bipando)
+  var CONFERIR_INDICE_MS = 120000; // confere se há índice novo
   var MAX_LINHAS = 1000;
+  var LOTE_GRAVAR = 100;
+  var MIN_CODIGO = 6, MAX_CODIGO = 60;
+  var IDB = { nome: 'malha-recebimento', loja: 'indice', chave: 'atual' };
 
   var estado = { iniciado: false, dia: { texto: '', hoje: true }, servidor: [], locais: [], fila: [], ocupado: false,
-    ultimo: null, filtro: 'todos', seq: 0, carregando: false, timer: null };
+    aGravar: [], gravando: false, falhasGravar: 0, ultimo: null, filtro: 'todos', seq: 0, carregando: false,
+    indice: null, indiceEstado: 'carregando', indiceErro: '', sincronizando: false, regerando: false, regerarPedidoEm: 0 };
   var el = {};
 
   function $(id) { return document.getElementById(id); }
@@ -23,21 +33,29 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function agoraTexto() {
-    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
-    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function textoData(d) {
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
   }
+  function agoraTexto() { return textoData(new Date()); }
   function hoje() { return agoraTexto().slice(0, 10); }
   function hora(dataHora) { return String(dataHora || '').slice(11, 19); }
   function vistaAberta() { var v = document.querySelector('.vista[data-vista="' + VISTA + '"]'); return v && !v.hidden && !document.hidden; }
   function erroTexto(e) { return (e && e.message) ? e.message : String(e || 'erro'); }
+  function milhar(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+
+  // mesma regra do servidor (normalizarCodigoRecebimento_): sem espaços, maiúsculas, só dígitos sem zeros à esquerda
+  function normalizar(v) {
+    var t = String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase();
+    if (/^\d+$/.test(t)) t = t.replace(/^0+(?=\d)/, '');
+    return t;
+  }
 
   /* ---------- Som ---------- */
 
   var audio = null;
-  function somLigado() { return el.som && el.som.checked; }
   function tocar(notas) {
-    if (!somLigado()) return;
+    if (!el.som || !el.som.checked) return;
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
       var t = audio.currentTime + 0.01;
@@ -57,23 +75,239 @@
     ok: [{ f: 1046, d: 0.12 }],
     prime: [{ f: 880, d: 0.1 }, { f: 1175, d: 0.1 }, { f: 1568, d: 0.18 }],
     repetido: [{ f: 784, d: 0.08 }, { f: 784, d: 0.08 }],
+    verificando: [{ f: 600, d: 0.06 }],
     nao: [{ f: 196, d: 0.35, tipo: 'square' }, { f: 165, d: 0.35, tipo: 'square' }],
     erro: [{ f: 220, d: 0.4, tipo: 'sawtooth' }]
   };
+  function somDo(item) {
+    if (item.res === 'nao') return SONS.nao;
+    if (item.res === 'erro') return SONS.erro;
+    return item.prime ? SONS.prime : item.repetido ? SONS.repetido : SONS.ok;
+  }
 
-  /* ---------- Fila ---------- */
+  /* ---------- Índice (IndexedDB + servidor) ---------- */
+
+  function idb(modo, fn) {
+    return new Promise(function (ok, falha) {
+      try {
+        if (!window.indexedDB) { falha(new Error('sem IndexedDB')); return; }
+        var req = indexedDB.open(IDB.nome, 1);
+        req.onupgradeneeded = function () { req.result.createObjectStore(IDB.loja); };
+        req.onerror = function () { falha(req.error); };
+        req.onsuccess = function () {
+          try {
+            var db = req.result, tx = db.transaction(IDB.loja, modo), r = fn(tx.objectStore(IDB.loja));
+            tx.oncomplete = function () { db.close(); ok(r && r.result); };
+            tx.onerror = tx.onabort = function () { db.close(); falha(tx.error); };
+          } catch (e) { falha(e); }
+        };
+      } catch (e) { falha(e); }
+    });
+  }
+  function idbLer() { return idb('readonly', function (s) { return s.get(IDB.chave); }); }
+  function idbGravar(v) { return idb('readwrite', function (s) { s.put(v, IDB.chave); }).catch(function () { /* sem cópia local */ }); }
+
+  function descomprimir(b64) {
+    var bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
+
+  // monta o mapa código → [posição * 4 + coluna de busca]
+  function montarIndice(j, versao) {
+    var c = j.colunas, mapa = new Map(), n = c.fonte.length;
+    for (var k = 0; k < c.codigos.length; k++) {
+      var col = c.codigos[k];
+      for (var r = 0; r < n; r++) {
+        var s = col[r];
+        if (!s) continue;
+        var lista = s.indexOf(' ') < 0 ? [s] : s.split(' ');
+        for (var q = 0; q < lista.length; q++) {
+          var a = mapa.get(lista[q]);
+          if (a) a.push(r * 4 + k); else mapa.set(lista[q], [r * 4 + k]);
+        }
+      }
+    }
+    return { versao: versao, geradoEm: j.geradoEm, n: n, fontes: j.fontes, dic: j.dic, c: c, mapa: mapa, faltando: j.faltando || [] };
+  }
+
+  function abrirIndice(b64, versao) {
+    return descomprimir(b64).then(function (texto) {
+      estado.indice = montarIndice(JSON.parse(texto), versao);
+      estado.indiceEstado = 'pronto';
+      desenharIndice();
+    });
+  }
+
+  function sincronizarIndice() {
+    if (estado.sincronizando) return;
+    estado.sincronizando = true;
+    var semStream = !window.DecompressionStream;
+    var fim = function () { estado.sincronizando = false; desenharIndice(); };
+    var falha = function (e) {
+      if (!estado.indice) { estado.indiceEstado = 'erro'; estado.indiceErro = erroTexto(e); }
+      fim();
+    };
+    if (semStream) {
+      // navegador sem DecompressionStream: o servidor manda o JSON aberto (sem cópia local)
+      if (estado.indice) { fim(); return; }
+      var runT = google.script.run.withSuccessHandler(function (txt) {
+        try {
+          var r = JSON.parse(txt);
+          estado.indice = montarIndice(JSON.parse(r.texto), r.versao);
+          estado.indiceEstado = 'pronto';
+        } catch (e) { falha(e); return; }
+        fim();
+      }).withFailureHandler(falha);
+      if (typeof runT.painelRecebimentoIndiceTexto !== 'function') { falha(new Error('o servidor não tem o script Recebimento atualizado')); return; }
+      runT.painelRecebimentoIndiceTexto();
+      return;
+    }
+    var run = google.script.run.withSuccessHandler(function (txt) {
+      var r;
+      try { r = JSON.parse(txt); } catch (e) { falha(new Error('Resposta inválida do servidor.')); return; }
+      var depois = function () { fim(); if (r.regerar) pedirRegerar(); };
+      if (r.tipo !== 'completo') { depois(); return; }
+      abrirIndice(r.dados, r.versao).then(function () {
+        idbGravar({ versao: r.versao, dados: r.dados });
+        depois();
+      }).catch(falha);
+    }).withFailureHandler(falha);
+    // servidor sem o script Recebimento novo (só a tela foi trocada): segue conferindo direto na planilha
+    if (typeof run.painelRecebimentoIndice !== 'function') { falha(new Error('o servidor não tem o script Recebimento atualizado')); return; }
+    run.painelRecebimentoIndice(estado.indice ? estado.indice.versao : '');
+  }
+
+  // a base mudou depois do índice: pede ao servidor um novo (a tela segue com o atual) e confere de novo ao terminar
+  function pedirRegerar() {
+    if (estado.regerando || Date.now() - estado.regerarPedidoEm < 3 * 60000) return;
+    estado.regerando = true; estado.regerarPedidoEm = Date.now();
+    desenharIndice();
+    var fim = function () { estado.regerando = false; sincronizarIndice(); };
+    google.script.run.withSuccessHandler(fim).withFailureHandler(fim).painelRecebimentoRegerarIndice();
+  }
+
+  // itens do índice para o código (uma vez por linha; vale a primeira coluna de busca que bateu)
+  function procurarNoIndice(cod) {
+    var ix = estado.indice, a = ix.mapa.get(cod);
+    if (!a) return [];
+    var vistas = {}, out = [];
+    a.slice().sort(function (x, y) { return x - y; }).forEach(function (v) {
+      var r = Math.floor(v / 4), k = v % 4;
+      if (vistas[r]) return;
+      vistas[r] = true;
+      var c = ix.c, fonte = ix.fontes[c.fonte[r]] || { busca: [] };
+      out.push({ fonte: fonte.nome, campo: fonte.busca[k] || '', protocolo: String(c.protocolo[r]), pedido: String(c.pedido[r]),
+        parceiro: ix.dic.parceiro[c.parceiro[r]] || '', prime: c.prime[r] === 1, status: ix.dic.status[c.status[r]] || '' });
+    });
+    return out;
+  }
+
+  /* ---------- Leitura ---------- */
+
+  // última bipagem do mesmo código no dia (antes desta)
+  function anterior(cod, item) {
+    var todas = lista();
+    for (var i = 0; i < todas.length; i++) {
+      var o = todas[i];
+      if (o === item || (o.res !== 'ok' && o.res !== 'nao')) continue;
+      if (normalizar(o.codigo) === cod) return { hora: hora(o.dataHora).slice(0, 5), encontrado: o.res === 'ok' };
+    }
+    return null;
+  }
+
+  function preencher(item, itens) {
+    var p = itens[0];
+    var parceiros = itens.map(function (i) { return i.parceiro; }).filter(function (x, k, a) { return x && a.indexOf(x) === k; });
+    item.itens = itens;
+    item.res = p ? 'ok' : 'nao';
+    item.campo = p ? p.campo : ''; item.protocolo = p ? p.protocolo : ''; item.pedido = p ? p.pedido : '';
+    item.parceiro = parceiros.join(', ');
+    item.prime = itens.some(function (i) { return i.prime; });
+    item.status = p ? p.status : '';
+    var obs = [];
+    if (item.repetido) obs.push('Repetido: já bipado hoje às ' + item.repetido.hora + (item.repetido.encontrado ? '' : ' (não encontrado)'));
+    if (itens.length > 1) obs.push(itens.length + ' protocolos com este código: ' + itens.map(function (i) { return i.protocolo; }).join(', '));
+    item.observacao = obs.join(' · ');
+  }
 
   function enviar(texto) {
-    var codigo = String(texto || '').replace(/\s+/g, '').toUpperCase();
-    if (!codigo) return;
-    if (!estado.dia.hoje) { definirDia(hoje()); } // bipagem nova é sempre de hoje
-    var item = { id: 'l' + (++estado.seq), codigo: codigo, dataHora: agoraTexto(), res: 'pendente' };
+    var lido = String(texto || '').replace(/\s+/g, '').toUpperCase();
+    if (!lido) return;
+    if (!estado.dia.hoje) definirDia(hoje()); // bipagem nova é sempre de hoje
+    var cod = normalizar(lido);
+    var agora = new Date();
+    var item = { id: 'l' + (++estado.seq), codigo: lido, cod: cod, ms: agora.getTime(), dataHora: textoData(agora), res: 'pendente', gravado: false };
     estado.locais.unshift(item);
-    estado.fila.push(item);
     estado.ultimo = item;
+    if (cod.length < MIN_CODIGO || cod.length > MAX_CODIGO) {
+      item.res = 'erro'; item.gravado = true; item.semTentar = true;
+      item.erro = cod.length < MIN_CODIGO ? 'Código curto demais. Bipe a etiqueta inteira.' : 'Código longo demais (' + cod.length + ' caracteres).';
+      tocar(SONS.erro); desenhar(); return;
+    }
+    item.repetido = anterior(cod, item);
+    if (estado.indice) {
+      var itens = procurarNoIndice(cod);
+      if (itens.length) {
+        preencher(item, itens);
+        tocar(somDo(item));
+        estado.aGravar.push(item);
+        desenhar();
+        gravar();
+        return;
+      }
+      item.res = 'verificando'; // não está no índice: confere na planilha (protocolo importado depois do índice?)
+      tocar(SONS.verificando);
+    }
+    estado.fila.push(item);
     desenhar();
     processar();
   }
+
+  /* ---------- Gravação em lote (achados no índice) ---------- */
+
+  function gravar() {
+    if (estado.gravando) return;
+    var lote = estado.aGravar.slice(0, LOTE_GRAVAR);
+    if (!lote.length) { desenharFila(); return; }
+    estado.gravando = true;
+    desenharFila();
+    var encerrado = false;
+    var fim = function (ok, msg) {
+      if (encerrado) return;
+      encerrado = true; clearTimeout(limite);
+      estado.gravando = false;
+      if (ok) {
+        estado.falhasGravar = 0;
+        var agora = Date.now();
+        lote.forEach(function (i) { i.gravado = true; i.gravadoEm = agora; i.erroGravar = ''; });
+        estado.aGravar = estado.aGravar.filter(function (i) { return lote.indexOf(i) < 0; });
+        if (el.aviso.dataset.gravar) avisar('');
+        desenharTabela();
+        gravar();
+      } else {
+        estado.falhasGravar++;
+        lote.forEach(function (i) { i.erroGravar = msg; });
+        avisar('Não foi possível gravar ' + estado.aGravar.length + ' bipagem(ns) na planilha (' + msg + '). Nova tentativa em instantes; não feche a tela.', true, 'gravar');
+        desenharTabela();
+        setTimeout(gravar, Math.min(30000, 3000 * estado.falhasGravar));
+      }
+      desenharFila();
+    };
+    var limite = setTimeout(function () { fim(false, 'sem resposta do servidor'); }, LIMITE_GRAVAR);
+    google.script.run
+      .withSuccessHandler(function (txt) {
+        var r; try { r = JSON.parse(txt); } catch (e) { r = null; }
+        fim(!!(r && r.ok), 'resposta inválida');
+      })
+      .withFailureHandler(function (e) { fim(false, erroTexto(e)); })
+      .painelRecebimentoRegistrar(JSON.stringify(lote.map(function (i) {
+        return { id: i.id, ms: i.ms, codigo: i.codigo, encontrado: i.res === 'ok', campo: i.campo, protocolo: i.protocolo,
+          pedido: i.pedido, parceiro: i.parceiro, prime: i.prime, status: i.status, observacao: i.observacao };
+      })));
+  }
+
+  /* ---------- Conferência na planilha (sem índice ou fora dele) ---------- */
 
   function processar() {
     if (estado.ocupado || !estado.fila.length) { desenharFila(); return; }
@@ -100,25 +334,24 @@
         falhar(item, erroTexto(e));
         seguir();
       })
-      .painelRecebimentoBipar(item.codigo);
+      .painelRecebimentoBipar(item.codigo, !!estado.indice);
   }
   function seguir() { estado.ocupado = false; processar(); }
 
   function receber(item, txt, atrasada) {
     var r;
     try { r = JSON.parse(txt); } catch (e) { falhar(item, 'Resposta inválida do servidor.'); return; }
-    if (!r.ok) { falhar(item, r.msg || 'Não foi possível conferir.'); if (!atrasada) tocar(SONS.erro); return; }
+    if (!r.ok) { falhar(item, r.msg || 'Não foi possível conferir.'); return; }
     var g = r.registro || {};
-    item.res = r.encontrado ? 'ok' : 'nao';
-    item.erro = '';
+    item.gravado = true; item.gravadoEm = Date.now(); item.erro = '';
     item.codigo = r.codigo || item.codigo;
-    item.dataHora = g.dataHora || item.dataHora;
-    item.campo = g.campo; item.protocolo = g.protocolo; item.pedido = g.pedido; item.parceiro = g.parceiro;
-    item.prime = (r.itens || []).some(function (i) { return i.prime; }) || g.prime;
-    item.status = g.status; item.observacao = g.observacao;
-    item.itens = r.itens || []; item.repetido = r.repetido || null;
-    item.faltando = r.faltando || [];
-    if (!atrasada) tocar(!r.encontrado ? SONS.nao : item.prime ? SONS.prime : item.repetido ? SONS.repetido : SONS.ok);
+    // a hora mostrada continua a da leitura (a resposta pode chegar segundos depois)
+    item.repetido = r.repetido || null;
+    preencher(item, r.itens || []);
+    item.observacao = g.observacao || item.observacao;
+    if (!atrasada) tocar(somDo(item));
+    // resultado de uma leitura anterior chegou depois de outra: alerta para o que importa (não achado / Prime)
+    if (item !== estado.ultimo && (item.res === 'nao' || item.prime)) alertar(item);
     desenhar();
     refocar();
   }
@@ -126,18 +359,32 @@
   function falhar(item, msg) {
     item.res = 'erro'; item.erro = msg;
     tocar(SONS.erro);
+    if (item !== estado.ultimo) alertar(item);
     desenhar();
     refocar();
   }
 
   function tentarDeNovo(id) {
     var item = estado.locais.filter(function (i) { return i.id === id; })[0];
-    if (!item || item.res !== 'erro') return;
-    item.res = 'pendente'; item.erro = '';
+    if (!item || item.res !== 'erro' || item.semTentar) return;
+    item.res = estado.indice ? 'verificando' : 'pendente'; item.erro = '';
     estado.fila.push(item);
     estado.ultimo = item;
     desenhar();
     processar();
+  }
+
+  /* ---------- Alertas de leituras anteriores ---------- */
+
+  function alertar(item) {
+    var txt = item.res === 'nao' ? 'Não encontrado na base' : item.res === 'erro' ? 'Falha ao conferir' : 'PRIME';
+    var div = document.createElement('div');
+    div.className = 'aviso ' + (item.res === 'ok' ? 'aviso-divergencia' : 'aviso-perigo') + ' receb-alerta';
+    div.innerHTML = '<span><strong>' + escapar(txt) + ':</strong> <span class="mono">' + escapar(item.codigo) + '</span> (bipado às ' +
+      escapar(hora(item.dataHora)) + ')' + (item.res === 'ok' && item.parceiro ? ' · Parceiro ' + escapar(item.parceiro) : '') +
+      '</span><button type="button" class="btn btn-fantasma receb-btn" data-fechar-alerta aria-label="Dispensar">×</button>';
+    el.alertas.insertBefore(div, el.alertas.firstChild);
+    el.alertas.hidden = false;
   }
 
   /* ---------- Bipagens do dia ---------- */
@@ -153,17 +400,19 @@
     if (estado.carregando) return;
     estado.carregando = true;
     el.atualizar.disabled = true;
-    el.histResumo.textContent = 'Carregando…';
+    var pedidoEm = Date.now();
     google.script.run
       .withSuccessHandler(function (txt) {
         estado.carregando = false; el.atualizar.disabled = false;
         var r; try { r = JSON.parse(txt); } catch (e) { avisar('Resposta inválida do servidor.', true); return; }
         estado.servidor = (r.linhas || []).map(function (l, k) {
-          l.id = 's' + k; l.res = l.encontrado ? 'ok' : 'nao'; return l;
+          l.id = 's' + k; l.res = l.encontrado ? 'ok' : 'nao'; l.gravado = true; return l;
         });
         estado.dia = { texto: r.data, hoje: !!r.hoje };
-        // o que já foi gravado está na lista do servidor; ficam só as bipagens ainda na fila ou com falha
-        estado.locais = estado.locais.filter(function (i) { return i.res === 'pendente' || i.res === 'erro'; });
+        // ficam as leituras desta tela que ainda não estão na lista do servidor (na fila, gravando ou com falha)
+        estado.locais = estado.locais.filter(function (i) {
+          return !i.gravado || i.res === 'erro' || (i.gravadoEm && i.gravadoEm >= pedidoEm);
+        });
         desenhar();
       })
       .withFailureHandler(function (e) {
@@ -205,24 +454,27 @@
   function desenharCartao() {
     var i = estado.ultimo;
     if (!i) return;
-    var h;
-    if (i.res === 'pendente') {
+    var h, rep = i.repetido ? '<div class="aviso aviso-divergencia">Repetido: já bipado hoje às ' + escapar(i.repetido.hora) +
+      (i.repetido.encontrado ? '' : ' (não encontrado)') + '</div>' : '';
+    if (i.res === 'pendente' || i.res === 'verificando') {
+      var fora = i.res === 'verificando';
       h = '<div class="resultado rep receb-pendente"><div class="resultado-icone">' + icone('pendente') + '</div><div class="receb-corpo">' +
-        '<div class="resultado-titulo">Consultando…</div><div class="resultado-id">' + escapar(i.codigo) + '</div></div></div>';
+        '<div class="resultado-titulo">' + (fora ? 'Conferindo na base…' : 'Consultando…') + '</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
+        (fora ? '<div class="resultado-sub">Não está no índice de ' + escapar(estado.indice ? estado.indice.geradoEm : '') +
+          '. Conferindo direto na planilha (protocolo importado depois do índice?). Pode seguir bipando.</div>' : '') +
+        '</div></div>';
     } else if (i.res === 'erro') {
       h = '<div class="resultado stop"><div class="resultado-icone">' + icone('nao') + '</div><div class="receb-corpo">' +
-        '<div class="resultado-titulo">Falha ao conferir</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
+        '<div class="resultado-titulo">' + (i.semTentar ? 'Leitura inválida' : 'Falha ao conferir') + '</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
         '<div class="resultado-sub">' + escapar(i.erro) + '</div>' +
-        '<div><button type="button" class="btn btn-secundario" data-tentar="' + i.id + '">Tentar de novo</button></div></div></div>';
+        (i.semTentar ? '' : '<div><button type="button" class="btn btn-secundario" data-tentar="' + i.id + '">Tentar de novo</button></div>') + '</div></div>';
     } else if (i.res === 'nao') {
       h = '<div class="resultado stop"><div class="resultado-icone">' + icone('nao') + '</div><div class="receb-corpo">' +
         '<div class="resultado-titulo">Não encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
         '<div class="resultado-sub">Nenhuma linha da Base_Dados com esta Autorização Postagem ou Código convertido. Confira a etiqueta.</div>' +
-        (i.repetido ? '<div class="aviso aviso-divergencia">Repetido: já bipado hoje às ' + escapar(i.repetido.hora) + '</div>' : '') +
-        '</div></div>';
+        rep + '</div></div>';
     } else {
       var itens = i.itens || [];
-      var outros = itens.slice(1);
       h = '<div class="resultado ok"><div class="resultado-icone">' + icone('ok') + '</div><div class="receb-corpo">' +
         '<div class="resultado-titulo">Encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
         (i.prime ? '<div class="receb-prime" role="alert">' + icone('prime') + '<span>PRIME</span><small>Cliente Prime</small></div>' : '') +
@@ -230,8 +482,8 @@
           : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
         '<dl class="receb-dados">' + dado('Protocolo', i.protocolo) + dado('Pedido', i.pedido) +
         dado('Achado em', i.campo, true) + dado('Status tracking', i.status, true) + '</dl>' +
-        (i.repetido ? '<div class="aviso aviso-divergencia">Repetido: já bipado hoje às ' + escapar(i.repetido.hora) + '</div>' : '') +
-        (outros.length ? '<div class="aviso aviso-info">' + itens.length + ' protocolos com este código: ' +
+        rep +
+        (itens.length > 1 ? '<div class="aviso aviso-info">' + itens.length + ' protocolos com este código: ' +
           itens.map(function (o) { return escapar(o.protocolo) + (o.parceiro ? ' (' + escapar(o.parceiro) + ')' : '') + (o.prime ? ' · Prime' : ''); }).join(', ') + '</div>' : '') +
         '</div></div>';
     }
@@ -241,8 +493,16 @@
   function chipResultado(i) {
     if (i.res === 'ok') return '<span class="chip chip-sucesso">Encontrado</span>';
     if (i.res === 'nao') return '<span class="chip chip-erro">Não encontrado</span>';
-    if (i.res === 'erro') return '<span class="chip chip-erro" title="' + escapar(i.erro) + '">Falha</span> <button type="button" class="btn btn-fantasma btn-linha" data-tentar="' + i.id + '">Tentar de novo</button>';
+    if (i.res === 'erro') return '<span class="chip chip-erro" title="' + escapar(i.erro) + '">' + (i.semTentar ? 'Inválido' : 'Falha') + '</span>' +
+      (i.semTentar ? '' : ' <button type="button" class="btn btn-fantasma receb-btn" data-tentar="' + i.id + '">Tentar de novo</button>');
+    if (i.res === 'verificando') return '<span class="chip chip-neutro">Conferindo na base…</span>';
     return '<span class="chip chip-neutro">Consultando…</span>';
+  }
+
+  function obsDaLinha(i) {
+    var t = i.erro || i.observacao || '';
+    if (i.res === 'ok' && !i.gravado) t = (t ? t + ' · ' : '') + (i.erroGravar ? 'não gravado ainda (nova tentativa)' : 'gravando…');
+    return t;
   }
 
   function desenharTabela() {
@@ -250,7 +510,8 @@
     var vis = todas.filter(passa);
     var html = vis.slice(0, MAX_LINHAS).map(function (i) {
       var st = i.status ? '<span class="chip ' + (window.classeStatus ? window.classeStatus(i.status) : 'chip-neutro') + '">' + escapar(i.status) + '</span>' : '—';
-      return '<tr data-res="' + i.res + '">' +
+      var res = i.res === 'verificando' ? 'pendente' : i.res;
+      return '<tr data-res="' + res + '">' +
         '<td class="mono">' + escapar(hora(i.dataHora)) + '</td>' +
         '<td class="mono">' + escapar(i.codigo) + '</td>' +
         '<td>' + chipResultado(i) + '</td>' +
@@ -259,7 +520,7 @@
         '<td>' + (i.parceiro ? '<span class="chip chip-info">' + escapar(i.parceiro) + '</span>' : '—') + '</td>' +
         '<td>' + (i.prime ? '<span class="chip chip-divergencia">Prime</span>' : '—') + '</td>' +
         '<td>' + st + '</td>' +
-        '<td class="obs">' + escapar(i.erro || i.observacao || '') + '</td></tr>';
+        '<td class="obs">' + escapar(obsDaLinha(i)) + '</td></tr>';
     }).join('');
     el.linhas.innerHTML = html || '<tr><td colspan="9" class="obs">' + (todas.length ? 'Nenhuma bipagem neste filtro.' : 'Nenhuma bipagem ' + (estado.dia.hoje ? 'hoje' : 'em ' + escapar(estado.dia.texto)) + '.') + '</td></tr>';
 
@@ -269,14 +530,14 @@
     var cls = { encontrados: 'sucesso', nao: 'bloqueio', prime: 'prime', parceiro: 'info' };
     Object.keys(n).forEach(function (k) {
       var v = el.kpis.querySelector('[data-kpi="' + k + '"]');
-      v.textContent = n[k];
+      v.textContent = milhar(n[k]);
       v.className = 'kpi-valor' + (n[k] && cls[k] ? ' ' + cls[k] : '');
     });
     el.histTitulo.textContent = estado.dia.hoje ? 'Bipagens de hoje' : 'Bipagens de ' + estado.dia.texto;
-    var pend = todas.filter(function (i) { return i.res === 'pendente'; }).length;
+    var pend = todas.filter(function (i) { return i.res === 'pendente' || i.res === 'verificando'; }).length;
     var falhas = todas.filter(function (i) { return i.res === 'erro'; }).length;
     el.histResumo.textContent = n.total + ' bipagem(ns) · ' + n.encontrados + ' encontrada(s) · ' + n.nao + ' não encontrada(s)' +
-      (pend ? ' · ' + pend + ' consultando' : '') + (falhas ? ' · ' + falhas + ' com falha' : '') +
+      (pend ? ' · ' + pend + ' conferindo' : '') + (falhas ? ' · ' + falhas + ' com falha' : '') +
       (vis.length > MAX_LINHAS ? ' · mostrando ' + MAX_LINHAS + ' de ' + vis.length : '');
     Array.prototype.forEach.call(el.filtro.querySelectorAll('button'), function (b) {
       var f = b.getAttribute('data-filtro');
@@ -287,17 +548,36 @@
   }
 
   function desenharFila() {
-    var n = estado.fila.length + (estado.ocupado ? 1 : 0);
-    el.fila.hidden = !n;
-    el.fila.textContent = n === 1 ? 'Conferindo 1' : 'Conferindo ' + n + ' (fila)';
+    var conf = estado.fila.length + (estado.ocupado ? 1 : 0);
+    var grav = estado.aGravar.length;
+    var partes = [];
+    if (conf) partes.push('Conferindo ' + conf + ' na base');
+    if (grav) partes.push('Gravando ' + grav);
+    el.fila.hidden = !partes.length;
+    el.fila.textContent = partes.join(' · ');
+  }
+
+  function desenharIndice() {
+    var ix = estado.indice, t, cls = '';
+    if (ix) {
+      t = 'Índice da base: ' + milhar(ix.n) + ' linhas · de ' + ix.geradoEm + (estado.regerando ? ' · atualizando…' : '');
+      if (ix.faltando.length) { t += ' · faltando: ' + ix.faltando.join(', '); cls = 'alerta'; }
+    } else if (estado.indiceEstado === 'erro') {
+      t = 'Índice indisponível (' + estado.indiceErro + '): conferindo direto na planilha, mais lento.'; cls = 'erro';
+    } else {
+      t = 'Carregando o índice da base… (até lá, a conferência é direto na planilha)'; cls = 'carregando';
+    }
+    el.indice.textContent = t;
+    el.indice.className = 'receb-indice' + (cls ? ' ' + cls : '');
   }
 
   function desenhar() { desenharCartao(); desenharTabela(); desenharFila(); }
 
-  function avisar(msg, erro) {
+  function avisar(msg, erro, marca) {
     el.aviso.hidden = !msg;
     el.aviso.className = 'aviso ' + (erro ? 'aviso-perigo' : 'aviso-info');
     el.aviso.textContent = msg || '';
+    if (marca) el.aviso.dataset.gravar = '1'; else delete el.aviso.dataset.gravar;
   }
 
   /* ---------- Foco do leitor ---------- */
@@ -355,7 +635,7 @@
     if (estado.iniciado) return;
     estado.iniciado = true;
     ['codigo', 'conferir', 'foco', 'focoTexto', 'fila', 'som', 'resultado', 'kpis', 'histTitulo', 'histResumo', 'data',
-      'atualizar', 'baixar', 'drive', 'filtro', 'aviso', 'linhas'].forEach(function (k) {
+      'atualizar', 'baixar', 'drive', 'filtro', 'aviso', 'linhas', 'indice', 'alertas'].forEach(function (k) {
       el[k] = $('receb' + k.charAt(0).toUpperCase() + k.slice(1));
     });
     try { el.som.checked = localStorage.getItem(LOCAL_SOM) !== '0'; } catch (e) { /* sem armazenamento */ }
@@ -377,7 +657,7 @@
     el.codigo.addEventListener('blur', function () { setTimeout(marcarFoco, 0); });
     el.foco.addEventListener('click', function () { el.codigo.focus(); });
     // depois de um botão, o foco volta ao campo (senão o Enter do leitor "clicaria" o botão de novo)
-    el.atualizar.addEventListener('click', function () { carregar(); el.codigo.focus(); });
+    el.atualizar.addEventListener('click', function () { carregar(); sincronizarIndice(); el.codigo.focus(); });
     el.baixar.addEventListener('click', function () { baixarJson(); el.codigo.focus(); });
     el.drive.addEventListener('click', function () { gerarDrive(); el.codigo.focus(); });
     el.data.addEventListener('change', function () {
@@ -397,20 +677,36 @@
     vista.addEventListener('click', function (e) {
       var t = e.target.closest('[data-tentar]');
       if (t) { tentarDeNovo(t.getAttribute('data-tentar')); el.codigo.focus(); return; }
+      var f = e.target.closest('[data-fechar-alerta]');
+      if (f) { f.closest('.receb-alerta').remove(); el.alertas.hidden = !el.alertas.children.length; el.codigo.focus(); return; }
       // clique fora de controles devolve o foco ao campo (o leitor "digita" onde estiver o foco)
       if (!e.target.closest('button, input, select, textarea, a, label, table')) el.codigo.focus();
     });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) refocar(); });
+    window.addEventListener('beforeunload', function (e) {
+      if (!estado.aGravar.length && !estado.fila.length && !estado.ocupado) return;
+      e.preventDefault(); e.returnValue = '';
+    });
+
+    desenharIndice();
+    // cópia local do índice (aparece na hora) e depois confere com o servidor
+    var local = window.DecompressionStream ? idbLer().then(function (c) {
+      if (c && c.versao && c.dados && !estado.indice) return abrirIndice(c.dados, c.versao);
+    }).catch(function () { /* sem cópia local */ }) : Promise.resolve();
+    local.then(sincronizarIndice);
 
     definirDia(hoje());
-    estado.timer = setInterval(function () {
-      if (vistaAberta() && estado.dia.hoje && !estado.fila.length && !estado.ocupado) carregar();
+    setInterval(function () {
+      if (vistaAberta() && estado.dia.hoje && !estado.fila.length && !estado.ocupado && !estado.aGravar.length) carregar();
     }, RELER_MS);
+    setInterval(function () { if (vistaAberta()) sincronizarIndice(); }, CONFERIR_INDICE_MS);
   }
 
   document.addEventListener('vistamostrada', function (ev) {
     if (ev.detail !== VISTA) return;
+    var primeira = !estado.iniciado;
     iniciar();
+    if (!primeira) sincronizarIndice();
     setTimeout(function () { el.codigo.focus(); marcarFoco(); }, 0);
   });
 })();

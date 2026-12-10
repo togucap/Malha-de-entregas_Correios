@@ -153,6 +153,8 @@ function regerarPainelInSeguro_(motivo) {
 
 // Base regravada por um processo longo (importação, relatórios): o IN fica para a manutenção, sem gastar o tempo de quem chamou
 function marcarPainelInPendente_() {
+  // índice do Recebimento (gs/Recebimento): protocolos/códigos/parceiros podem ter mudado
+  if (typeof marcarIndiceRecebimentoPendente_ === 'function') marcarIndiceRecebimentoPendente_(true);
   if (painelInAtivo_()) marcarPainelPendente_(PAINEL_IN);
 }
 

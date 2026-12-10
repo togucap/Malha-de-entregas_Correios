@@ -187,6 +187,12 @@ function menuRegerarPainelDados() {
 
 // Acionador a cada 30 min (criado sozinho na primeira regeneração): regera só se houver o que incluir
 function manterPainelDados() {
+  // índice do Recebimento (gs/Recebimento) usa esta mesma manutenção (sem acionador próprio)
+  try {
+    if (typeof manterIndiceRecebimento_ === 'function') manterIndiceRecebimento_();
+  } catch (e) {
+    console.warn('Manutenção do índice do recebimento: ' + mensagemErro_(e));
+  }
   const props = PropertiesService.getScriptProperties();
   const seq = Number(props.getProperty(PAINEL_DADOS.SEQ_PROP) || 0);
   const incluido = Number(props.getProperty(PAINEL_DADOS.INCLUIDO_PROP) || 0);
@@ -797,6 +803,7 @@ function onEdit(e) {
     const retorno = ehBase ? null : retornoDaAbaPainel_(nome);
     if (!ehBase && !retorno) return;
 
+    if (ehBase && typeof marcarIndiceRecebimentoPendente_ === 'function') marcarIndiceRecebimentoPendente_(true); // índice do Recebimento
     const primeira = Math.max(2, e.range.getRow());
     const qtd = e.range.getLastRow() - primeira + 1;
     // a aba base também alimenta a tela IN (linhas sem parceiro), se ela já tiver dados

@@ -15,7 +15,11 @@
         <span class="chip chip-marca" id="recebFila" hidden></span>
         <label class="receb-som"><input type="checkbox" id="recebSom" checked> Som</label>
       </div>
+      <div class="receb-indice carregando" id="recebIndice" role="status">Carregando o índice da base…</div>
     </div>
+
+    <!-- leituras anteriores que só foram confirmadas depois (não encontradas, Prime, falhas) -->
+    <div class="receb-alertas" id="recebAlertas" aria-live="assertive" hidden></div>
 
     <div id="recebResultado" class="receb-resultado" aria-live="assertive">
       <div class="resultado rep receb-vazio">

@@ -57,6 +57,19 @@
 .receb-kpis .kpi-valor.prime { color: var(--violet); }
 .receb-kpis .kpi-valor.info { color: var(--blue); }
 
+/* estado do índice da base (conferência no navegador) */
+.receb-indice { margin-top: 10px; font-size: 12px; color: var(--text-support); overflow-wrap: anywhere; }
+.receb-indice.carregando { color: var(--brand-accent); }
+.receb-indice.alerta { color: var(--violet); }
+.receb-indice.erro { color: var(--red-alert); }
+
+/* leituras anteriores confirmadas depois (não encontradas, Prime, falhas) */
+.receb-alertas { display: flex; flex-direction: column; gap: 8px; }
+.receb-alerta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
+.receb-alerta .mono { font-family: 'IBM Plex Mono', monospace; font-weight: 600; }
+.receb-btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.receb-alerta .receb-btn { flex: 0 0 auto; width: 28px; padding: 0; font-size: 16px; }
+
 /* bipagens do dia */
 .receb-historico { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .receb-hist-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
