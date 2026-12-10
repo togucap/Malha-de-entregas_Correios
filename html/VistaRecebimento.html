@@ -1,0 +1,70 @@
+<section class="vista vista-recebimento" data-vista="recebimento" hidden>
+  <!-- coluna da esquerda: leitura + resultado + números do dia -->
+  <div class="receb-lado">
+    <div class="card-container receb-entrada">
+      <label class="campo-rotulo" for="recebCodigo">Bipe ou digite o código (Autorização Postagem ou Código convertido)</label>
+      <div class="receb-linha">
+        <input id="recebCodigo" class="input mono receb-input" type="text" inputmode="text" autocomplete="off" autocorrect="off"
+               autocapitalize="characters" spellcheck="false" placeholder="Aguardando leitura…" maxlength="80">
+        <button type="button" class="btn btn-brand" id="recebConferir">Conferir</button>
+      </div>
+      <div class="receb-status">
+        <button type="button" class="receb-foco" id="recebFoco" aria-live="polite">
+          <span class="receb-ponto" aria-hidden="true"></span><span id="recebFocoTexto">Pronto para bipar</span>
+        </button>
+        <span class="chip chip-marca" id="recebFila" hidden></span>
+        <label class="receb-som"><input type="checkbox" id="recebSom" checked> Som</label>
+      </div>
+    </div>
+
+    <div id="recebResultado" class="receb-resultado" aria-live="assertive">
+      <div class="resultado rep receb-vazio">
+        <div class="resultado-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M7 5v14M11 5v14M14 5v14M18 5v14M21 5v14"/></svg></div>
+        <div>
+          <div class="resultado-titulo">Aguardando leitura</div>
+          <div class="resultado-sub">O resultado de cada bipagem aparece aqui.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpis receb-kpis" id="recebKpis">
+      <div class="kpi"><div class="kpi-titulo">Bipados</div><div class="kpi-valor" data-kpi="total">0</div></div>
+      <div class="kpi"><div class="kpi-titulo">Encontrados</div><div class="kpi-valor" data-kpi="encontrados">0</div></div>
+      <div class="kpi"><div class="kpi-titulo">Não encontrados</div><div class="kpi-valor" data-kpi="nao">0</div></div>
+      <div class="kpi"><div class="kpi-titulo">Prime</div><div class="kpi-valor" data-kpi="prime">0</div></div>
+      <div class="kpi"><div class="kpi-titulo">Com parceiro</div><div class="kpi-valor" data-kpi="parceiro">0</div></div>
+    </div>
+  </div>
+
+  <!-- coluna da direita: bipagens do dia -->
+  <div class="card-container receb-historico">
+    <div class="receb-hist-topo">
+      <div>
+        <div class="card-titulo" id="recebHistTitulo">Bipagens de hoje</div>
+        <div class="card-legenda" id="recebHistResumo">Carregando…</div>
+      </div>
+      <div class="receb-hist-acoes">
+        <input type="date" class="input receb-data" id="recebData" aria-label="Dia das bipagens">
+        <button type="button" class="btn btn-secundario" id="recebAtualizar">Atualizar</button>
+        <button type="button" class="btn btn-secundario" id="recebBaixar">Baixar JSON</button>
+        <button type="button" class="btn btn-secundario" id="recebDrive">Gerar JSON no Drive</button>
+      </div>
+    </div>
+    <div class="segmentado receb-filtro" id="recebFiltro" role="group" aria-label="Filtrar bipagens">
+      <button type="button" class="ativo" data-filtro="todos">Todos</button>
+      <button type="button" data-filtro="encontrados">Encontrados</button>
+      <button type="button" data-filtro="nao">Não encontrados</button>
+      <button type="button" data-filtro="prime">Prime</button>
+      <button type="button" data-filtro="parceiro">Com parceiro</button>
+    </div>
+    <div class="aviso aviso-info" id="recebAviso" role="status" hidden></div>
+    <div class="tabela-caixa receb-tabela">
+      <table class="tabela">
+        <thead>
+          <tr><th>Hora</th><th>Código</th><th>Resultado</th><th>Protocolo</th><th>Pedido</th><th>Parceiro</th><th>Prime</th><th>Status tracking</th><th>Observação</th></tr>
+        </thead>
+        <tbody id="recebLinhas"></tbody>
+      </table>
+    </div>
+  </div>
+</section>

@@ -63,6 +63,7 @@ function onOpen() {
     .addItem('Cruzar Retorno_Extensão_Shopee com Anymarket (Pedido)', 'menuCruzarPedidoShopee')
     .addItem('Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)', 'menuCruzarPedidoAmazon')
     .addItem('Gerar Payload_Tracking (JSON)', 'menuGerarPayloadTracking')
+    .addItem('Gerar JSON do recebimento (hoje)', 'menuGerarJsonRecebimento')
     .addItem('Regerar dados do painel', 'menuRegerarPainelDados')
     .addItem('Regerar dados do painel IN', 'menuRegerarPainelIn')
     .addSeparator()

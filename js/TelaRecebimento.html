@@ -1,0 +1,417 @@
+<script>
+/*
+ * Vista "Recebimento" (caixa IN, dez/2026): o leitor de código de barras "digita" o código no campo e envia Enter
+ * (ou Tab). Cada leitura entra numa fila e vai ao servidor uma por vez (painelRecebimentoBipar, gs/Recebimento),
+ * então dá para bipar em sequência sem esperar a resposta. O cartão grande mostra a última bipagem: verde
+ * (encontrado, com o parceiro e o alerta PRIME), vermelho (não encontrado ou falha) ou neutro (consultando).
+ * A tabela mostra as bipagens do dia (aba Recebimento), mais recente primeiro.
+ */
+(function () {
+  var VISTA = 'recebimento';
+  var LOCAL_SOM = 'malha-receb-som';
+  var LIMITE_ESPERA = 60000;  // sem resposta em 60 s: marca falha e segue a fila (resposta atrasada ainda vale)
+  var RELER_MS = 60000;       // relê as bipagens do dia (outras pessoas bipando) com a vista aberta e a fila vazia
+  var MAX_LINHAS = 1000;
+
+  var estado = { iniciado: false, dia: { texto: '', hoje: true }, servidor: [], locais: [], fila: [], ocupado: false,
+    ultimo: null, filtro: 'todos', seq: 0, carregando: false, timer: null };
+  var el = {};
+
+  function $(id) { return document.getElementById(id); }
+  function escapar(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function agoraTexto() {
+    var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function hoje() { return agoraTexto().slice(0, 10); }
+  function hora(dataHora) { return String(dataHora || '').slice(11, 19); }
+  function vistaAberta() { var v = document.querySelector('.vista[data-vista="' + VISTA + '"]'); return v && !v.hidden && !document.hidden; }
+  function erroTexto(e) { return (e && e.message) ? e.message : String(e || 'erro'); }
+
+  /* ---------- Som ---------- */
+
+  var audio = null;
+  function somLigado() { return el.som && el.som.checked; }
+  function tocar(notas) {
+    if (!somLigado()) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      var t = audio.currentTime + 0.01;
+      notas.forEach(function (n) {
+        var o = audio.createOscillator(), g = audio.createGain();
+        o.type = n.tipo || 'sine'; o.frequency.value = n.f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
+        o.connect(g); g.connect(audio.destination);
+        o.start(t); o.stop(t + n.d + 0.02);
+        t += n.d + (n.pausa || 0.04);
+      });
+    } catch (e) { /* sem áudio */ }
+  }
+  var SONS = {
+    ok: [{ f: 1046, d: 0.12 }],
+    prime: [{ f: 880, d: 0.1 }, { f: 1175, d: 0.1 }, { f: 1568, d: 0.18 }],
+    repetido: [{ f: 784, d: 0.08 }, { f: 784, d: 0.08 }],
+    nao: [{ f: 196, d: 0.35, tipo: 'square' }, { f: 165, d: 0.35, tipo: 'square' }],
+    erro: [{ f: 220, d: 0.4, tipo: 'sawtooth' }]
+  };
+
+  /* ---------- Fila ---------- */
+
+  function enviar(texto) {
+    var codigo = String(texto || '').replace(/\s+/g, '').toUpperCase();
+    if (!codigo) return;
+    if (!estado.dia.hoje) { definirDia(hoje()); } // bipagem nova é sempre de hoje
+    var item = { id: 'l' + (++estado.seq), codigo: codigo, dataHora: agoraTexto(), res: 'pendente' };
+    estado.locais.unshift(item);
+    estado.fila.push(item);
+    estado.ultimo = item;
+    desenhar();
+    processar();
+  }
+
+  function processar() {
+    if (estado.ocupado || !estado.fila.length) { desenharFila(); return; }
+    estado.ocupado = true;
+    var item = estado.fila.shift();
+    desenharFila();
+    var encerrado = false;
+    var limite = setTimeout(function () {
+      if (encerrado) return;
+      encerrado = true;
+      falhar(item, 'Sem resposta do servidor em 60 s. A bipagem pode ter sido registrada; confira em "Atualizar".');
+      seguir();
+    }, LIMITE_ESPERA);
+    google.script.run
+      .withSuccessHandler(function (txt) {
+        var atrasada = encerrado;
+        encerrado = true; clearTimeout(limite);
+        receber(item, txt, atrasada);
+        if (!atrasada) seguir();
+      })
+      .withFailureHandler(function (e) {
+        if (encerrado) return;
+        encerrado = true; clearTimeout(limite);
+        falhar(item, erroTexto(e));
+        seguir();
+      })
+      .painelRecebimentoBipar(item.codigo);
+  }
+  function seguir() { estado.ocupado = false; processar(); }
+
+  function receber(item, txt, atrasada) {
+    var r;
+    try { r = JSON.parse(txt); } catch (e) { falhar(item, 'Resposta inválida do servidor.'); return; }
+    if (!r.ok) { falhar(item, r.msg || 'Não foi possível conferir.'); if (!atrasada) tocar(SONS.erro); return; }
+    var g = r.registro || {};
+    item.res = r.encontrado ? 'ok' : 'nao';
+    item.erro = '';
+    item.codigo = r.codigo || item.codigo;
+    item.dataHora = g.dataHora || item.dataHora;
+    item.campo = g.campo; item.protocolo = g.protocolo; item.pedido = g.pedido; item.parceiro = g.parceiro;
+    item.prime = (r.itens || []).some(function (i) { return i.prime; }) || g.prime;
+    item.status = g.status; item.observacao = g.observacao;
+    item.itens = r.itens || []; item.repetido = r.repetido || null;
+    item.faltando = r.faltando || [];
+    if (!atrasada) tocar(!r.encontrado ? SONS.nao : item.prime ? SONS.prime : item.repetido ? SONS.repetido : SONS.ok);
+    desenhar();
+    refocar();
+  }
+
+  function falhar(item, msg) {
+    item.res = 'erro'; item.erro = msg;
+    tocar(SONS.erro);
+    desenhar();
+    refocar();
+  }
+
+  function tentarDeNovo(id) {
+    var item = estado.locais.filter(function (i) { return i.id === id; })[0];
+    if (!item || item.res !== 'erro') return;
+    item.res = 'pendente'; item.erro = '';
+    estado.fila.push(item);
+    estado.ultimo = item;
+    desenhar();
+    processar();
+  }
+
+  /* ---------- Bipagens do dia ---------- */
+
+  function definirDia(texto) {
+    estado.dia = { texto: texto, hoje: texto === hoje() };
+    var p = texto.split('/');
+    if (el.data) el.data.value = p[2] + '-' + p[1] + '-' + p[0];
+    carregar();
+  }
+
+  function carregar() {
+    if (estado.carregando) return;
+    estado.carregando = true;
+    el.atualizar.disabled = true;
+    el.histResumo.textContent = 'Carregando…';
+    google.script.run
+      .withSuccessHandler(function (txt) {
+        estado.carregando = false; el.atualizar.disabled = false;
+        var r; try { r = JSON.parse(txt); } catch (e) { avisar('Resposta inválida do servidor.', true); return; }
+        estado.servidor = (r.linhas || []).map(function (l, k) {
+          l.id = 's' + k; l.res = l.encontrado ? 'ok' : 'nao'; return l;
+        });
+        estado.dia = { texto: r.data, hoje: !!r.hoje };
+        // o que já foi gravado está na lista do servidor; ficam só as bipagens ainda na fila ou com falha
+        estado.locais = estado.locais.filter(function (i) { return i.res === 'pendente' || i.res === 'erro'; });
+        desenhar();
+      })
+      .withFailureHandler(function (e) {
+        estado.carregando = false; el.atualizar.disabled = false;
+        el.histResumo.textContent = 'Não foi possível carregar as bipagens.';
+        avisar('Erro ao carregar as bipagens: ' + erroTexto(e), true);
+      })
+      .painelRecebimentoDia(estado.dia.texto || '');
+  }
+
+  function lista() {
+    return estado.dia.hoje ? estado.locais.concat(estado.servidor) : estado.servidor;
+  }
+
+  function passa(i) {
+    switch (estado.filtro) {
+      case 'encontrados': return i.res === 'ok';
+      case 'nao': return i.res === 'nao';
+      case 'prime': return i.res === 'ok' && i.prime;
+      case 'parceiro': return i.res === 'ok' && !!i.parceiro;
+      default: return true;
+    }
+  }
+
+  /* ---------- Desenho ---------- */
+
+  var ICONES = {
+    ok: '<path d="m5 12 5 5L20 7"/>',
+    nao: '<path d="M18 6 6 18M6 6l12 12"/>',
+    pendente: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/>',
+    prime: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'
+  };
+  function icone(nome) { return '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true">' + ICONES[nome] + '</svg>'; }
+
+  function dado(rotulo, valor, texto) {
+    return '<div><dt>' + escapar(rotulo) + '</dt><dd' + (texto ? ' class="texto"' : '') + '>' + escapar(valor || '—') + '</dd></div>';
+  }
+
+  function desenharCartao() {
+    var i = estado.ultimo;
+    if (!i) return;
+    var h;
+    if (i.res === 'pendente') {
+      h = '<div class="resultado rep receb-pendente"><div class="resultado-icone">' + icone('pendente') + '</div><div class="receb-corpo">' +
+        '<div class="resultado-titulo">Consultando…</div><div class="resultado-id">' + escapar(i.codigo) + '</div></div></div>';
+    } else if (i.res === 'erro') {
+      h = '<div class="resultado stop"><div class="resultado-icone">' + icone('nao') + '</div><div class="receb-corpo">' +
+        '<div class="resultado-titulo">Falha ao conferir</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
+        '<div class="resultado-sub">' + escapar(i.erro) + '</div>' +
+        '<div><button type="button" class="btn btn-secundario" data-tentar="' + i.id + '">Tentar de novo</button></div></div></div>';
+    } else if (i.res === 'nao') {
+      h = '<div class="resultado stop"><div class="resultado-icone">' + icone('nao') + '</div><div class="receb-corpo">' +
+        '<div class="resultado-titulo">Não encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
+        '<div class="resultado-sub">Nenhuma linha da Base_Dados com esta Autorização Postagem ou Código convertido. Confira a etiqueta.</div>' +
+        (i.repetido ? '<div class="aviso aviso-divergencia">Repetido: já bipado hoje às ' + escapar(i.repetido.hora) + '</div>' : '') +
+        '</div></div>';
+    } else {
+      var itens = i.itens || [];
+      var outros = itens.slice(1);
+      h = '<div class="resultado ok"><div class="resultado-icone">' + icone('ok') + '</div><div class="receb-corpo">' +
+        '<div class="resultado-titulo">Encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
+        (i.prime ? '<div class="receb-prime" role="alert">' + icone('prime') + '<span>PRIME</span><small>Cliente Prime</small></div>' : '') +
+        (i.parceiro ? '<div class="receb-parceiro"><small>Parceiro</small><span>' + escapar(i.parceiro) + '</span></div>'
+          : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
+        '<dl class="receb-dados">' + dado('Protocolo', i.protocolo) + dado('Pedido', i.pedido) +
+        dado('Achado em', i.campo, true) + dado('Status tracking', i.status, true) + '</dl>' +
+        (i.repetido ? '<div class="aviso aviso-divergencia">Repetido: já bipado hoje às ' + escapar(i.repetido.hora) + '</div>' : '') +
+        (outros.length ? '<div class="aviso aviso-info">' + itens.length + ' protocolos com este código: ' +
+          itens.map(function (o) { return escapar(o.protocolo) + (o.parceiro ? ' (' + escapar(o.parceiro) + ')' : '') + (o.prime ? ' · Prime' : ''); }).join(', ') + '</div>' : '') +
+        '</div></div>';
+    }
+    el.resultado.innerHTML = h;
+  }
+
+  function chipResultado(i) {
+    if (i.res === 'ok') return '<span class="chip chip-sucesso">Encontrado</span>';
+    if (i.res === 'nao') return '<span class="chip chip-erro">Não encontrado</span>';
+    if (i.res === 'erro') return '<span class="chip chip-erro" title="' + escapar(i.erro) + '">Falha</span> <button type="button" class="btn btn-fantasma btn-linha" data-tentar="' + i.id + '">Tentar de novo</button>';
+    return '<span class="chip chip-neutro">Consultando…</span>';
+  }
+
+  function desenharTabela() {
+    var todas = lista();
+    var vis = todas.filter(passa);
+    var html = vis.slice(0, MAX_LINHAS).map(function (i) {
+      var st = i.status ? '<span class="chip ' + (window.classeStatus ? window.classeStatus(i.status) : 'chip-neutro') + '">' + escapar(i.status) + '</span>' : '—';
+      return '<tr data-res="' + i.res + '">' +
+        '<td class="mono">' + escapar(hora(i.dataHora)) + '</td>' +
+        '<td class="mono">' + escapar(i.codigo) + '</td>' +
+        '<td>' + chipResultado(i) + '</td>' +
+        '<td class="mono">' + escapar(i.protocolo || '—') + '</td>' +
+        '<td class="mono">' + escapar(i.pedido || '—') + '</td>' +
+        '<td>' + (i.parceiro ? '<span class="chip chip-info">' + escapar(i.parceiro) + '</span>' : '—') + '</td>' +
+        '<td>' + (i.prime ? '<span class="chip chip-divergencia">Prime</span>' : '—') + '</td>' +
+        '<td>' + st + '</td>' +
+        '<td class="obs">' + escapar(i.erro || i.observacao || '') + '</td></tr>';
+    }).join('');
+    el.linhas.innerHTML = html || '<tr><td colspan="9" class="obs">' + (todas.length ? 'Nenhuma bipagem neste filtro.' : 'Nenhuma bipagem ' + (estado.dia.hoje ? 'hoje' : 'em ' + escapar(estado.dia.texto)) + '.') + '</td></tr>';
+
+    var ok = todas.filter(function (i) { return i.res === 'ok'; });
+    var n = { total: todas.length, encontrados: ok.length, nao: todas.filter(function (i) { return i.res === 'nao'; }).length,
+      prime: ok.filter(function (i) { return i.prime; }).length, parceiro: ok.filter(function (i) { return i.parceiro; }).length };
+    var cls = { encontrados: 'sucesso', nao: 'bloqueio', prime: 'prime', parceiro: 'info' };
+    Object.keys(n).forEach(function (k) {
+      var v = el.kpis.querySelector('[data-kpi="' + k + '"]');
+      v.textContent = n[k];
+      v.className = 'kpi-valor' + (n[k] && cls[k] ? ' ' + cls[k] : '');
+    });
+    el.histTitulo.textContent = estado.dia.hoje ? 'Bipagens de hoje' : 'Bipagens de ' + estado.dia.texto;
+    var pend = todas.filter(function (i) { return i.res === 'pendente'; }).length;
+    var falhas = todas.filter(function (i) { return i.res === 'erro'; }).length;
+    el.histResumo.textContent = n.total + ' bipagem(ns) · ' + n.encontrados + ' encontrada(s) · ' + n.nao + ' não encontrada(s)' +
+      (pend ? ' · ' + pend + ' consultando' : '') + (falhas ? ' · ' + falhas + ' com falha' : '') +
+      (vis.length > MAX_LINHAS ? ' · mostrando ' + MAX_LINHAS + ' de ' + vis.length : '');
+    Array.prototype.forEach.call(el.filtro.querySelectorAll('button'), function (b) {
+      var f = b.getAttribute('data-filtro');
+      b.classList.toggle('ativo', f === estado.filtro);
+      var c = f === 'todos' ? n.total : f === 'encontrados' ? n.encontrados : n[f];
+      b.textContent = b.textContent.replace(/\s*\(\d+\)$/, '') + ' (' + c + ')';
+    });
+  }
+
+  function desenharFila() {
+    var n = estado.fila.length + (estado.ocupado ? 1 : 0);
+    el.fila.hidden = !n;
+    el.fila.textContent = n === 1 ? 'Conferindo 1' : 'Conferindo ' + n + ' (fila)';
+  }
+
+  function desenhar() { desenharCartao(); desenharTabela(); desenharFila(); }
+
+  function avisar(msg, erro) {
+    el.aviso.hidden = !msg;
+    el.aviso.className = 'aviso ' + (erro ? 'aviso-perigo' : 'aviso-info');
+    el.aviso.textContent = msg || '';
+  }
+
+  /* ---------- Foco do leitor ---------- */
+
+  function marcarFoco() {
+    var dentro = document.activeElement === el.codigo;
+    el.foco.classList.toggle('fora', !dentro);
+    el.focoTexto.textContent = dentro ? 'Pronto para bipar' : 'Clique aqui para voltar a bipar';
+  }
+  function refocar() {
+    var a = document.activeElement;
+    if (!vistaAberta()) return;
+    if (!a || a === document.body || a === el.codigo || el.resultado.contains(a)) el.codigo.focus();
+  }
+
+  /* ---------- JSON ---------- */
+
+  function baixarJson() {
+    var regs = lista().filter(function (i) { return i.res === 'ok' || i.res === 'nao'; }).slice().reverse();
+    var ok = regs.filter(function (i) { return i.res === 'ok'; });
+    var json = { versao: 1, data: estado.dia.texto, geradoEm: agoraTexto(), total: regs.length, encontrados: ok.length,
+      naoEncontrados: regs.length - ok.length, prime: ok.filter(function (i) { return i.prime; }).length,
+      comParceiro: ok.filter(function (i) { return i.parceiro; }).length,
+      bipagens: regs.map(function (i) {
+        return { dataHora: i.dataHora, codigo: i.codigo, encontrado: i.res === 'ok' ? 'Sim' : 'Não', campo: i.campo || '',
+          protocolo: i.protocolo || '', pedido: i.pedido || '', parceiro: i.parceiro || '', prime: i.prime ? 'Sim' : 'Não',
+          status: i.status || '', observacao: i.observacao || '' };
+      }) };
+    var p = estado.dia.texto.split('/');
+    var nome = 'Recebimento_' + p[2] + '-' + p[1] + '-' + p[0] + '.json';
+    try {
+      var url = URL.createObjectURL(new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' }));
+      var a = document.createElement('a');
+      a.href = url; a.download = nome;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+      avisar(nome + ' baixado (' + regs.length + ' bipagem(ns)).');
+    } catch (e) {
+      avisar('O navegador não deixou baixar o arquivo; use "Gerar JSON no Drive".', true);
+    }
+  }
+
+  function gerarDrive() {
+    el.drive.disabled = true;
+    avisar('Gerando o JSON de ' + estado.dia.texto + ' no Drive…');
+    google.script.run
+      .withSuccessHandler(function (msg) { el.drive.disabled = false; avisar(msg); })
+      .withFailureHandler(function (e) { el.drive.disabled = false; avisar('Erro ao gerar o JSON: ' + erroTexto(e), true); })
+      .painelRecebimentoGerarJson(estado.dia.texto);
+  }
+
+  /* ---------- Início ---------- */
+
+  function iniciar() {
+    if (estado.iniciado) return;
+    estado.iniciado = true;
+    ['codigo', 'conferir', 'foco', 'focoTexto', 'fila', 'som', 'resultado', 'kpis', 'histTitulo', 'histResumo', 'data',
+      'atualizar', 'baixar', 'drive', 'filtro', 'aviso', 'linhas'].forEach(function (k) {
+      el[k] = $('receb' + k.charAt(0).toUpperCase() + k.slice(1));
+    });
+    try { el.som.checked = localStorage.getItem(LOCAL_SOM) !== '0'; } catch (e) { /* sem armazenamento */ }
+    el.som.addEventListener('change', function () {
+      try { localStorage.setItem(LOCAL_SOM, el.som.checked ? '1' : '0'); } catch (e) { /* sem armazenamento */ }
+      el.codigo.focus();
+    });
+
+    el.codigo.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || (e.key === 'Tab' && el.codigo.value.trim())) {
+        e.preventDefault();
+        var v = el.codigo.value;
+        el.codigo.value = '';
+        enviar(v);
+      }
+    });
+    el.conferir.addEventListener('click', function () { var v = el.codigo.value; el.codigo.value = ''; enviar(v); el.codigo.focus(); });
+    el.codigo.addEventListener('focus', marcarFoco);
+    el.codigo.addEventListener('blur', function () { setTimeout(marcarFoco, 0); });
+    el.foco.addEventListener('click', function () { el.codigo.focus(); });
+    // depois de um botão, o foco volta ao campo (senão o Enter do leitor "clicaria" o botão de novo)
+    el.atualizar.addEventListener('click', function () { carregar(); el.codigo.focus(); });
+    el.baixar.addEventListener('click', function () { baixarJson(); el.codigo.focus(); });
+    el.drive.addEventListener('click', function () { gerarDrive(); el.codigo.focus(); });
+    el.data.addEventListener('change', function () {
+      var v = el.data.value; // aaaa-mm-dd
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+      var p = v.split('-');
+      definirDia(p[2] + '/' + p[1] + '/' + p[0]);
+    });
+    el.filtro.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-filtro]');
+      if (!b) return;
+      estado.filtro = b.getAttribute('data-filtro');
+      desenharTabela();
+      el.codigo.focus();
+    });
+    var vista = document.querySelector('.vista[data-vista="' + VISTA + '"]');
+    vista.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-tentar]');
+      if (t) { tentarDeNovo(t.getAttribute('data-tentar')); el.codigo.focus(); return; }
+      // clique fora de controles devolve o foco ao campo (o leitor "digita" onde estiver o foco)
+      if (!e.target.closest('button, input, select, textarea, a, label, table')) el.codigo.focus();
+    });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refocar(); });
+
+    definirDia(hoje());
+    estado.timer = setInterval(function () {
+      if (vistaAberta() && estado.dia.hoje && !estado.fila.length && !estado.ocupado) carregar();
+    }, RELER_MS);
+  }
+
+  document.addEventListener('vistamostrada', function (ev) {
+    if (ev.detail !== VISTA) return;
+    iniciar();
+    setTimeout(function () { el.codigo.focus(); marcarFoco(); }, 0);
+  });
+})();
+</script>

@@ -18,6 +18,7 @@
   <?!= include('EstiloShopee'); ?>
   <?!= include('EstiloAmazon'); ?>
   <?!= include('EstiloDevolucoes'); ?>
+  <?!= include('EstiloRecebimento'); ?>
   <?!= include('Tema'); ?>
 </head>
 <body>
@@ -64,7 +65,7 @@
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-6.7L3 9"/></svg>
         <span class="nav-texto">Devoluções</span>
       </button>
-      <button class="nav-item" data-vista="recebimento" data-titulo="Recebimento" data-subtitulo="Recebimento dos objetos do IN">
+      <button class="nav-item" data-vista="recebimento" data-titulo="Recebimento" data-subtitulo="Bipagem dos objetos recebidos: conferência com a Base_Dados">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
         <span class="nav-texto">Recebimento</span>
       </button>
@@ -114,13 +115,7 @@
 
     <?!= include('VistaDevolucoes'); ?>
 
-    <section class="vista" data-vista="recebimento" hidden>
-      <div class="card-container vazio">
-        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg></div>
-        <div class="vazio-titulo">Recebimento em construção</div>
-        <div class="vazio-texto">O recebimento dos objetos do IN aparecerá aqui.</div>
-      </div>
-    </section>
+    <?!= include('VistaRecebimento'); ?>
 
     <?!= include('VistaCruzamentos'); ?>
 
@@ -140,6 +135,7 @@
   <?!= include('TelaShopee'); ?>
   <?!= include('TelaAmazon'); ?>
   <?!= include('TelaDevolucoes'); ?>
+  <?!= include('TelaRecebimento'); ?>
   <?!= include('Navegacao'); ?>
 </body>
 </html>
