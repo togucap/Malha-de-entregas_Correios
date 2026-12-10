@@ -35,11 +35,41 @@
 }
 .receb-prime .icone { width: 26px; height: 26px; }
 .receb-prime small { font-size: 13px; font-weight: 600; letter-spacing: 0; }
-.receb-parceiro {
-  display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px;
-  border: 1px solid var(--blue); background: var(--blue-soft); color: var(--blue); font-size: 18px; font-weight: 700;
+/* parceiro com a cor da marca (tokens --marca-* em css/Tokens; parceiro fora da lista = azul) */
+.marca-outro { --marca: var(--blue); --marca-texto: var(--bg-card); }
+.marca-meli { --marca: var(--marca-meli); --marca-texto: var(--marca-meli-texto); }
+.marca-amazon { --marca: var(--marca-amazon); --marca-texto: var(--marca-amazon-texto); }
+.marca-shopee { --marca: var(--marca-shopee); --marca-texto: var(--marca-shopee-texto); }
+.marca-itau { --marca: var(--marca-itau); --marca-texto: var(--marca-itau-texto); }
+.marca-netshoes { --marca: var(--marca-netshoes); --marca-texto: var(--marca-netshoes-texto); }
+.marca-livelo { --marca: var(--marca-livelo); --marca-texto: var(--marca-livelo-texto); }
+.marca-intershop { --marca: var(--marca-intershop); --marca-texto: var(--marca-intershop-texto); }
+.receb-selo {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  width: 56px; height: 56px; border-radius: 12px; background: var(--marca); color: var(--marca-texto);
+  font-weight: 800; font-size: 17px; letter-spacing: 0.02em; line-height: 1;
 }
-.receb-parceiro small { font-size: 12px; font-weight: 600; color: var(--text-support); text-transform: uppercase; letter-spacing: 0.04em; }
+.receb-selo img { width: 100%; height: 100%; object-fit: contain; }
+.receb-parceiro {
+  display: flex; align-items: center; gap: 14px; padding: 10px 14px 10px 10px; border-radius: 12px;
+  border: 1px solid var(--border-color); border-left: 6px solid var(--marca); background: var(--bg-card);
+}
+.receb-parceiro-nome { display: flex; flex-direction: column; min-width: 0; }
+.receb-parceiro-nome small { font-size: 12px; font-weight: 600; color: var(--text-support); text-transform: uppercase; letter-spacing: 0.04em; }
+.receb-parceiro-nome span { font-size: 24px; font-weight: 800; color: var(--text-main); line-height: 1.15; overflow-wrap: anywhere; }
+.receb-parceiro-nome em { font-style: normal; font-size: 12px; color: var(--text-support); }
+.receb-chip-marca { background: var(--marca); color: var(--marca-texto); font-weight: 700; }
+/* encontrados do dia por parceiro */
+.receb-por-parceiro { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; }
+.receb-por-titulo { width: 100%; font-size: 12px; font-weight: 600; color: var(--text-support); text-transform: uppercase; letter-spacing: 0.04em; }
+.receb-por-item {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 999px;
+  border: 1px solid var(--border-color); background: var(--bg-subtle); font-size: 13px; font-weight: 600;
+}
+.receb-por-item .receb-selo { width: 26px; height: 26px; border-radius: 999px; font-size: 9px; }
+.receb-selo-longo { font-size: 14px; }
+.receb-por-item .receb-selo-longo { font-size: 7px; }
+.receb-por-item b { font-family: 'IBM Plex Mono', monospace; color: var(--text-main); }
 .receb-sem-parceiro { font-size: 13px; color: var(--text-support); }
 .receb-dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 16px; font-size: 13px; }
 .receb-dados dt { color: var(--text-support); font-size: 12px; font-weight: 600; }
@@ -108,6 +138,8 @@
   .receb-kpis .kpi { border-left: 0; border-top: 1px solid var(--border-color); }
   .receb-resultado .resultado { padding: 16px; gap: 12px; }
   .receb-resultado .resultado-id { font-size: 20px; }
+  .receb-selo { width: 44px; height: 44px; font-size: 14px; }
+  .receb-parceiro-nome span { font-size: 20px; }
   .receb-hist-acoes .btn { flex: 1 1 auto; }
 }
 </style>

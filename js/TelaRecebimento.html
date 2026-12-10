@@ -53,36 +53,108 @@
 
   /* ---------- Som ---------- */
 
+  /*
+   * Bip clássico de leitor de código de barras (dez/2026, pedido do usuário): tom único, agudo e curto,
+   * com ataque e fim secos (sem melodia). Repetido = dois bips; não encontrado/falha = o mesmo bip,
+   * grave e mais longo, para o operador perceber sem olhar a tela. Conferindo na base = sem som
+   * (o bip vem quando o resultado chega).
+   */
   var audio = null;
-  function tocar(notas) {
-    if (!el.som || !el.som.checked) return;
+  function tocar(bips) {
+    if (!bips || !el.som || !el.som.checked) return;
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended' && audio.resume) audio.resume();
       var t = audio.currentTime + 0.01;
-      notas.forEach(function (n) {
+      bips.forEach(function (b) {
         var o = audio.createOscillator(), g = audio.createGain();
-        o.type = n.tipo || 'sine'; o.frequency.value = n.f;
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + n.d);
+        o.type = 'square'; o.frequency.value = b.f;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.08, t + 0.004);
+        g.gain.setValueAtTime(0.08, t + b.d - 0.006);
+        g.gain.linearRampToValueAtTime(0, t + b.d);
         o.connect(g); g.connect(audio.destination);
-        o.start(t); o.stop(t + n.d + 0.02);
-        t += n.d + (n.pausa || 0.04);
+        o.start(t); o.stop(t + b.d + 0.01);
+        t += b.d + 0.07;
       });
     } catch (e) { /* sem áudio */ }
   }
+  var BIP = 2700, BIP_GRAVE = 440;
   var SONS = {
-    ok: [{ f: 1046, d: 0.12 }],
-    prime: [{ f: 880, d: 0.1 }, { f: 1175, d: 0.1 }, { f: 1568, d: 0.18 }],
-    repetido: [{ f: 784, d: 0.08 }, { f: 784, d: 0.08 }],
-    verificando: [{ f: 600, d: 0.06 }],
-    nao: [{ f: 196, d: 0.35, tipo: 'square' }, { f: 165, d: 0.35, tipo: 'square' }],
-    erro: [{ f: 220, d: 0.4, tipo: 'sawtooth' }]
+    ok: [{ f: BIP, d: 0.09 }],
+    repetido: [{ f: BIP, d: 0.07 }, { f: BIP, d: 0.07 }],
+    nao: [{ f: BIP_GRAVE, d: 0.4 }],
+    erro: [{ f: BIP_GRAVE, d: 0.4 }]
   };
   function somDo(item) {
     if (item.res === 'nao') return SONS.nao;
     if (item.res === 'erro') return SONS.erro;
-    return item.prime ? SONS.prime : item.repetido ? SONS.repetido : SONS.ok;
+    if (item.res !== 'ok') return null;
+    return item.repetido ? SONS.repetido : SONS.ok;
+  }
+
+  /* ---------- Marcas dos parceiros ---------- */
+
+  /*
+   * Parceiro_Nome → cor da marca (tokens --marca-* em css/Tokens; classe marca-<id> em css/EstiloRecebimento).
+   * termos = palavras procuradas no Parceiro_Nome (sem acento/maiúsculas, palavra inteira).
+   * logo = endereço https de uma imagem (opcional; vazio = sigla na cor da marca). Parceiro fora da lista = azul.
+   */
+  var MARCAS = [
+    { id: 'meli', nome: 'Mercado Livre', sigla: 'ML', termos: ['MERCADO LIVRE', 'MERCADOLIVRE', 'MERCADO LIBRE', 'MELI'], logo: '' },
+    { id: 'amazon', nome: 'Amazon', sigla: 'AMZ', termos: ['AMAZON'], logo: '' },
+    { id: 'shopee', nome: 'Shopee', sigla: 'SHP', termos: ['SHOPEE'], logo: '' },
+    { id: 'itau', nome: 'Itaú', sigla: 'ITAÚ', termos: ['ITAU'], logo: '' },
+    { id: 'netshoes', nome: 'Netshoes', sigla: 'NS', termos: ['NETSHOES', 'NET SHOES'], logo: '' },
+    { id: 'livelo', nome: 'Livelo', sigla: 'LV', termos: ['LIVELO'], logo: '' },
+    { id: 'intershop', nome: 'Inter Shop', sigla: 'IS', termos: ['INTERSHOP', 'INTER SHOP'], logo: '' }
+  ];
+  function semAcento(t) {
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  }
+  var cacheMarca = {};
+  function marcaDe(parceiro) {
+    var chave = semAcento(parceiro);
+    if (!chave) return null;
+    if (cacheMarca.hasOwnProperty(chave)) return cacheMarca[chave];
+    var achada = null;
+    MARCAS.some(function (m) {
+      return m.termos.some(function (t) {
+        if (new RegExp('(^|[^A-Z0-9])' + t.replace(/ /g, ' ?') + '($|[^A-Z0-9])').test(chave)) { achada = m; return true; }
+        return false;
+      });
+    });
+    var r = achada ? { id: achada.id, nome: achada.nome, sigla: achada.sigla, logo: achada.logo }
+      : { id: 'outro', nome: String(parceiro).trim(), sigla: siglaDe(parceiro), logo: '' };
+    cacheMarca[chave] = r;
+    return r;
+  }
+  function siglaDe(t) {
+    var p = semAcento(t).split(/[^A-Z0-9]+/).filter(Boolean);
+    return (p.length > 1 ? p[0].charAt(0) + p[1].charAt(0) : (p[0] || '?').slice(0, 3));
+  }
+  function parceirosDe(texto) {
+    return String(texto || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  function selo(m) {
+    return '<span class="receb-selo marca-' + m.id + (String(m.sigla).length > 3 ? ' receb-selo-longo' : '') + '" aria-hidden="true">' +
+      (m.logo ? '<img src="' + escapar(m.logo) + '" alt="">' : '<span>' + escapar(m.sigla) + '</span>') + '</span>';
+  }
+  function blocoParceiro(texto) {
+    return parceirosDe(texto).map(function (p) {
+      var m = marcaDe(p);
+      return '<div class="receb-parceiro marca-' + m.id + '">' + selo(m) +
+        '<div class="receb-parceiro-nome"><small>Parceiro</small><span>' + escapar(m.id === 'outro' ? p : m.nome) + '</span>' +
+        (m.id !== 'outro' && semAcento(p) !== semAcento(m.nome) ? '<em>' + escapar(p) + '</em>' : '') + '</div></div>';
+    }).join('');
+  }
+  function chipParceiro(texto) {
+    var ps = parceirosDe(texto);
+    if (!ps.length) return '—';
+    return ps.map(function (p) {
+      var m = marcaDe(p);
+      return '<span class="chip receb-chip-marca marca-' + m.id + '" title="' + escapar(p) + '">' + escapar(m.id === 'outro' ? p : m.nome) + '</span>';
+    }).join(' ');
   }
 
   /* ---------- Índice (IndexedDB + servidor) ---------- */
@@ -257,7 +329,6 @@
         return;
       }
       item.res = 'verificando'; // não está no índice: confere na planilha (protocolo importado depois do índice?)
-      tocar(SONS.verificando);
     }
     estado.fila.push(item);
     desenhar();
@@ -478,8 +549,7 @@
       h = '<div class="resultado ok"><div class="resultado-icone">' + icone('ok') + '</div><div class="receb-corpo">' +
         '<div class="resultado-titulo">Encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
         (i.prime ? '<div class="receb-prime" role="alert">' + icone('prime') + '<span>PRIME</span><small>Cliente Prime</small></div>' : '') +
-        (i.parceiro ? '<div class="receb-parceiro"><small>Parceiro</small><span>' + escapar(i.parceiro) + '</span></div>'
-          : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
+        (i.parceiro ? blocoParceiro(i.parceiro) : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
         '<dl class="receb-dados">' + dado('Protocolo', i.protocolo) + dado('Pedido', i.pedido) +
         dado('Achado em', i.campo, true) + dado('Status tracking', i.status, true) + '</dl>' +
         rep +
@@ -505,6 +575,25 @@
     return t;
   }
 
+  /* contagem do dia por parceiro (encontrados), maior primeiro */
+  function desenharPorParceiro(ok) {
+    if (!el.porParceiro) return;
+    var cont = {}, ordem = [];
+    ok.forEach(function (i) {
+      parceirosDe(i.parceiro).forEach(function (p) {
+        var m = marcaDe(p), k = m.id === 'outro' ? 'outro:' + semAcento(p) : m.id;
+        if (!cont[k]) { cont[k] = { m: m, nome: m.id === 'outro' ? p : m.nome, n: 0 }; ordem.push(k); }
+        cont[k].n++;
+      });
+    });
+    ordem.sort(function (a, b) { return cont[b].n - cont[a].n || cont[a].nome.localeCompare(cont[b].nome); });
+    el.porParceiro.hidden = !ordem.length;
+    el.porParceiro.innerHTML = ordem.length ? '<span class="receb-por-titulo">Por parceiro</span>' + ordem.map(function (k) {
+      var c = cont[k];
+      return '<span class="receb-por-item marca-' + c.m.id + '">' + selo(c.m) + '<span>' + escapar(c.nome) + '</span><b>' + milhar(c.n) + '</b></span>';
+    }).join('') : '';
+  }
+
   function desenharTabela() {
     var todas = lista();
     var vis = todas.filter(passa);
@@ -517,7 +606,7 @@
         '<td>' + chipResultado(i) + '</td>' +
         '<td class="mono">' + escapar(i.protocolo || '—') + '</td>' +
         '<td class="mono">' + escapar(i.pedido || '—') + '</td>' +
-        '<td>' + (i.parceiro ? '<span class="chip chip-info">' + escapar(i.parceiro) + '</span>' : '—') + '</td>' +
+        '<td>' + chipParceiro(i.parceiro) + '</td>' +
         '<td>' + (i.prime ? '<span class="chip chip-divergencia">Prime</span>' : '—') + '</td>' +
         '<td>' + st + '</td>' +
         '<td class="obs">' + escapar(obsDaLinha(i)) + '</td></tr>';
@@ -533,6 +622,7 @@
       v.textContent = milhar(n[k]);
       v.className = 'kpi-valor' + (n[k] && cls[k] ? ' ' + cls[k] : '');
     });
+    desenharPorParceiro(ok);
     el.histTitulo.textContent = estado.dia.hoje ? 'Bipagens de hoje' : 'Bipagens de ' + estado.dia.texto;
     var pend = todas.filter(function (i) { return i.res === 'pendente' || i.res === 'verificando'; }).length;
     var falhas = todas.filter(function (i) { return i.res === 'erro'; }).length;
@@ -634,7 +724,7 @@
   function iniciar() {
     if (estado.iniciado) return;
     estado.iniciado = true;
-    ['codigo', 'conferir', 'foco', 'focoTexto', 'fila', 'som', 'resultado', 'kpis', 'histTitulo', 'histResumo', 'data',
+    ['codigo', 'conferir', 'foco', 'focoTexto', 'fila', 'som', 'resultado', 'kpis', 'porParceiro', 'histTitulo', 'histResumo', 'data',
       'atualizar', 'baixar', 'drive', 'filtro', 'aviso', 'linhas', 'indice', 'alertas'].forEach(function (k) {
       el[k] = $('receb' + k.charAt(0).toUpperCase() + k.slice(1));
     });
