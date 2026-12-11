@@ -1,9 +1,11 @@
 /**
- * Cadeia de atualização (ordem de dez/2026): importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon) e, em
- * seguida, dispara sozinha
- *   1) relatórios antes do tracking (Anymarket OUT: Parceiro_Nome e Pedido_Parceiro) -> 2) tracking ->
+ * Cadeia de atualização (ordem de dez/2026): importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon e a
+ * Base_Correios, do Consolidado_Correios) e, em seguida, dispara sozinha
+ *   1) relatórios antes do tracking (Anymarket OUT: Parceiro_Nome e Pedido_Parceiro; Ordem de serviço × Base_Correios:
+ *      Nome do produto e Número do Pedido) -> 2) tracking ->
  *   3) relatórios depois do tracking (itens de CRUZAMENTOS com aposTracking: Ordem de serviço, que cruza pedido +
- *      rastreio e precisa do "Código convertido" já atualizado, e Lista MSPC, que depende dela) -> 4) Payload_Tracking.
+ *      rastreio e precisa do "Código convertido" já atualizado, e Lista MSPC, que depende dela) -> 4) Payload_Tracking
+ *   -> 5) limpeza: exclui as colunas vazias de todas as abas (gs/LimpezaPlanilha; limite de células do Sheets).
  * Antes de dez/2026 os três relatórios rodavam antes do tracking: a Ordem de serviço comparava rastreios ainda não
  * convertidos e dava falsos positivos/negativos.
  * Cada etapa roda nas suas próprias execuções (com as continuações automáticas de sempre); quando
@@ -15,19 +17,20 @@
  * - menu Correios › "Importar protocolos e atualizar tudo" (menuImportarProtocolos, Importacao.gs);
  * - gatilho de tempo criado no Apps Script para executarCadeiaCompleta (ex.: todo dia às 7h);
  * - botões do painel (acaoPainel).
- * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|cruzamentosFinais|json|concluida,
+ * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|cruzamentosFinais|json|limpeza|concluida,
  *   inicio, fim, origem, alertas: [texto] }.
  * Importação com erro para a cadeia (a base não mudou); erro nos relatórios não impede as etapas seguintes
  * (a cadeia termina como "alerta").
  */
 
 const FUNCAO_CONTINUAR_CADEIA = 'continuarCadeia';
-const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: 'cruzamentosFinais', cruzamentosFinais: 'json', json: null };
+const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: 'cruzamentosFinais', cruzamentosFinais: 'json', json: 'limpeza', limpeza: null };
 const NOMES_ETAPA_CADEIA = {
-  cruzamentos: 'relatórios antes do tracking (Anymarket)',
+  cruzamentos: 'relatórios antes do tracking (Anymarket e Ordem de serviço × Base_Correios)',
   tracking: 'tracking',
   cruzamentosFinais: 'relatórios depois do tracking (Ordem de serviço e Lista MSPC)',
-  json: 'Payload_Tracking'
+  json: 'Payload_Tracking',
+  limpeza: 'limpeza das colunas vazias'
 };
 
 // ids dos relatórios de cada etapa da cadeia (aposTracking em CRUZAMENTOS); lido dentro das funções
@@ -55,7 +58,7 @@ function executarCadeiaCompleta(e) {
 
   removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
   gravarStatus_('cadeia', {
-    estado: 'executando', etapa: 'importacao', inicio: Date.now(), fim: null, origem: origem, alertas: [],
+    estado: 'executando', etapa: 'importacao', inicio: Date.now(), fim: null, origem: origem, alertas: [], limpeza: null,
     mensagem: 'Importando protocolos.'
   });
 
@@ -67,9 +70,14 @@ function executarCadeiaCompleta(e) {
   // abas Retorno_Extensão_Shopee e Retorno_Extensão_Amazon (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
   const ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
   const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
-  const alertas = [ret, retAmazon].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
+  // aba Base_Correios (Consolidado_Correios): antes dos relatórios, que a cruzam com a Ordem de serviço; erro vira alerta
+  const correios = typeof importarBaseCorreios_ === 'function' ? importarBaseCorreios_('cadeia')
+    : { ok: false, msg: 'Base_Correios não atualizada: script BaseCorreios ausente no projeto.' };
+  gravarStatus_('cadeia', { mensagem: 'Importação: ' + correios.msg });
+  const alertas = [ret, retAmazon, correios].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
-  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' Em seguida, sozinho: Anymarket → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking (acompanhe no painel, vista Cruzamentos).';
+  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + correios.msg +
+    ' Em seguida, sozinho: Anymarket e Ordem de serviço × Base_Correios → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking → limpeza das colunas vazias (acompanhe no painel, vista Cruzamentos).';
 }
 
 /**
@@ -85,7 +93,8 @@ function avancarCadeia_(etapa, alerta) {
   if (!proxima) {
     gravarStatus_('cadeia', {
       estado: alertas.length ? 'alerta' : 'ok', etapa: 'concluida', fim: Date.now(), alertas: alertas,
-      mensagem: alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, Anymarket, tracking, Ordem de serviço, Lista MSPC e Payload_Tracking atualizados.'
+      mensagem: (alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, Base_Correios, Anymarket, tracking, Ordem de serviço, Lista MSPC e Payload_Tracking atualizados.') +
+        (c.limpeza ? ' Limpeza: ' + c.limpeza : '')
     });
     removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
     return;
@@ -123,6 +132,15 @@ function continuarCadeia(e) {
       msg = alerta;
     }
     avancarCadeia_('json', alerta);
+  } else if (c.etapa === 'limpeza') {
+    // depois de tudo gravado: exclui as colunas vazias de todas as abas (limite de 10 milhões de células)
+    const r = typeof limparColunasVazias_ === 'function' ? limparColunasVazias_('cadeia')
+      : { ok: false, msg: 'Limpeza de colunas não feita: script LimpezaPlanilha ausente no projeto.' };
+    msg = r.msg;
+    if (msg !== MSG_OCUPADO) {
+      if (r.ok) gravarStatus_('cadeia', { limpeza: r.msg });
+      avancarCadeia_('limpeza', r.ok ? null : r.msg);
+    }
   } else {
     return;
   }

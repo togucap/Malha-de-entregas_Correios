@@ -884,7 +884,12 @@ function guardarJsonNoCache_(meta, pedacos, dados) {
 function obterAbaPainel_(nome, cabecalho) {
   const ss = CONFIG.PLANILHA.ID ? SpreadsheetApp.openById(CONFIG.PLANILHA.ID) : SpreadsheetApp.getActiveSpreadsheet();
   let aba = ss.getSheetByName(nome);
-  if (aba) return aba;
+  if (aba) {
+    // a limpeza de colunas vazias (gs/LimpezaPlanilha) pode ter excluído uma coluna do cabeçalho ainda sem título
+    // (ex.: "Comentário" na aba Eventos antiga): garante a largura antes de gravar por posição
+    if (cabecalho) garantirColunasAba_(aba, cabecalho.length);
+    return aba;
+  }
   aba = ss.insertSheet(nome);
   aba.getRange(1, 1, aba.getMaxRows(), aba.getMaxColumns()).setNumberFormat('@');
   if (cabecalho) {
@@ -894,6 +899,11 @@ function obterAbaPainel_(nome, cabecalho) {
   try { aba.protect().setDescription('Gerada pelo script (dados do painel). Não editar.').setWarningOnly(true); } catch (e) { /* sem permissão */ }
   aba.hideSheet();
   return aba;
+}
+
+function garantirColunasAba_(aba, ultimaColuna) {
+  const faltam = ultimaColuna - aba.getMaxColumns();
+  if (faltam > 0) aba.insertColumnsAfter(aba.getMaxColumns(), faltam);
 }
 
 function garantirLinhas_(aba, ultimaLinha) {

@@ -22,12 +22,13 @@
   var TAREFAS_RELATORIO = {
     parceiros: 'Traz Parceiro e Pedido do parceiro',
     ordemServico: 'Marca a assistência técnica (pedido + rastreio)',
+    osCorreios: 'Traz produto e pedido da OS para a Base_Correios',
     listaMspc: 'Marca a entrada no estoque (Sim/Não)'
   };
   var ROTULOS = { '': 'Sem registro', agendado: 'Na fila', executando: 'Trabalhando', aguardando: 'Aguardando continuação', ok: 'Concluído', alerta: 'Atenção', erro: 'Erro', parado: 'Cancelado' };
   var CHIPS = { '': 'chip-neutro', parado: 'chip-neutro', agendado: 'chip-info', executando: 'chip-marca', aguardando: 'chip-marca', ok: 'chip-sucesso', alerta: 'chip-divergencia', erro: 'chip-erro' };
   var ETAPAS = { importacao: 'Balcão (protocolos)', cruzamentos: 'Triagem (relatórios)', tracking: 'Carteiros (tracking)', json: 'Expedição (JSON)', cadeia: 'Coordena todas' };
-  var NOMES_CADEIA = { importacao: 'Protocolos', cruzamentos: 'Anymarket', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', json: 'Payload JSON', concluida: 'Concluída' };
+  var NOMES_CADEIA = { importacao: 'Protocolos', cruzamentos: 'Anymarket e Correios × OS', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', json: 'Payload JSON', limpeza: 'Limpeza de colunas', concluida: 'Concluída' };
 
   var C = {};
   var CORES = ['ag-piso-a', 'ag-piso-b', 'ag-piso-linha', 'ag-faixa', 'ag-parede-esq', 'ag-parede-dir', 'ag-parede-topo', 'ag-movel-topo', 'ag-movel-esq', 'ag-movel-dir',

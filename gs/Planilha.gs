@@ -56,7 +56,8 @@ function onOpen() {
     .addItem('Contar consultas pendentes (OUT e IN)', 'menuContarPendentes')
     .addItem('Cancelar continuação automática', 'menuCancelarContinuacao')
     .addSeparator()
-    .addItem('Importar protocolos e atualizar tudo (Anymarket → tracking → OS/MSPC → JSON)', 'menuImportarProtocolos')
+    .addItem('Importar protocolos e atualizar tudo (Anymarket/Correios × OS → tracking → OS/MSPC → JSON → limpeza)', 'menuImportarProtocolos')
+    .addItem('Importar Consolidado_Correios (Base_Correios)', 'menuImportarBaseCorreios')
     .addItem('Cruzar com relatórios do Drive', 'menuCruzarRelatorios')
     .addItem('Importar Retorno_Extensão (Shopee)', 'menuImportarRetornoExtensao')
     .addItem('Importar Retorno_Extensão (Amazon)', 'menuImportarRetornoExtensaoAmazon')
@@ -66,6 +67,7 @@ function onOpen() {
     .addItem('Gerar JSON do recebimento (hoje)', 'menuGerarJsonRecebimento')
     .addItem('Regerar dados do painel', 'menuRegerarPainelDados')
     .addItem('Regerar dados do painel IN', 'menuRegerarPainelIn')
+    .addItem('Excluir colunas vazias de todas as abas', 'menuLimparColunasVazias')
     .addSeparator()
     .addItem('Abrir painel', 'abrirPainel')
     .addItem('Tela de teste das APIs', 'abrirTeste')
@@ -845,7 +847,8 @@ function garantirColuna_(aba, nome, formato) {
   return col;
 }
 
+// "Nº", "N°" e "No" valem o mesmo (º e ° não se decompõem no NFD; relatórios usam os dois)
 function normalizarTexto_(v) {
-  return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return String(v == null ? '' : v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u00BA\u00B0\u02DA]/g, 'o')
     .replace(/\s+/g, ' ').trim().toLowerCase();
 }

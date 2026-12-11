@@ -12,11 +12,15 @@
  *                      e o código da própria coluna "Autorização Postagem")
  *   ignorarLinhasDe    (opcional) id de um cruzamento anterior: as linhas que tiveram correspondência
  *                      nele não são cruzadas aqui (a coluna fica vazia)
+ *   abaBase            (opcional) aba cruzada em vez da base (ex.: 'Base_Correios'); sem ela, CONFIG.PLANILHA.ABA
+ *   prefixoChave       (opcional) só as linhas da aba cuja chave começa com este texto são cruzadas (ex.: 'SO');
+ *                      as demais são ignoradas. Chave do relatório sem o prefixo também casa com prefixo + chave.
  *   aposTracking       (opcional) true = na cadeia, roda depois do tracking (Cadeia.gs); os demais rodam antes.
  *                      O menu "Cruzar com relatórios do Drive" e o botão do painel continuam rodando todos, na ordem da lista.
  *   colunas            gravadas na base, de dois tipos:
  *     { relatorio: 'Coluna do relatório', base: 'Coluna da base' } -> traz o valor da coluna
  *       + texto: true -> coluna formatada como texto antes de gravar (números longos sem notação científica)
+ *       + maxCaracteres: N -> grava só os N primeiros caracteres do valor
  *     { base: 'Coluna da base', presenca: true }                    -> "Sim" / "Não" se a chave consta no relatório
  *
  * Regras:
@@ -46,6 +50,22 @@ const CRUZAMENTOS = [
     colunas: [
       { relatorio: 'Parceiro', base: 'Parceiro_Nome' },
       { relatorio: 'parceiro_pedido', base: 'Pedido_Parceiro', texto: true }
+    ]
+  },
+  {
+    // dez/2026: Base_Correios (Consolidado_Correios, gs/BaseCorreios) × Ordem de serviço, antes do tracking
+    id: 'osCorreios',
+    rotulo: 'Correios × OS',
+    pasta: '15e1QbjoUii-tvNa180pwRcAKJTyxQlkP',
+    arquivo: 'Relatorio Ordem de Serviço - Consolidado',
+    aba: '',
+    abaBase: 'Base_Correios',
+    chaveBase: 'Controle do Cliente',
+    chaveRelatorio: 'Nº Ordem de Serviço',
+    prefixoChave: 'SO', // só "Controle do Cliente" que começa com SO; os demais são ignorados
+    colunas: [
+      { relatorio: 'Nome do produto', base: 'Nome do produto', maxCaracteres: 50 }, // no relatório o nome vem repetido e longo
+      { relatorio: 'Número do Pedido', base: 'Número do Pedido', texto: true }
     ]
   },
   {
@@ -207,9 +227,10 @@ function executarCruzamentos_(estado) {
   while (estado.etapa < itens.length) {
     const c = itens[estado.etapa];
     statusRelatorio_(c.id, { estado: 'executando', mensagem: estado.csv ? 'Continuando a leitura.' : 'Lendo o relatório.' });
-    let r;
+    let r, abaItem = aba;
     try {
-      r = executarEtapaCruzamento_(aba, c, prazo, estado.csv);
+      abaItem = abaDoCruzamento_(aba, c);
+      r = executarEtapaCruzamento_(abaItem, c, prazo, estado.csv);
     } catch (e) {
       apagarBits_(c.id);
       r = { concluida: true, erro: true, msg: c.arquivo + ': ERRO – ' + mensagemErro_(e) };
@@ -226,6 +247,7 @@ function executarCruzamentos_(estado) {
     }
 
     statusRelatorio_(c.id, { estado: r.erro ? 'erro' : 'ok', progresso: null, fim: Date.now(), mensagem: r.msg });
+    if (c.abaBase && abaItem !== aba) notaCruzamentoAba_(abaItem, c, r.msg); // resultado também na aba cruzada
     estado.resultados.push(r.msg);
     if (r.erro) estado.erros = (estado.erros || 0) + 1;
     estado.csv = null;
@@ -252,6 +274,11 @@ function executarCruzamentos_(estado) {
  */
 function executarEtapaCruzamento_(aba, c, prazo, retomada) {
   const cab = CONFIG.PLANILHA.LINHA_CABECALHO;
+  // chave da linha da aba; com prefixoChave, a que não começa com ele fica de fora ('')
+  const chaveLinha = function (v) {
+    const k = chaveCruzamento_(v);
+    return k && c.prefixoChave && k.indexOf(c.prefixoChave) !== 0 ? '' : k;
+  };
   const colChave = indiceColuna_(aba, c.chaveBase);
   if (!colChave) throw new Error('coluna "' + c.chaveBase + '" não encontrada na aba "' + aba.getName() + '"');
   const total = aba.getLastRow() - cab;
@@ -270,7 +297,7 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
   const rastreios = c.rastreioRelatorio ? codigosRastreioDaBase_(aba, total) : null;
   const linhasPorChave = Object.create(null); // só as chaves da base são guardadas durante a leitura
   pedidos.forEach(function (r, i) {
-    const pedido = chaveCruzamento_(r[0]);
+    const pedido = chaveLinha(r[0]);
     if (!pedido || (ignorar && ignorar[i])) return;
     const chaves = rastreios ? rastreios[i].map(function (cod) { return pedido + '|' + cod; }) : [pedido];
     chaves.forEach(function (k) { (linhasPorChave[k] = linhasPorChave[k] || []).push(i); });
@@ -289,14 +316,19 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
   const rel = percorrerRelatorio_(c.pasta, c.arquivo, c.aba, colunasLidas, function (v) {
     const pedido = chaveCruzamento_(v[0]);
     if (!pedido) return;
-    const linhas = linhasPorChave[c.rastreioRelatorio ? pedido + '|' + chaveCruzamento_(normalizarCodigo_(v[1])) : pedido];
+    let linhas = linhasPorChave[c.rastreioRelatorio ? pedido + '|' + chaveCruzamento_(normalizarCodigo_(v[1])) : pedido];
+    // relatório sem o prefixo (ex.: "123" na OS e "SO123" na aba)
+    if (!linhas && c.prefixoChave && !c.rastreioRelatorio && pedido.indexOf(c.prefixoChave) !== 0) linhas = linhasPorChave[c.prefixoChave + pedido];
     if (!linhas) return;
     for (let j = 0; j < linhas.length; j++) {
       const i = linhas[j];
       bits[0][i] = true;
       for (let k = 0; k < trazidas.length; k++) {
         const x = v[k + deslocamento];
-        if (x !== '' && x != null && !bits[k + 1][i]) { bits[k + 1][i] = true; novosValores[k][i] = x; }
+        if (x !== '' && x != null && !bits[k + 1][i]) {
+          bits[k + 1][i] = true;
+          novosValores[k][i] = trazidas[k].maxCaracteres ? String(x).trim().slice(0, trazidas[k].maxCaracteres).trim() : x;
+        }
       }
     }
   }, prazo, retomada);
@@ -322,10 +354,11 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
   }
 
   // fim do relatório: colunas de presença e contagem
-  let encontrados = 0, semCorrespondencia = 0, ignorados = 0;
+  let encontrados = 0, semCorrespondencia = 0, ignorados = 0, foraPrefixo = 0;
   pedidos.forEach(function (r, i) {
     if (!chaveCruzamento_(r[0])) return;
-    if (ignorar && ignorar[i]) ignorados++;
+    if (!chaveLinha(r[0])) foraPrefixo++;
+    else if (ignorar && ignorar[i]) ignorados++;
     else if (bits[0][i]) encontrados++;
     else semCorrespondencia++;
   });
@@ -333,7 +366,7 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
     const rng = aba.getRange(cab + 1, garantirColuna_(aba, col.base), total, 1);
     const valores = rng.getValues();
     for (let i = 0; i < total; i++) {
-      if (!chaveCruzamento_(pedidos[i][0])) continue;
+      if (!chaveLinha(pedidos[i][0])) continue;
       valores[i][0] = ignorar && ignorar[i] ? '' : bits[0][i] ? PRESENCA_SIM : PRESENCA_NAO;
     }
     rng.setValues(valores);
@@ -344,8 +377,31 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
     concluida: true,
     msg: rel.nome + ' (' + rel.linhas + ' linhas): ' + encontrados + ' encontrado(s), ' + semCorrespondencia +
       ' não encontrado(s)' + (ignorados ? ', ' + ignorados + ' ignorado(s) por ' + c.ignorarLinhasDe : '') +
-      ' (' + c.colunas.map(function (col) { return col.base; }).join(', ') + ').'
+      (foraPrefixo ? ', ' + foraPrefixo + ' fora do padrão "' + c.prefixoChave + '" (ignorada(s))' : '') +
+      ' (' + (c.abaBase ? aba.getName() + ': ' : '') + c.colunas.map(function (col) { return col.base; }).join(', ') + ').'
   };
+}
+
+// Aba cruzada pelo item: a base ou, com abaBase, outra aba da mesma planilha (achada sem acento/maiúsculas)
+function abaDoCruzamento_(base, c) {
+  if (!c.abaBase) return base;
+  const alvo = normalizarTexto_(c.abaBase);
+  const aba = base.getParent().getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0];
+  if (!aba) throw new Error('aba "' + c.abaBase + '" não encontrada' + (typeof BASE_CORREIOS !== 'undefined' && normalizarTexto_(BASE_CORREIOS.aba) === alvo
+    ? ' (importe o ' + BASE_CORREIOS.arquivo + ': menu Correios › "Importar Consolidado_Correios (Base_Correios)")' : ''));
+  return aba;
+}
+
+// Resultado na nota do cabeçalho da primeira coluna trazida da aba cruzada (abaBase)
+function notaCruzamentoAba_(aba, c, msg) {
+  try {
+    const col = indiceColuna_(aba, c.colunas[0].base);
+    if (!col) return;
+    const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
+    aba.getRange(CONFIG.PLANILHA.LINHA_CABECALHO, col).setNote('Último cruzamento com o ' + c.arquivo + ' (' + quando + '):\n' + msg);
+  } catch (e) {
+    console.warn('Nota do cruzamento ' + c.id + ': ' + mensagemErro_(e));
+  }
 }
 
 /**
