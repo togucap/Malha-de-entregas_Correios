@@ -97,7 +97,7 @@
 
   /*
    * Parceiro_Nome → cor da marca (tokens --marca-* em css/Tokens; classe marca-<id> em css/EstiloRecebimento).
-   * termos = palavras procuradas no Parceiro_Nome (sem acento/maiúsculas, palavra inteira).
+   * termos = palavras procuradas no Parceiro_Nome (sem acento/maiúsculas, palavra inteira; _ - . valem como espaço).
    * logo = endereço https de uma imagem (opcional; vazio = sigla na cor da marca). Parceiro fora da lista = azul.
    */
   var MARCAS = [
@@ -110,7 +110,8 @@
     { id: 'intershop', nome: 'Inter Shop', sigla: 'IS', termos: ['INTERSHOP', 'INTER SHOP'], logo: '' }
   ];
   function semAcento(t) {
-    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    // "_", "-", "." e outros separadores viram espaço: INTER_SHOP = INTER SHOP, MERCADO_LIVRE = MERCADO LIVRE
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
   }
   var cacheMarca = {};
   function marcaDe(parceiro) {
