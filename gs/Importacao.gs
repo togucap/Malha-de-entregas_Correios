@@ -8,6 +8,8 @@
  * Valor do protocolo (dez/2026): "Valor Venda" do relatório vai para a coluna "Valor_Protocolo" da base (criada no
  * fim se faltar, formato R$) nos protocolos novos e também nos que já estavam na base (o relatório é a fonte do valor;
  * valor vazio no relatório não apaga o da base). Relatório sem a coluna: importa o resto e avisa.
+ * Produtos e etiqueta (dez/2026): "Qtd Produtos", "Código do Produto", "Descrição do Produto" e "Etiqueta" do relatório
+ * vão para colunas de mesmo nome na base, com a mesma regra do valor (códigos e etiqueta em texto, com todos os dígitos).
  * Antes de gravar, guarda uma cópia oculta da aba ("<aba>_backup", substitui a anterior).
  * A chave (Protocolo) é comparada como nos cruzamentos (chaveCruzamento_).
  */
@@ -22,7 +24,14 @@ const IMPORTACAO_PROTOCOLOS = {
   colunas: ['Protocolo', 'Pedido', 'Cliente Prime', 'Dt. autorização', 'Dt. postagem',
     'Autorização Postagem', 'Tipo da Solicitação', 'Tipo abertura'],
   // colunas do relatório gravadas em coluna de outro nome na base, atualizadas também nos protocolos que já existiam
-  valores: [{ relatorio: 'Valor Venda', base: 'Valor_Protocolo', formato: '"R$" #,##0.00' }]
+  // (texto: true = coluna em formato texto "@", número vira texto com todos os dígitos)
+  valores: [
+    { relatorio: 'Valor Venda', base: 'Valor_Protocolo', formato: '"R$" #,##0.00' },
+    { relatorio: 'Qtd Produtos', base: 'Qtd Produtos', formato: '0' },
+    { relatorio: 'Código do Produto', base: 'Código do Produto', formato: '@', texto: true },
+    { relatorio: 'Descrição do Produto', base: 'Descrição do Produto', formato: '@', texto: true },
+    { relatorio: 'Etiqueta', base: 'Etiqueta', formato: '@', texto: true }
+  ]
 };
 
 // Menu: importa e dispara a cadeia (relatórios do Drive -> tracking -> Payload_Tracking), ver Cadeia.gs
@@ -94,7 +103,9 @@ function importar_() {
     const chave = chaveCruzamento_(v[jChave]);
     if (!chave) return;
     valores.forEach(function (x, k) {
-      if (!vazio(v[n + k]) && !(chave in valorRel[k])) valorRel[k][chave] = v[n + k];
+      if (!vazio(v[n + k]) && !(chave in valorRel[k])) {
+        valorRel[k][chave] = x.texto ? String(numeroComoTexto_(v[n + k])).trim() : v[n + k];
+      }
     });
     if (vazio(v[jObrig])) { relSemAutorizacao++; return; }
     if (noRelatorio[chave]) { relRepetidos++; return; }
@@ -117,7 +128,9 @@ function importar_() {
   const aplicarValores = function (r, chave) {
     let mudou = false;
     posValor.forEach(function (pos, k) {
-      if (pos < 0 || !(chave in valorRel[k])) return;
+      if (pos < 0) return;
+      if (valores[k].texto) r[pos] = numeroComoTexto_(r[pos]); // número já gravado mantém todos os dígitos
+      if (!(chave in valorRel[k])) return;
       const novo = valorRel[k][chave];
       if (String(r[pos]) !== String(novo)) { r[pos] = novo; mudou = true; }
     });
@@ -150,29 +163,31 @@ function importar_() {
     adicionados++;
   });
 
-  const nomesValor = valores.map(function (x) { return x.base; }).join(', ');
+  const nomesValor = valores.filter(function (x, k) { return posValor[k] >= 0; })
+    .map(function (x) { return x.base; }).join(', ');
+  const semColuna = valores.filter(function (x, k) { return posValor[k] < 0; });
   const resumo = rel.nome + ' (' + rel.linhas + ' linhas): ' + adicionados + ' protocolo(s) novo(s) adicionado(s), ' +
     jaExistiam + ' já existiam' +
     (relSemAutorizacao ? ', ' + relSemAutorizacao + ' sem autorização ignorado(s)' : '') +
     (relRepetidos ? ', ' + relRepetidos + ' repetido(s) no relatório' : '') +
     '. Base: ' + duplicados + ' duplicado(s) removido(s), ' + semAutorizacao + ' sem autorização removido(s)' +
-    (valores.length && posValor.some(function (p) { return p >= 0; })
-      ? ', ' + valoresAtualizados + ' protocolo(s) já existente(s) com ' + nomesValor + ' atualizado(s)' : '') +
+    (nomesValor ? ', ' + valoresAtualizados + ' protocolo(s) já existente(s) atualizado(s) em ' + nomesValor : '') +
     '. Total na base: ' + final.length + '.' +
-    (ausentes.length ? ' Atenção: coluna(s) ' + ausentes.map(function (c) { return '"' + c + '"'; }).join(', ') +
-      ' não encontrada(s) no relatório; ' + nomesValor + ' não foi atualizado.' : '');
+    (semColuna.length ? ' Atenção: coluna(s) ' + semColuna.map(function (x) { return '"' + x.relatorio + '"'; }).join(', ') +
+      ' não encontrada(s) no relatório; ' + semColuna.map(function (x) { return x.base; }).join(', ') + ' não atualizada(s).' : '');
   if (!adicionados && !duplicados && !semAutorizacao && !vazias && !valoresAtualizados) return resumo + ' Nada a alterar.';
 
   // 4) grava: cópia de segurança, bloco novo por cima e limpa as linhas que sobraram no fim
   fazerBackupAba_(aba);
   const faltam = cab + final.length - aba.getMaxRows();
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), faltam);
-  if (final.length) aba.getRange(cab + 1, 1, final.length, largura).setValues(final);
-  if (totalAntes > final.length) aba.getRange(cab + 1 + final.length, 1, totalAntes - final.length, largura).clearContent();
-  // linhas novas: formato do valor (garantirColuna_ só formata as linhas que já existiam ao criar a coluna)
+  // formato das colunas de valor antes de gravar (texto "@" antes, para o Sheets não converter códigos em número;
+  // garantirColuna_ só formata as linhas que já existiam ao criar a coluna)
   posValor.forEach(function (pos, k) {
     if (pos >= 0 && valores[k].formato && final.length) aba.getRange(cab + 1, pos + 1, final.length, 1).setNumberFormat(valores[k].formato);
   });
+  if (final.length) aba.getRange(cab + 1, 1, final.length, largura).setValues(final);
+  if (totalAntes > final.length) aba.getRange(cab + 1 + final.length, 1, totalAntes - final.length, largura).clearContent();
   regerarPainelDadosSeguro_('importação de protocolos');
   marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
 
