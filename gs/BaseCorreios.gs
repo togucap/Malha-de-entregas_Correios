@@ -14,6 +14,13 @@
  * (Base_Correios)" e importarBaseCorreios() no editor. Usa a trava do script; não roda com uma rodada de
  * cruzamentos em andamento (os cruzamentos guardam posições de linha).
  * O Remetente é dado de cliente: fica só na aba, nunca em mensagens ou registros.
+ *
+ * Classificação (dez/2026): ao fim de cada importação, toda linha da aba recebe na coluna "Classificação" (criada no
+ * fim se faltar) o resultado das regras de BASE_CORREIOS.classificacao sobre o Remetente, na ordem da lista (a
+ * primeira que casar vale): nome de assistência técnica → "Assistência"; começa com "DQS" → "MAGALU"; contém "_"
+ * → "MAGALU" (por isso as assistências vêm antes: "ROM_TECNOLOGIA" tem "_"). Nenhuma regra = célula vazia.
+ * A coluna é recalculada inteira a cada importação (mudou a lista, vale na próxima). Nomes comparados sem
+ * acento/maiúsculas, com "_", "-" e espaços repetidos valendo um espaço.
  */
 
 const BASE_CORREIOS = {
@@ -28,7 +35,17 @@ const BASE_CORREIOS = {
     { nome: 'Controle do Cliente', formato: '@', texto: true },
     { nome: 'Data da Postagem', formato: 'dd/mm/yyyy' },
     { nome: 'Remetente' }
-  ]
+  ],
+  // Classificação pelo Remetente (a primeira regra que casar vale; nenhuma = vazio)
+  classificacao: {
+    coluna: 'Classificação',
+    origem: 'Remetente',
+    regras: [
+      { rotulo: 'Assistência', nomes: ['ROM_TECNOLOGIA', 'ROM TECNOLOGIA EIRELI', 'CNS - ROM TECNOLOGIA EIRELI', 'DEAL4B', 'DEAL4B SOLUCOES EM TECNOLOGIA LTDA'] },
+      { rotulo: 'MAGALU', comecaCom: ['DQS'] },
+      { rotulo: 'MAGALU', contem: ['_'] }
+    ]
+  }
 };
 
 function menuImportarBaseCorreios() {
@@ -70,6 +87,40 @@ function valorBaseCorreios_(col, v) {
 
 function vazioBaseCorreios_(v) {
   return v === '' || v == null || String(v).trim() === '';
+}
+
+// Nome para comparar: sem acento/maiúsculas; "_", "-" e espaços repetidos = um espaço
+function nomeClassificacao_(v) {
+  return normalizarTexto_(v).replace(/[\s_\-]+/g, ' ').trim();
+}
+
+// Regras com os nomes já normalizados (montadas dentro da função, nunca no nível superior)
+function regrasClassificacao_() {
+  return BASE_CORREIOS.classificacao.regras.map(function (r) {
+    const nomes = Object.create(null);
+    (r.nomes || []).forEach(function (n) { nomes[nomeClassificacao_(n)] = true; });
+    return {
+      rotulo: r.rotulo,
+      nomes: r.nomes && r.nomes.length ? nomes : null,
+      comecaCom: (r.comecaCom || []).map(function (p) { return normalizarTexto_(p); }),
+      contem: r.contem || []
+    };
+  });
+}
+
+/** Classificação de um Remetente ('' = nenhuma regra). */
+function classificarRemetente_(remetente, regras) {
+  const bruto = String(remetente == null ? '' : remetente).trim();
+  if (!bruto) return '';
+  const nome = nomeClassificacao_(bruto);
+  const inicio = normalizarTexto_(bruto);
+  for (let i = 0; i < regras.length; i++) {
+    const r = regras[i];
+    if (r.nomes && r.nomes[nome]) return r.rotulo;
+    if (r.comecaCom.some(function (p) { return p && inicio.indexOf(p) === 0; })) return r.rotulo;
+    if (r.contem.some(function (t) { return t && bruto.indexOf(t) >= 0; })) return r.rotulo;
+  }
+  return '';
 }
 
 function iguaisBaseCorreios_(a, b) {
@@ -116,6 +167,9 @@ function consolidarBaseCorreios_() {
   // 2) aba: atualiza as autorizações que já estão nela
   const aba = obterAbaBaseCorreios_(true);
   const pos = cols.map(function (c) { return garantirColuna_(aba, c.nome, c.formato) - 1; });
+  const cls = cfg.classificacao;
+  const jOrigem = cols.map(function (c) { return c.nome; }).indexOf(cls.origem);
+  const pClass = garantirColuna_(aba, cls.coluna) - 1;
   const largura = aba.getLastColumn();
   const totalAntes = Math.max(0, aba.getLastRow() - cab);
   const linhas = totalAntes ? aba.getRange(cab + 1, 1, totalAntes, largura).getValues() : [];
@@ -147,14 +201,27 @@ function consolidarBaseCorreios_() {
     novas++;
   });
 
+  // 4) classificação de todas as linhas pelo Remetente (recalculada a cada importação)
+  const regras = regrasClassificacao_();
+  const contagem = Object.create(null);
+  let semClasse = 0, classesMudaram = 0;
+  linhas.forEach(function (r) {
+    const c = classificarRemetente_(r[pos[jOrigem]], regras);
+    if (c) contagem[c] = (contagem[c] || 0) + 1; else semClasse++;
+    if (String(r[pClass] == null ? '' : r[pClass]) !== c) { r[pClass] = c; classesMudaram++; }
+  });
+  const textoClasses = Object.keys(contagem).map(function (k) { return contagem[k] + ' ' + k; });
+  if (semClasse) textoClasses.push(semClasse + ' sem classificação');
+
   const resumo = rel.nome + ' (' + rel.linhas + ' linhas): ' + novas + ' autorização(ões) nova(s), ' + atualizadas + ' atualizada(s)' +
     (semChave ? ', ' + semChave + ' sem "' + cfg.chave + '" ignorada(s)' : '') +
     (repetidos ? ', ' + repetidos + ' repetida(s) no relatório' : '') +
     (repetidasNaAba ? ', ' + repetidasNaAba + ' linha(s) repetida(s) na aba (só a primeira é atualizada)' : '') +
-    '. Total na aba: ' + linhas.length + '.';
-  if (!novas && !atualizadas) return resumo + ' Nada a alterar.';
+    '. Total na aba: ' + linhas.length + '.' +
+    (linhas.length ? ' ' + cls.coluna + ': ' + textoClasses.join(', ') + '.' : '');
+  if (!novas && !atualizadas && !classesMudaram) return resumo + ' Nada a alterar.';
 
-  // 4) grava: formato das colunas antes (texto "@" antes de gravar, para o Sheets não converter códigos em número)
+  // 5) grava: formato das colunas antes (texto "@" antes de gravar, para o Sheets não converter códigos em número)
   const faltam = cab + linhas.length - aba.getMaxRows();
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), faltam);
   cols.forEach(function (c, j) { if (c.formato) aba.getRange(cab + 1, pos[j] + 1, linhas.length, 1).setNumberFormat(c.formato); });
