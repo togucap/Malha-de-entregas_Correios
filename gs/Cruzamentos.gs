@@ -123,6 +123,7 @@ function cruzarRelatorios() {
  */
 function iniciarCruzamentos_(origem, opcoes) {
   const op = opcoes || {};
+  const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
@@ -143,10 +144,34 @@ function iniciarCruzamentos_(origem, opcoes) {
     erroCruzamentos_(e, op.etapaCadeia);
     throw e;
   } finally {
-    regerarPainelDadosSeguro_('relatórios do Drive'); // colunas da base regravadas
-    marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
+    regerarPainelNosCruzamentos_(inicio); // colunas da base regravadas
     lock.releaseLock();
   }
+}
+
+/**
+ * Painel_JSON depois de uma execução dos cruzamentos (dez/2026). Antes regerava em toda execução (inclusive nas
+ * parciais de um CSV) e sem olhar o tempo: com a base grande, a regeneração levava minutos depois do resultado e
+ * podia passar do limite de 6 min do Apps Script (a execução era encerrada sem marcar nada). Agora:
+ *   - marca pendente antes (se a execução for encerrada no meio, a manutenção regera);
+ *   - rodada ainda em andamento: não regera (regera no fim da rodada);
+ *   - fim da rodada: regera se couber antes de LIMITE_EXECUCAO_MS (pela duração da última regeneração);
+ *     sem tempo, agenda uma execução própria em ~1 min (regerarPainelAgendado, gs/PainelDados).
+ * A tela IN só é marcada pendente (manterPainelIn regera).
+ */
+function regerarPainelNosCruzamentos_(inicio) {
+  marcarPainelInPendente_();
+  marcarPainelPendente_();
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(CRUZ_ESTADO_PROP)) return; // rodada continua na próxima execução
+  const duracao = Number(props.getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
+  if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
+    console.log(PAINEL_DADOS.ABA_JSON + ': sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) +
+      ' s); regera numa execução própria em ~1 min.');
+    agendarRegeneracaoPainel_();
+    return;
+  }
+  regerarPainelDadosSeguro_('relatórios do Drive');
 }
 
 // Cruzamentos da rodada: estado.ids (rodada parcial da cadeia) ou todos, sempre na ordem de CRUZAMENTOS
@@ -174,6 +199,7 @@ function statusRelatorio_(id, mudancas) {
 // Disparada pelos gatilhos de uso único agendados por executarCruzamentos_
 function continuarCruzamentos(e) {
   removerGatilhos_(FUNCAO_CONTINUAR_CRUZAMENTOS, e && e.triggerUid);
+  const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) { // outra execução em andamento: tenta de novo depois
     agendarGatilho_(FUNCAO_CONTINUAR_CRUZAMENTOS, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
@@ -185,12 +211,10 @@ function continuarCruzamentos(e) {
     if (!texto) return;
     estado = JSON.parse(texto);
     console.log(executarCruzamentos_(estado));
-    regerarPainelDadosSeguro_('relatórios do Drive');
-    marcarPainelInPendente_();
+    regerarPainelNosCruzamentos_(inicio);
   } catch (e) {
     erroCruzamentos_(e, estado && estado.etapaCadeia);
-    regerarPainelDadosSeguro_('relatórios do Drive');
-    marcarPainelInPendente_();
+    regerarPainelNosCruzamentos_(inicio);
     throw e;
   } finally {
     lock.releaseLock();

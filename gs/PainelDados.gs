@@ -204,6 +204,30 @@ function manterPainelDados() {
   }
 }
 
+/**
+ * Regeneração numa execução própria (dez/2026): quem não tem tempo para regerar (ex.: fim de uma rodada de
+ * cruzamentos) agenda esta função em ~1 min, em vez de esperar a manutenção de 30 min. Trava ocupada (ex.: a
+ * cadeia seguiu para o tracking): fica pendente e quem estiver com a trava, ou a manutenção, regera.
+ * Gatilho próprio: não mexe no acionador recorrente de manterPainelDados.
+ */
+function regerarPainelAgendado(e) {
+  removerGatilhos_('regerarPainelAgendado', e && e.triggerUid);
+  try {
+    console.log(regerarPainelDadosComTrava_('regeneração agendada', 5000));
+  } catch (err) {
+    console.warn('Regeneração agendada do Painel_JSON: ' + mensagemErro_(err) + ' Fica para a manutenção.');
+    marcarPainelPendente_();
+  }
+}
+
+function agendarRegeneracaoPainel_() {
+  try {
+    agendarGatilho_('regerarPainelAgendado', 60 * 1000);
+  } catch (e) {
+    console.warn('Regeneração do Painel_JSON não agendada (' + mensagemErro_(e) + '); fica para a manutenção.');
+  }
+}
+
 function regerarPainelDadosComTrava_(motivo, esperaMs) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(esperaMs)) throw new Error(MSG_OCUPADO);
