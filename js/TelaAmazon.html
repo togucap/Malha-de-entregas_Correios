@@ -10,7 +10,7 @@
  * - Em transporte, Entregue e Finalizados: cartões da aba base com Parceiro_Nome = Amazon (mesma regra da Shopee).
  *   "Em transporte" com linha na Retorno_Extensão_Amazon (Pedido_Amazon ou Pedido) mostra o statusDevolucao.
  * - Filtros FiltroMultiplo: Status tracking, Status da devolução (statusSolicitacao), Possível duplicidade,
- *   Entrada_Lista, Assistência técnica (cascata, como na Shopee). Mudança chama aplicarFiltrosAmazon.
+ *   Entrada_Lista, Assistência técnica, Transportadora (cascata, como na Shopee). Coletas das transportadoras como na Shopee. Mudança chama aplicarFiltrosAmazon.
  * - Janela do cartão: link "Abrir na Amazon" (linkAmazon; só https://sellercentral.amazon.com[.br]/).
  * - Coluna em foco, copiar em massa e finalizar em massa iguais aos da Shopee (ids próprios: …Amazon, massaAmazon…).
  * - Consulta em massa no campo de pesquisa (js/ConsultaMassa), seleção em Em transporte/Entregue (copiar, conferido
@@ -101,7 +101,7 @@
       c.i = i;
       if (c.tipo === 'base') c.tracking = { status: c.status, dataOcorrencia: c.dataOcorrencia, cidade: c.cidade, previsao: c.previsao,
         codigo: c.codigo, autorizacao: c.autorizacao, protocolo: c.protocolo, pedido: c.pedido };
-      c.busca = normalizar(c.titulo + ' ' + c.pedido);
+      c.busca = normalizar(c.titulo + ' ' + c.pedido + (c.coleta ? ' ' + c.coleta.transportadora + ' ' + c.coleta.nf : ''));
       c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
       c.chaves = [c.titulo, c.pedido, c.pedidoParceiro].map(cm().chave).filter(Boolean); // consulta em massa (valor exato)
       c.conferidoMs = c.conferido ? msData(c.conferido.em) : 0;
@@ -219,7 +219,8 @@
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
       (estado.doPendente && (!foco || foco === 'finalizados') ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
       (estado.conferidos && (!foco || foco === 'transporte') ? ' · Em transporte mostrando só os conferidos (o mais antigo primeiro)' : '') +
-      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Amazon fora da regra (noPayloadTracking)' : '');
+      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Amazon fora da regra (noPayloadTracking)' : '') +
+      (d.coletas && d.coletas.foraDoPendente ? ' · ' + numero(d.coletas.foraDoPendente) + ' pedido(s) do Pendente com coleta por transportadora (estão em Em transporte/Entregue)' : '');
 
     $('kanbanAmazon').classList.toggle('kanban-foco', !!foco);
     $('kanbanAmazon').innerHTML = colunas.map(function (col) {
@@ -242,7 +243,7 @@
           ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
           '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
           '<span class="interruptor-numero">' + numero(marcados[col.id]) + '</span></button></div>' : '') +
-        barraSelecao(col.id, titulo, itens) +
+        barraSelecao(col.id, titulo, itens.filter(selecionavel)) +
         (col.totalFora && !ligado ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
@@ -414,6 +415,8 @@
   /* ---------- Seleção (Em transporte e Entregue): copiar, marcar como conferido, finalizar ---------- */
 
   function chaveProt(c) { return String(c.protocolo || '').trim().toUpperCase(); }
+  // só o cartão da base (com protocolo) entra na seleção; o da coleta por transportadora não
+  function selecionavel(c) { return c.tipo === 'base' && !!chaveProt(c); }
 
   // dados novos: sai da seleção o protocolo que não está mais na coluna
   function podarSelecao(d) {
@@ -429,7 +432,7 @@
   // selecionados que a coluna mostra agora (pesquisa, filtros e switch): só eles entram nas ações
   function selecionadosDe(id) {
     var sel = estado.sel[id] || {};
-    return (estado.porColuna[id] || []).filter(function (c) { return sel[chaveProt(c)]; });
+    return (estado.porColuna[id] || []).filter(function (c) { return selecionavel(c) && sel[chaveProt(c)]; });
   }
 
   // barra da coluna: "Selecionar todos" (todos os cartões que a coluna mostra, não só os desenhados) e as ações
@@ -486,7 +489,7 @@
   function selecionarTodos(id, marcar) {
     if (ocupadoSel()) return;
     estado.sel[id] = {};
-    if (marcar) (estado.porColuna[id] || []).forEach(function (c) { estado.sel[id][chaveProt(c)] = true; });
+    if (marcar) (estado.porColuna[id] || []).filter(selecionavel).forEach(function (c) { estado.sel[id][chaveProt(c)] = true; });
     else estado.selAcao = null;
     desenhar();
   }
@@ -650,9 +653,11 @@
     } else {
       partes.push('<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span>' +
         (c.dataOcorrencia ? ultimaOcorrencia(c.dataOcorrencia) : '') + '</div>');
-      partes.push('<div class="kanban-linha kanban-indicadores">' +
+      if (c.tipo === 'base') partes.push('<div class="kanban-linha kanban-indicadores">' +
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>');
+      // coleta por transportadora (Base_Transportadora): no cartão da coleta o status já é o dela
+      if (c.coleta) partes.push(linhaColeta(c.coleta, c.tipo === 'base'));
       // "Em transporte": status da devolução da Retorno_Extensão_Amazon (Pedido_Parceiro = Pedido_Amazon)
       var doRetorno = [];
       if (c.statusSolicitacao) doRetorno.push('<span class="chip chip-neutro" title="Status da devolução: ' + escapar(c.statusSolicitacao) + '">' + escapar(c.statusSolicitacao) + '</span>');
@@ -665,12 +670,12 @@
       if (marcas.length) partes.push('<div class="kanban-linha">' + marcas.join('') + '</div>');
       if (c.conferido) partes.push(linhaConferido(c.conferido));
     }
-    var rotulo = (c.tipo === 'retorno' ? 'Pedido Amazon ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
-    var selecionavel = c.tipo === 'base' && !!SELECAO[c.coluna];
-    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' || selecionavel ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
+    var rotulo = (c.tipo === 'retorno' ? 'Pedido Amazon ' : c.tipo === 'transportadora' ? 'Coleta por transportadora, pedido ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
+    var podeSelecionar = selecionavel(c) && !!SELECAO[c.coluna];
+    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' || podeSelecionar ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
       '" data-cartao="' + k + '" aria-label="' + escapar(rotulo + (c.conferido ? ' (conferido em ' + c.conferido.em + ')' : '')) + '">' +
       '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button>';
-    if (c.tipo !== 'retorno') return selecionavel ? itemSelecionavel(c, k, botao) : '<li>' + botao + '</li>';
+    if (c.tipo !== 'retorno') return podeSelecionar ? itemSelecionavel(c, k, botao) : '<li>' + botao + '</li>';
     // tick no canto: marcado = atendimento finalizado (ou finalização sendo preenchida); fora do botão do cartão
     var t = estado.tick && estado.tick.pedido === c.titulo ? estado.tick : null;
     var marcado = c.atendimentoManual ? !(t && t.acao === 'desfazer') : !!(t && t.acao === 'finalizar');
@@ -684,6 +689,27 @@
   // observacaoStatus da Retorno_Extensão_Amazon (2 linhas; texto completo na dica e na janela)
   function observacao(texto) {
     return '<p class="kanban-comentario" title="' + escapar('Observação do status: ' + texto) + '">' + escapar(texto) + '</p>';
+  }
+
+  // coleta por transportadora (Base_Transportadora, dez/2026): transportadora (+ status da coleta no cartão da base)
+  // e a data da coleta ou, sem ela, a previsão
+  function linhaColeta(col, comStatus) {
+    var partes = ['<span class="chip chip-info" title="' + escapar('Coleta por transportadora' + (col.nf ? ' · NF ' + col.nf : '')) + '">Coleta: ' +
+      escapar(col.transportadora || 'transportadora') + '</span>'];
+    if (comStatus && col.status) partes.push('<span class="chip chip-neutro" title="Status da coleta: ' + escapar(col.status) + '">' + escapar(col.status) + '</span>');
+    if (col.dataColeta) partes.push('<span class="kanban-prazo" title="Data da coleta">' + CALENDARIO + 'Coletado em ' + escapar(col.dataColeta) + '</span>');
+    else if (col.previsaoColeta) partes.push('<span class="kanban-prazo" title="Previsão de coleta">' + CALENDARIO + 'Coleta prev. ' + escapar(col.previsaoColeta) + '</span>');
+    return '<div class="kanban-linha">' + partes.join('') + '</div>';
+  }
+
+  // dados da Retorno_Extensão_Amazon nos cartões de Em transporte (base e coleta)
+  function dadosRetornoColeta(c) {
+    return dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao);
+  }
+
+  function dadosColeta(col) {
+    return dado('Transportadora', col.transportadora) + dado('Status da coleta', col.status) + dado('NF Coleta', col.nf, true) +
+      dado('Data solicitada', col.dataSolicitada) + dado('Previsão de coleta', col.previsaoColeta) + dado('Data da coleta', col.dataColeta);
   }
 
   // "Data Ocorrencia" da base (último evento do tracking) no cartão
@@ -716,14 +742,17 @@
     estado.aberto = c;
     estado.origem = origem;
     var t = c.tracking;
-    var status = c.tipo === 'base' ? c.status : t && t.status;
+    var status = c.tipo !== 'retorno' ? c.status : t && t.status;
     var coluna = c.atendimentoManual ? TITULO_DO_PENDENTE : c.atendido ? TITULO_ATENDIDOS
       : (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
-    $('amazonRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Amazon' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
+    $('amazonRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Amazon' : c.tipo === 'transportadora' ? 'Coleta por transportadora' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
     $('amazonTitulo').textContent = c.titulo;
     $('amazonChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
-    $('amazonDados').innerHTML = c.tipo === 'retorno'
+    $('amazonDados').innerHTML = c.tipo === 'transportadora'
+      ? dadoPedido(c.pedido) + dado('Pedido do parceiro', c.pedidoParceiro, true) + dado('Parceiro', c.coleta.parceiro) + dadosColeta(c.coleta) +
+        (c.retorno ? dadosRetornoColeta(c) : '')
+      : c.tipo === 'retorno'
       ? dadoPedido(c.pedido) + dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) +
         dado('No Payload_Tracking', c.situacao) +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
@@ -731,13 +760,15 @@
       : dadoPedido(c.pedido) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
         (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
-        (c.retorno ? dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) : '');
+        (c.retorno ? dadosRetornoColeta(c) : '') + (c.coleta ? dadosColeta(c.coleta) : '');
 
     $('amazonTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
         dado('Data ultima Ocorrencia', t.dataOcorrencia) + dado('Cidade ultima Ocorrencia', t.cidade) + dado('Data Prevista Entrega', t.previsao)
       : '';
-    var nota = !t ? 'Este pedido não tem linha na Base_Dados (procurado pelo Pedido_Parceiro): sem dados de tracking.'
+    var nota = c.tipo === 'transportadora' ? 'Pedido da base de coletas das transportadoras (Base_Transportadora): sem linha na Base_Dados, ' +
+        'sem tracking dos Correios. Status, previsão e data da coleta vêm da planilha das transportadoras.'
+      : !t ? 'Este pedido não tem linha na Base_Dados (procurado pelo Pedido_Parceiro): sem dados de tracking.'
       : !t.codigo ? 'A linha da base não tem código de rastreio nem autorização para consultar.' : '';
     $('amazonNota').textContent = nota;
     $('amazonNota').hidden = !nota;
@@ -832,7 +863,8 @@
         var k = chaveMassa(v);
         if (!k) return;
         if (alvo) (alvo[k] = alvo[k] || []).push(c);
-        else if (!outros[k]) outros[k] = c.atendimentoManual ? TITULO_DO_PENDENTE : nomes[c.coluna] || c.coluna;
+        else if (!outros[k]) outros[k] = c.atendimentoManual ? TITULO_DO_PENDENTE
+          : (nomes[c.coluna] || c.coluna) + (c.tipo === 'transportadora' ? ' (coleta por transportadora, sem protocolo)' : '');
       });
     });
     var r = { tokens: tokens, pedidosAmazon: [], protocolos: [], noPendente: 0, emTransporte: 0, fora: [], naoEncontrados: [] };

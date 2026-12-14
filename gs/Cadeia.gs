@@ -73,10 +73,13 @@ function executarCadeiaCompleta(e) {
   // aba Base_Correios (Consolidado_Correios): antes dos relatórios, que a cruzam com a Ordem de serviço; erro vira alerta
   const correios = typeof importarBaseCorreios_ === 'function' ? importarBaseCorreios_('cadeia')
     : { ok: false, msg: 'Base_Correios não atualizada: script BaseCorreios ausente no projeto.' };
+  // aba Base_Transportadora (coletas das transportadoras, outra planilha): só se a versão da origem mudou; erro vira alerta
+  const transp = typeof importarTransportadora_ === 'function' ? importarTransportadora_({ forcar: false, origem: 'cadeia' })
+    : { ok: true, msg: '' };
   gravarStatus_('cadeia', { mensagem: 'Importação: ' + correios.msg });
-  const alertas = [ret, retAmazon, correios].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
+  const alertas = [ret, retAmazon, correios, transp].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
-  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + correios.msg +
+  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + correios.msg + (transp.msg ? ' ' + transp.msg : '') +
     ' Em seguida, sozinho: Anymarket e Ordem de serviço × Base_Correios → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking → limpeza das colunas vazias (acompanhe no painel, vista Cruzamentos).';
 }
 

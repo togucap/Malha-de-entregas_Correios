@@ -37,6 +37,8 @@ const PAINEL_DADOS = {
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
   COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao', 'observacaoStatus'],
+  // aba Base_Transportadora (coletas das transportadoras; gs/Transportadora): cartões dos kanbans dos marketplaces
+  COLUNAS_TRANSPORTADORA: ['Pedido', 'Parceiro', 'parceiro_pedido', 'Transportadora', 'NF Coleta', 'Data Solicitada', 'Previsão de coleta', 'Data Coleta', 'Status'],
   PEDACO: 45000,              // caracteres por célula (limite do Sheets: 50 mil)
   MAX_LINHAS_EDICAO: 300,     // edição maior que isso (ex.: colar um bloco) pede regeneração em vez de registrar linha a linha
   VERSAO_PROP: 'PAINEL_JSON_VERSAO',
@@ -50,9 +52,10 @@ const PAINEL_DADOS = {
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
   // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
-  // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte; 7 = config.amazon.finalizaEntregue, entregue da Amazon só finaliza com assistência). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte; 7 = config.amazon.finalizaEntregue, entregue da Amazon só finaliza com assistência;
+  // 8 = seção transportadora, coletas das transportadoras nos kanbans). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 7
+  CODIGO: 8
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -193,6 +196,12 @@ function manterPainelDados() {
   } catch (e) {
     console.warn('Manutenção do índice do recebimento: ' + mensagemErro_(e));
   }
+  // coletas das transportadoras (gs/Transportadora): confere a versão da planilha de origem e, se mudou, importa e regera
+  try {
+    if (typeof manterTransportadora_ === 'function') manterTransportadora_();
+  } catch (e) {
+    console.warn('Manutenção da Base_Transportadora: ' + mensagemErro_(e));
+  }
   const props = PropertiesService.getScriptProperties();
   const seq = Number(props.getProperty(PAINEL_DADOS.SEQ_PROP) || 0);
   const incluido = Number(props.getProperty(PAINEL_DADOS.INCLUIDO_PROP) || 0);
@@ -267,7 +276,8 @@ function regerarPainelDados_(motivo) {
   const meta = {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
     bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length,
-    codigo: PAINEL_DADOS.CODIGO, linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '', motivo: motivo || ''
+    codigo: PAINEL_DADOS.CODIGO, linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '',
+    linhasTransportadora: dados.transportadora.linhas.length, motivo: motivo || ''
   };
 
   // grava o bloco novo por cima e só depois limpa o que sobrou (quem lê no meio vê o bloco antigo ou o novo)
@@ -291,6 +301,7 @@ function regerarPainelDados_(motivo) {
   return 'Painel_JSON regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) da base + ' + meta.linhasRetorno +
     ' da Retorno_Extensão_Shopee + ' + meta.linhasRetornoAmazon +
     ' da Retorno_Extensão_Amazon' + (dados.erroAmazon ? ' (vista Amazon sem dados: ' + dados.erroAmazon + ')' : '') +
+    ' + ' + meta.linhasTransportadora + ' da Base_Transportadora' + (dados.erroTransportadora ? ' (' + dados.erroTransportadora + ')' : '') +
     ', ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
     dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.';
 }
@@ -325,6 +336,7 @@ function montarJsonPainel_() {
   const retorno = secaoRetornoPainel_(RETORNO_EXTENSAO, PAINEL_DADOS.COLUNAS_RETORNO, fuso);
   // Amazon: problema aqui (ex.: script Amazon/EstadoManual/RetornoExtensao faltando ou antigo) não derruba o painel inteiro
   const amazon = secaoAmazonPainel_(fuso);
+  const transportadora = secaoTransportadoraPainel_(fuso);
 
   return {
     formato: PAINEL_DADOS.FORMATO,
@@ -345,6 +357,8 @@ function montarJsonPainel_() {
     retorno: retorno.secao,
     retornoAmazon: amazon.retorno,
     erroAmazon: amazon.erro,    // '' ou o motivo de a vista Amazon estar sem dados (a tela mostra)
+    transportadora: transportadora.secao, // aba Base_Transportadora inteira (coletas; chave Pedido)
+    erroTransportadora: transportadora.erro,
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
     atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
     atendimentoAmazon: amazon.atendimento, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
@@ -354,7 +368,8 @@ function montarJsonPainel_() {
     faltando: {
       base: COLUNAS_ACOMPANHAMENTO_OUT.filter(function (_, k) { return ctx.pos[k] < 0; }),
       retorno: retorno.faltando,
-      retornoAmazon: amazon.faltando
+      retornoAmazon: amazon.faltando,
+      transportadora: transportadora.faltando
     }
   };
 }
@@ -601,6 +616,34 @@ function secaoAmazonPainel_(fuso) {
     const erro = mensagemErro_(e);
     console.warn('Painel_JSON: vista Amazon sem dados: ' + erro);
     return { config: null, retorno: null, atendimento: {}, faltando: [], erro: erro };
+  }
+}
+
+/**
+ * Seção das coletas das transportadoras (aba Base_Transportadora, gs/Transportadora): { secao: { existe, colunas, chave,
+ * linhas }, faltando, erro }. Aba ausente = existe false (nada importado ainda). Erro não derruba o painel.
+ */
+function secaoTransportadoraPainel_(fuso) {
+  const colunas = PAINEL_DADOS.COLUNAS_TRANSPORTADORA;
+  const vazia = { existe: false, colunas: colunas, chave: colunas[0], linhas: [] };
+  try {
+    const nome = typeof TRANSPORTADORA === 'undefined' ? 'Base_Transportadora' : TRANSPORTADORA.aba;
+    const ss = SpreadsheetApp.getActive();
+    const aba = ss.getSheetByName(nome) || ss.getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === normalizarTexto_(nome); })[0] || null;
+    if (!aba) return { secao: vazia, faltando: [], erro: '' };
+    const ctx = contextoRetornoPainel_(aba, colunas);
+    const linhas = [];
+    if (ctx.total && ctx.pos[0] >= 0) {
+      aba.getRange(2, 1, ctx.total, ctx.largura).getValues().forEach(function (r) {
+        if (String(r[ctx.pos[0]]).trim()) linhas.push(registroRetornoPainel_(r, ctx, fuso));
+      });
+    }
+    return { secao: { existe: true, colunas: colunas, chave: colunas[0], linhas: linhas },
+      faltando: colunas.filter(function (_, k) { return ctx.pos[k] < 0; }), erro: '' };
+  } catch (e) {
+    const erro = 'Base_Transportadora não lida: ' + mensagemErro_(e);
+    console.warn('Painel_JSON: ' + erro);
+    return { secao: vazia, faltando: [], erro: erro };
   }
 }
 

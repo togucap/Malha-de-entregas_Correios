@@ -13,6 +13,9 @@
  *   "atendimento"); o cartão vai para Finalizados (doPendente). acaoAtendimento(pedidoShopee, acao, comentario).
  * - Amazon (dez/2026): seção retornoAmazon (aba Retorno_Extensão_Amazon, chave Pedido_Amazon) e atendimentoAmazon
  *   (conjuntos "retornoAmazon" / "atendimentoAmazon"); telaAmazon() no mesmo formato de telaShopee().
+ * - Coletas das transportadoras (dez/2026): seção transportadora (aba Base_Transportadora, gs/Transportadora; sem
+ *   registro: muda só com o JSON novo). Cada coleta do marketplace vira cartão "Em transporte" (Status de entrega:
+ *   "Entregue"), ou vai junto do cartão da base do mesmo pedido (c.coleta); tira do Pendente o pedido da aba de retorno.
  * - Conferido (dez/2026): mapa Protocolo -> { situacao, por, em } (conjunto "conferido"); só os cartões da coluna
  *   "Em transporte" levam a marca (c.conferido). conferir(protocolos, 'conferir' | 'remover').
  * Telas: DadosPainel.assinar(fn) -> fn(motivo) a cada mudança; telaAcompanhamento(), telaShopee() e telaAmazon() devolvem
@@ -20,7 +23,7 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 7; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 8; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
     retornoAmazon: null, atendimentoAmazon: null, conferido: null, b64: '', alteracoes: [], repetir: false,
@@ -272,6 +275,66 @@
     return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : 0;
   }
 
+  /* ---------- Coletas das transportadoras (Base_Transportadora, dez/2026) ---------- */
+
+  // nome de parceiro: "MERCADO_LIVRE" = "Mercado Livre", "Amazon" = "AMAZON"
+  function normParceiro(v) { return norm(String(v == null ? '' : v).replace(/[_\-.]+/g, ' ')); }
+  // Status da coleta que é entrega (contém "entregue", exceto "não entregue" e "entregue ao remetente")
+  function entregueColeta(status) {
+    var t = norm(status);
+    return t.indexOf('entregue') >= 0 && t.indexOf('nao entregue') < 0 && t.indexOf('remetente') < 0;
+  }
+
+  /*
+   * Coletas de um marketplace (Shopee, Amazon e os próximos, ex.: Meli): Parceiro da coleta = o do kanban ou, com o
+   * Parceiro vazio, o pedido está na aba de retorno do marketplace (pedido do parceiro ou Pedido) ou na base com esse
+   * parceiro. Devolve { porParceiro, porPedido, lista } (a primeira coleta de cada chave).
+   */
+  function coletasDoMarketplace(parceiro, retPorParceiro, retPorPedido, basePorPedido) {
+    var s = st.dados.transportadora, r = { porParceiro: {}, porPedido: {}, lista: [] };
+    if (!s || !s.linhas) return r;
+    var it = {}; s.colunas.forEach(function (c, i) { it[c] = i; });
+    var v = function (l, nome) { var i = it[nome]; return i == null || l[i] == null ? '' : String(l[i]).trim(); };
+    var alvo = normParceiro(parceiro);
+    s.linhas.forEach(function (l) {
+      var c = { pedido: v(l, 'Pedido'), parceiro: v(l, 'Parceiro'), pedidoParceiro: v(l, 'parceiro_pedido'), transportadora: v(l, 'Transportadora'),
+        nf: v(l, 'NF Coleta'), dataSolicitada: v(l, 'Data Solicitada'), previsaoColeta: v(l, 'Previsão de coleta'), dataColeta: v(l, 'Data Coleta'),
+        status: v(l, 'Status') };
+      if (!c.pedido) return;
+      var p = normParceiro(c.parceiro), b = basePorPedido[chave(c.pedido)];
+      var doMarketplace = p ? p === alvo
+        : !!(retPorParceiro[chave(c.pedidoParceiro)] || retPorPedido[chave(c.pedido)] || (b && normParceiro(b.parceiro) === alvo));
+      if (!doMarketplace) return;
+      r.lista.push(c);
+      if (c.pedidoParceiro && !r.porParceiro[chave(c.pedidoParceiro)]) r.porParceiro[chave(c.pedidoParceiro)] = c;
+      if (!r.porPedido[chave(c.pedido)]) r.porPedido[chave(c.pedido)] = c;
+    });
+    return r;
+  }
+
+  function coletaDe(col, pedidoParceiro, pedido) {
+    return (pedidoParceiro && col.porParceiro[chave(pedidoParceiro)]) || (pedido && col.porPedido[chave(pedido)]) || null;
+  }
+
+  // dados da coleta que vão no cartão (c.coleta)
+  function resumoColeta(c) {
+    return { transportadora: c.transportadora, status: c.status, nf: c.nf, dataSolicitada: c.dataSolicitada,
+      previsaoColeta: c.previsaoColeta, dataColeta: c.dataColeta, parceiro: c.parceiro };
+  }
+
+  // cartão de uma coleta sem linha na base (tipo "transportadora"): Em transporte até o Status ser de entrega
+  function cartaoColeta(c) {
+    return { coluna: entregueColeta(c.status) ? 'entregue' : 'transporte', tipo: 'transportadora', titulo: c.pedidoParceiro || c.pedido,
+      pedido: c.pedido, pedidoParceiro: c.pedidoParceiro, status: c.status, coleta: resumoColeta(c), transportadora: c.transportadora,
+      assistencia: '', entradaLista: '' };
+  }
+
+  // avisos da seção (dados antigos sem ela, erro na leitura, colunas que faltam)
+  function faltandoColetas(d) {
+    if (d.erroTransportadora) return ['Base_Transportadora (' + d.erroTransportadora + ')'];
+    return ((d.faltando && d.faltando.transportadora) || []).map(function (c) { return 'Base_Transportadora: ' + c; });
+  }
+
   /* ---------- Formato de cada tela ---------- */
 
   // coluna que falta numa aba de retorno; "Pedido" vem do cruzamento manual com o Anymarket: diz como preencher
@@ -335,7 +398,7 @@
     var encerrados = {};
     (cfg.pendente.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
     // toda linha da Retorno_Extensão_Shopee por Pedido_Shopee e por Pedido (a primeira): cruzamento com os cartões "Em transporte"
-    var retPorShopee = {}, retPorPedido = {};
+    var retPorShopee = {}, retPorPedido = {}, rets = [];
     Array.from(st.retorno.values()).forEach(function (r) {
       var l = { shopee: v(r, ir, 'Pedido_Shopee'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'situacao'), prazo: v(r, ir, 'prazo'),
         origem: v(r, ir, 'origem'), statusSolicitacao: v(r, ir, 'statusSolicitacao'),
@@ -343,10 +406,17 @@
       if (!l.shopee) return;
       if (!retPorShopee[chave(l.shopee)]) retPorShopee[chave(l.shopee)] = l;
       if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
+      rets.push(l);
+    });
+    // coletas das transportadoras da Shopee (Base_Transportadora): o pedido já está pelo menos "Em transporte"
+    var coletas = coletasDoMarketplace(cfg.parceiroShopee, retPorShopee, retPorPedido, porPedido), comColeta = 0;
+    rets.forEach(function (l) {
       if (norm(l.origem) !== origem || norm(l.situacao) !== situacao) { foraDoQuadro++; return; }
       var b = porParceiro[chave(l.shopee)] || porPedido[chave(l.pedido)] || null;
       // tick do Pendente (atendimento finalizado à mão): o cartão vai para Finalizados, visto pelo switch "Finalizados do Pendente"
       var atendimento = st.atendimento ? st.atendimento.get(chave(l.shopee)) || null : null;
+      // pedido com coleta por transportadora sai do Pendente (o cartão da coleta fica em Em transporte / Entregue)
+      if (!atendimento && coletaDe(coletas, l.shopee, l.pedido)) { comColeta++; return; }
       cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.shopee, pedido: l.pedido,
         pedidoParceiro: l.shopee, prazo: l.prazo,
         statusSolicitacao: l.statusSolicitacao, situacao: l.situacao, contestacao: l.contestacao, link: l.link, abertura: l.abertura, tracking: tracking(b),
@@ -371,6 +441,17 @@
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
         cartao.conferido = conferidoDe(l.protocolo);
       }
+      // coleta por transportadora do mesmo pedido: vai junto deste cartão (sem cartão à parte)
+      var col = coletaDe(coletas, l.pedidoParceiro, l.pedido);
+      if (col) { col.usada = true; cartao.coleta = resumoColeta(col); cartao.transportadora = col.transportadora; }
+      cartoes.push(cartao);
+    });
+    coletas.lista.forEach(function (c) {
+      if (c.usada) return;
+      var cartao = cartaoColeta(c);
+      var ret = retPorShopee[chave(c.pedidoParceiro)] || retPorPedido[chave(c.pedido)] || null;
+      if (ret && ret.link) cartao.link = ret.link;
+      if (ret && cartao.coluna === 'transporte') { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.prazo = ret.prazo; cartao.contestacao = ret.contestacao; cartao.abertura = ret.abertura; }
       cartoes.push(cartao);
     });
 
@@ -390,8 +471,10 @@
         .concat(d.faltando.retorno.map(function (c) { return faltandoRetorno('Retorno_Extensão_Shopee', c); }))
         // dados do painel gerados por um PainelDados antigo (sem a coluna): avisa como resolver
         .concat(d.retorno.existe && ir.DataProtocoloAbertura == null
-          ? ['Retorno_Extensão_Shopee: DataProtocoloAbertura (os dados do painel são de uma versão antiga: substitua o script PainelDados e rode "Regerar dados do painel")'] : []),
+          ? ['Retorno_Extensão_Shopee: DataProtocoloAbertura (os dados do painel são de uma versão antiga: substitua o script PainelDados e rode "Regerar dados do painel")'] : [])
+        .concat(faltandoColetas(d)),
       abaRetorno: d.retorno.existe,
+      coletas: { total: coletas.lista.length, foraDoPendente: comColeta, abaExiste: !!(d.transportadora && d.transportadora.existe) },
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados
     };
@@ -437,18 +520,26 @@
     var encerrados = {};
     (regra.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
     // toda linha da Retorno_Extensão_Amazon por Pedido_Amazon e por Pedido (a primeira): cruzamento com "Em transporte"
-    var retPorAmazon = {}, retPorPedido = {};
+    var retPorAmazon = {}, retPorPedido = {}, rets = [];
     Array.from(st.retornoAmazon ? st.retornoAmazon.values() : []).forEach(function (r) {
       var l = { amazon: v(r, ir, 'Pedido_Amazon'), pedido: v(r, ir, 'Pedido'), situacao: v(r, ir, 'noPayloadTracking'), link: v(r, ir, 'linkAmazon'),
         statusSolicitacao: v(r, ir, 'statusDevolucao'), observacao: v(r, ir, 'observacaoStatus') };
       if (!l.amazon) return;
       if (!retPorAmazon[chave(l.amazon)]) retPorAmazon[chave(l.amazon)] = l;
       if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
+      rets.push([r, l]);
+    });
+    // coletas das transportadoras da Amazon (Base_Transportadora): o pedido já está pelo menos "Em transporte"
+    var coletas = coletasDoMarketplace(cfg ? cfg.parceiro : 'AMAZON', retPorAmazon, retPorPedido, porPedido), comColeta = 0;
+    rets.forEach(function (par) {
+      var r = par[0], l = par[1];
       var naRegra = exigidos.length > 0 && exigidos.every(function (c) { return norm(v(r, ir, c)) === norm(regra.campos[c]); });
       if (!naRegra) { foraDoQuadro++; return; }
       // tracking: linha da base com Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido (do cruzamento com o Anymarket)
       var b = porParceiro[chave(l.amazon)] || porPedido[chave(l.pedido)] || null;
       var atendimento = st.atendimentoAmazon ? st.atendimentoAmazon.get(chave(l.amazon)) || null : null;
+      // pedido com coleta por transportadora sai do Pendente (o cartão da coleta fica em Em transporte / Entregue)
+      if (!atendimento && coletaDe(coletas, l.amazon, l.pedido)) { comColeta++; return; }
       cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.amazon,
         pedido: l.pedido || (b ? b.pedido : ''), pedidoParceiro: l.amazon, statusSolicitacao: l.statusSolicitacao, observacao: l.observacao,
         situacao: l.situacao, link: l.link,
@@ -471,6 +562,17 @@
         if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
         cartao.conferido = conferidoDe(l.protocolo);
       }
+      // coleta por transportadora do mesmo pedido: vai junto deste cartão (sem cartão à parte)
+      var col = coletaDe(coletas, l.pedidoParceiro, l.pedido);
+      if (col) { col.usada = true; cartao.coleta = resumoColeta(col); cartao.transportadora = col.transportadora; }
+      cartoes.push(cartao);
+    });
+    coletas.lista.forEach(function (c) {
+      if (c.usada) return;
+      var cartao = cartaoColeta(c);
+      var ret = retPorAmazon[chave(c.pedidoParceiro)] || retPorPedido[chave(c.pedido)] || null;
+      if (ret && ret.link) cartao.link = ret.link;
+      if (ret && cartao.coluna === 'transporte') { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
       cartoes.push(cartao);
     });
 
@@ -494,8 +596,10 @@
               : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
               : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
               : '; regeneração automática: ' + st.formato.msg) + ')']
-          : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return faltandoRetorno('Retorno_Extensão_Amazon', c); }) : [])),
+          : (secao.existe ? (d.faltando.retornoAmazon || []).map(function (c) { return faltandoRetorno('Retorno_Extensão_Amazon', c); }) : []))
+        .concat(faltandoColetas(d)),
       abaRetorno: faltaServidor || secao.existe,
+      coletas: { total: coletas.lista.length, foraDoPendente: comColeta, abaExiste: !!(d.transportadora && d.transportadora.existe) },
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados
     };

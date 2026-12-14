@@ -11,9 +11,11 @@
  * - Em transporte, Entregue e Finalizados: cartões da aba base (título Pedido_Parceiro; Pedido, Status tracking,
  *   Assistência técnica Sim/Não, Entrada_Lista). "Em transporte" também mostra status da solicitação, prazo, contestação e abertura do
  *   protocolo da Retorno_Extensão_Shopee (cruzada em js/DadosPainel: Pedido_Parceiro = Pedido_Shopee ou Pedido = Pedido).
+ * - Coletas das transportadoras (dez/2026): cartão tipo "transportadora" (pedido da Base_Transportadora sem linha na
+ *   base) em Em transporte / Entregue, sem seleção nem ação manual; cartão da base com coleta mostra a linha "Coleta: …".
  * - Filtros FiltroMultiplo (data-campo = campo do cartão; cartão sem o campo conta como "(vazio)"):
  *   Status tracking, statusSolicitacao, prazo, contestacao, Possível duplicidade (Sim/Não), Entrada_Lista,
- *   Assistência técnica. Opções = valores dos cartões
+ *   Assistência técnica, Transportadora (coleta da Base_Transportadora). Opções = valores dos cartões
  *   que passam na pesquisa, com contagem. Mudança chama aplicarFiltrosShopee.
  * - Dados: cópia no navegador conferida a cada 30 s (js/DadosPainel); toda mudança redesenha mantendo pesquisa,
  *   filtros e "Mostrar mais"; "Atualizar" confere na hora. Finalizados com mais de 25 dias só no total da coluna.
@@ -124,7 +126,7 @@
       c.i = i;
       if (c.tipo === 'base') c.tracking = { status: c.status, dataOcorrencia: c.dataOcorrencia, cidade: c.cidade, previsao: c.previsao,
         codigo: c.codigo, autorizacao: c.autorizacao, protocolo: c.protocolo, pedido: c.pedido };
-      c.busca = normalizar(c.titulo + ' ' + c.pedido);
+      c.busca = normalizar(c.titulo + ' ' + c.pedido + (c.coleta ? ' ' + c.coleta.transportadora + ' ' + c.coleta.nf : ''));
       c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
       c.chaves = [c.titulo, c.pedido, c.pedidoParceiro].map(cm().chave).filter(Boolean); // consulta em massa (valor exato)
       c.conferidoMs = c.conferido ? msData(c.conferido.em) : 0;
@@ -242,7 +244,8 @@
         : outros ? ' · ' + numero(outros) + ' pendente(s) com atendimento finalizado escondido(s)' : '') +
       (estado.doPendente && (!foco || foco === 'finalizados') ? ' · Finalizados mostrando os finalizados pelo Pendente' : '') +
       (estado.conferidos && (!foco || foco === 'transporte') ? ' · Em transporte mostrando só os conferidos (o mais antigo primeiro)' : '') +
-      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Shopee fora da regra (origem/situação)' : '');
+      (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Shopee fora da regra (origem/situação)' : '') +
+      (d.coletas && d.coletas.foraDoPendente ? ' · ' + numero(d.coletas.foraDoPendente) + ' pedido(s) do Pendente com coleta por transportadora (estão em Em transporte/Entregue)' : '');
 
     $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
     $('kanbanShopee').innerHTML = colunas.map(function (col) {
@@ -265,7 +268,7 @@
           ' aria-checked="' + ligado + '" title="' + escapar(ligado ? sw.dicaDesligar : sw.dicaLigar) + '">' +
           '<span class="interruptor-trilho" aria-hidden="true"></span><span>' + escapar(sw.titulo) + '</span>' +
           '<span class="interruptor-numero">' + numero(marcados[col.id]) + '</span></button></div>' : '') +
-        barraSelecao(col.id, titulo, itens) +
+        barraSelecao(col.id, titulo, itens.filter(selecionavel)) +
         (col.totalFora && !ligado ? '<p class="kanban-nota">+ ' + numero(col.totalFora) + ' com mais de ' + (d.diasFinalizados || 25) + ' dias (só no total)</p>' : '') +
         '<ul class="kanban-lista">' + (cartoes || '<li class="kanban-vazio">' + textoVazio + '</li>') + '</ul>' +
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
@@ -437,6 +440,8 @@
   /* ---------- Seleção (Em transporte e Entregue): copiar, marcar como conferido, finalizar ---------- */
 
   function chaveProt(c) { return String(c.protocolo || '').trim().toUpperCase(); }
+  // só o cartão da base (com protocolo) entra na seleção; o da coleta por transportadora não
+  function selecionavel(c) { return c.tipo === 'base' && !!chaveProt(c); }
 
   // dados novos: sai da seleção o protocolo que não está mais na coluna
   function podarSelecao(d) {
@@ -452,7 +457,7 @@
   // selecionados que a coluna mostra agora (pesquisa, filtros e switch): só eles entram nas ações
   function selecionadosDe(id) {
     var sel = estado.sel[id] || {};
-    return (estado.porColuna[id] || []).filter(function (c) { return sel[chaveProt(c)]; });
+    return (estado.porColuna[id] || []).filter(function (c) { return selecionavel(c) && sel[chaveProt(c)]; });
   }
 
   // barra da coluna: "Selecionar todos" (todos os cartões que a coluna mostra, não só os desenhados) e as ações
@@ -509,7 +514,7 @@
   function selecionarTodos(id, marcar) {
     if (ocupadoSel()) return;
     estado.sel[id] = {};
-    if (marcar) (estado.porColuna[id] || []).forEach(function (c) { estado.sel[id][chaveProt(c)] = true; });
+    if (marcar) (estado.porColuna[id] || []).filter(selecionavel).forEach(function (c) { estado.sel[id][chaveProt(c)] = true; });
     else estado.selAcao = null;
     desenhar();
   }
@@ -675,9 +680,11 @@
     } else {
       partes.push('<div class="kanban-linha"><span class="chip ' + corStatus(c.status) + '" title="' + escapar(c.status) + '">' + escapar(c.status || 'Sem status') + '</span>' +
         (c.dataOcorrencia ? ultimaOcorrencia(c.dataOcorrencia) : '') + '</div>');
-      partes.push('<div class="kanban-linha kanban-indicadores">' +
+      if (c.tipo === 'base') partes.push('<div class="kanban-linha kanban-indicadores">' +
         '<span>Assist. técnica <span class="chip ' + chipSimNao(c.assistencia) + '">' + escapar(c.assistencia) + '</span></span>' +
         '<span>Entrada lista <span class="chip ' + chipSimNao(c.entradaLista) + '">' + escapar(c.entradaLista || '—') + '</span></span></div>');
+      // coleta por transportadora (Base_Transportadora): no cartão da coleta o status já é o dela
+      if (c.coleta) partes.push(linhaColeta(c.coleta, c.tipo === 'base'));
       // "Em transporte": dados da Retorno_Extensão_Shopee cruzados pelo pedido (status da solicitação, prazo, contestação,
       // abertura do protocolo)
       var doRetorno = [];
@@ -693,12 +700,12 @@
       if (marcas.length) partes.push('<div class="kanban-linha">' + marcas.join('') + '</div>');
       if (c.conferido) partes.push(linhaConferido(c.conferido));
     }
-    var rotulo = (c.tipo === 'retorno' ? 'Pedido Shopee ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
-    var selecionavel = c.tipo === 'base' && !!SELECAO[c.coluna];
-    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' || selecionavel ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
+    var rotulo = (c.tipo === 'retorno' ? 'Pedido Shopee ' : c.tipo === 'transportadora' ? 'Coleta por transportadora, pedido ' : 'Pedido do parceiro ') + c.titulo + ': ver detalhes';
+    var podeSelecionar = selecionavel(c) && !!SELECAO[c.coluna];
+    var botao = '<button type="button" class="kanban-cartao' + (c.tipo === 'retorno' || podeSelecionar ? ' com-tick' : '') + (c.conferido ? ' conferido' : '') +
       '" data-cartao="' + k + '" aria-label="' + escapar(rotulo + (c.conferido ? ' (conferido em ' + c.conferido.em + ')' : '')) + '">' +
       '<span class="kanban-codigo">' + escapar(c.titulo) + '</span>' + partes.join('') + '</button>';
-    if (c.tipo !== 'retorno') return selecionavel ? itemSelecionavel(c, k, botao) : '<li>' + botao + '</li>';
+    if (c.tipo !== 'retorno') return podeSelecionar ? itemSelecionavel(c, k, botao) : '<li>' + botao + '</li>';
     // tick no canto: marcado = atendimento finalizado (ou finalização sendo preenchida); fora do botão do cartão
     var t = estado.tick && estado.tick.pedido === c.titulo ? estado.tick : null;
     var marcado = c.atendimentoManual ? !(t && t.acao === 'desfazer') : !!(t && t.acao === 'finalizar');
@@ -707,6 +714,27 @@
       '<label class="kanban-tick" title="' + dica + '"><input type="checkbox" data-tick="' + k + '"' + (marcado ? ' checked' : '') +
       (t && t.salvando ? ' disabled' : '') + ' aria-label="' + escapar(dica + ': pedido Shopee ' + c.titulo) + '"></label>' +
       painelTick(c) + '</li>';
+  }
+
+  // coleta por transportadora (Base_Transportadora, dez/2026): transportadora (+ status da coleta no cartão da base)
+  // e a data da coleta ou, sem ela, a previsão
+  function linhaColeta(col, comStatus) {
+    var partes = ['<span class="chip chip-info" title="' + escapar('Coleta por transportadora' + (col.nf ? ' · NF ' + col.nf : '')) + '">Coleta: ' +
+      escapar(col.transportadora || 'transportadora') + '</span>'];
+    if (comStatus && col.status) partes.push('<span class="chip chip-neutro" title="Status da coleta: ' + escapar(col.status) + '">' + escapar(col.status) + '</span>');
+    if (col.dataColeta) partes.push('<span class="kanban-prazo" title="Data da coleta">' + CALENDARIO + 'Coletado em ' + escapar(col.dataColeta) + '</span>');
+    else if (col.previsaoColeta) partes.push('<span class="kanban-prazo" title="Previsão de coleta">' + CALENDARIO + 'Coleta prev. ' + escapar(col.previsaoColeta) + '</span>');
+    return '<div class="kanban-linha">' + partes.join('') + '</div>';
+  }
+
+  // dados da Retorno_Extensão_Shopee nos cartões de Em transporte (base e coleta)
+  function dadosRetornoColeta(c) {
+    return dado('Status da solicitação', c.statusSolicitacao) + dado('Prazo (Retorno_Extensão_Shopee)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura);
+  }
+
+  function dadosColeta(col) {
+    return dado('Transportadora', col.transportadora) + dado('Status da coleta', col.status) + dado('NF Coleta', col.nf, true) +
+      dado('Data solicitada', col.dataSolicitada) + dado('Previsão de coleta', col.previsaoColeta) + dado('Data da coleta', col.dataColeta);
   }
 
   // "Data Ocorrencia" da base (último evento do tracking) no cartão
@@ -745,14 +773,17 @@
     estado.aberto = c;
     estado.origem = origem;
     var t = c.tracking;
-    var status = c.tipo === 'base' ? c.status : t && t.status;
+    var status = c.tipo !== 'retorno' ? c.status : t && t.status;
     var coluna = c.atendimentoManual ? TITULO_DO_PENDENTE : c.atendido ? TITULO_ATENDIDOS
       : (estado.dados.colunas.filter(function (x) { return x.id === c.coluna; })[0] || {}).titulo || '';
-    $('shopeeRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Shopee' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
+    $('shopeeRotulo').textContent = (c.tipo === 'retorno' ? 'Pedido Shopee' : c.tipo === 'transportadora' ? 'Coleta por transportadora' : 'Pedido do parceiro') + (coluna ? ' · ' + coluna : '');
     $('shopeeTitulo').textContent = c.titulo;
     $('shopeeChips').innerHTML = status ? '<span class="chip ' + corStatus(status) + '">' + escapar(status) + '</span>' : '';
 
-    $('shopeeDados').innerHTML = c.tipo === 'retorno'
+    $('shopeeDados').innerHTML = c.tipo === 'transportadora'
+      ? dadoPedido(c.pedido) + dado('Pedido do parceiro', c.pedidoParceiro, true) + dado('Parceiro', c.coleta.parceiro) + dadosColeta(c.coleta) +
+        (c.retorno ? dadosRetornoColeta(c) : '')
+      : c.tipo === 'retorno'
       ? dadoPedido(c.pedido) + dado('Prazo', c.prazo) + dado('Status da solicitação', c.statusSolicitacao) + dado('Situação', c.situacao) +
         dado('Contestação', c.contestacao) + (c.abertura ? dado('Abertura do protocolo', c.abertura) : '') +
         (c.atendimentoManual ? dado('Atendimento finalizado', 'Por ' + c.atendimentoManual.por + ' em ' + c.atendimentoManual.em) +
@@ -760,13 +791,15 @@
       : dadoPedido(c.pedido) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
         (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
-        (c.retorno ? dado('Status da solicitação', c.statusSolicitacao) + dado('Prazo (Retorno_Extensão_Shopee)', c.prazo) + dado('Contestação', c.contestacao) + dado('Abertura do protocolo', c.abertura) : '');
+        (c.retorno ? dadosRetornoColeta(c) : '') + (c.coleta ? dadosColeta(c.coleta) : '');
 
     $('shopeeTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
         dado('Data ultima Ocorrencia', t.dataOcorrencia) + dado('Cidade ultima Ocorrencia', t.cidade) + dado('Data Prevista Entrega', t.previsao)
       : '';
-    var nota = !t ? 'Este pedido não tem linha na Base_Dados (procurado pelo Pedido_Parceiro e pelo Pedido): sem dados de tracking.'
+    var nota = c.tipo === 'transportadora' ? 'Pedido da base de coletas das transportadoras (Base_Transportadora): sem linha na Base_Dados, ' +
+        'sem tracking dos Correios. Status, previsão e data da coleta vêm da planilha das transportadoras.'
+      : !t ? 'Este pedido não tem linha na Base_Dados (procurado pelo Pedido_Parceiro e pelo Pedido): sem dados de tracking.'
       : !t.codigo ? 'A linha da base não tem código de rastreio nem autorização para consultar.' : '';
     $('shopeeNota').textContent = nota;
     $('shopeeNota').hidden = !nota;
@@ -861,7 +894,8 @@
         var k = chaveMassa(v);
         if (!k) return;
         if (alvo) (alvo[k] = alvo[k] || []).push(c);
-        else if (!outros[k]) outros[k] = c.atendimentoManual ? TITULO_DO_PENDENTE : nomes[c.coluna] || c.coluna;
+        else if (!outros[k]) outros[k] = c.atendimentoManual ? TITULO_DO_PENDENTE
+          : (nomes[c.coluna] || c.coluna) + (c.tipo === 'transportadora' ? ' (coleta por transportadora, sem protocolo)' : '');
       });
     });
     var r = { tokens: tokens, pedidosShopee: [], protocolos: [], noPendente: 0, emTransporte: 0, fora: [], naoEncontrados: [] };
