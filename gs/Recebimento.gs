@@ -1,7 +1,12 @@
 /**
  * Recebimento (caixa IN do painel, dez/2026): o operador bipa o código do objeto (leitor de código de barras ou
- * digitação + Enter) e o painel confere nas bases (RECEBIMENTO.FONTES; hoje a Base_Dados, por "Autorização Postagem"
- * ou "Código convertido").
+ * digitação + Enter) e o painel confere nas bases (RECEBIMENTO.FONTES): a Base_Dados, por "Autorização Postagem"
+ * ou "Código convertido", e a Base_Correios (dez/2026), pelo "Nº do Objeto" (traz só a "Classificação").
+ *
+ * Conferido = recebido (dez/2026): código bipado e encontrado sai do tracking (codigosRecebidos_, usado por
+ * gs/Planilha e gs/StatusExecucoes), qualquer que seja o Status tracking. Vale para as linhas da Base_Dados com o
+ * código na Autorização Postagem ou no Código convertido e, pelo Nº do Objeto da Base_Correios, para as linhas
+ * com a mesma autorização (Nº Autorização = Autorização Postagem).
  *
  * Velocidade (v2, dez/2026): procurar na planilha a cada leitura levava ~10 s com 71 mil linhas. Agora o servidor
  * monta um **índice** das bases (só as colunas usadas, comprimido) na aba oculta **Recebimento_Indice**, o navegador
@@ -15,7 +20,7 @@
  *
  * Cada bipagem vira uma linha na aba **Recebimento** (criada sozinha; visível, é o registro do dia):
  *   Data/Hora, Código bipado, Encontrado (Sim/Não), Campo, Protocolo, Pedido, Parceiro_Nome, Cliente Prime,
- *   Status tracking, Observação, Por.
+ *   Status tracking, Observação, Por, Base, Classificação (as duas últimas desde dez/2026; aba antiga ganha as colunas).
  * A Base_Dados não é alterada. A gravação usa a trava curta do documento (comTravaRegistro_): funciona com o tracking,
  * a importação ou os cruzamentos rodando.
  *
@@ -26,20 +31,26 @@
 const RECEBIMENTO = {
   ABA: 'Recebimento',
   COLUNAS: ['Data/Hora', 'Código bipado', 'Encontrado', 'Campo', 'Protocolo', 'Pedido', 'Parceiro_Nome', 'Cliente Prime',
-    'Status tracking', 'Observação', 'Por'],
+    'Status tracking', 'Observação', 'Por', 'Base', 'Classificação'],
   /**
    * Bases conferidas, nesta ordem. aba vazia = a aba base (CONFIG.PLANILHA.ABA). busca = colunas com os códigos
    * (célula com vários códigos separados por espaço, vírgula, ponto e vírgula, / ou | vale por qualquer um).
-   * campos = colunas trazidas (vazio = não tem). Nova base: acrescentar um item (cabeçalho na linha
-   * CONFIG.PLANILHA.LINHA_CABECALHO) e regerar o índice.
+   * campos = colunas trazidas (protocolo, pedido, parceiro, prime, status, classificacao; ausente = não tem).
+   * Nova base: acrescentar um item (cabeçalho na linha CONFIG.PLANILHA.LINHA_CABECALHO); o índice é refeito sozinho
+   * em até 24 h (ou regerarIndiceRecebimento() no editor). Aba achada sem diferenciar acento/maiúsculas.
    */
   FONTES: [
     { id: 'base', nome: 'Base_Dados', aba: '', busca: ['Autorização Postagem', 'Código convertido'],
-      campos: { protocolo: 'Protocolo', pedido: 'Pedido', parceiro: 'Parceiro_Nome', prime: 'Cliente Prime', status: 'Status tracking' } }
+      campos: { protocolo: 'Protocolo', pedido: 'Pedido', parceiro: 'Parceiro_Nome', prime: 'Cliente Prime', status: 'Status tracking' } },
+    // dez/2026: objetos dos Correios (Consolidado_Correios); não passa pelo tracking, só informa a Classificação
+    { id: 'correios', nome: 'Base_Correios', aba: 'Base_Correios', busca: ['Nº do Objeto'],
+      campos: { classificacao: 'Classificação' },
+      autorizacao: 'Nº Autorização' } // liga o objeto à linha da Base_Dados (Autorização Postagem) para o tracking pular
   ],
+  CAMPOS: ['protocolo', 'pedido', 'parceiro', 'prime', 'status', 'classificacao'],
   PASTA_JSON: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', // mesma pasta do Payload_Tracking
   PREFIXO_JSON: 'Recebimento_',
-  VERSAO_JSON: 1,
+  VERSAO_JSON: 2, // 2 = campos base e classificacao (dez/2026)
   MIN_CODIGO: 6,
   MAX_CODIGO: 60,
   MAX_CANDIDATAS: 50,  // o localizador achou mais que isso (trecho comum): confere a coluna inteira
@@ -56,7 +67,8 @@ const RECEBIMENTO_INDICE = {
   USO_PROP: 'RECEB_INDICE_USO',           // última vez que a tela pediu o índice (a manutenção só regera se foi usada há pouco)
   GERANDO: 'RECEB_INDICE_GERANDO',        // chave no CacheService enquanto alguém gera (evita duas gerações juntas)
   PEDACO: 45000,
-  FORMATO: 1,
+  FORMATO: 2,         // 2 = Base_Correios + coluna classificacao (dez/2026); índice de formato antigo é refeito
+  FORMATO_PROP: 'RECEB_INDICE_FORMATO',
   REGERAR_MIN: 15,    // pendente "normal" (status do tracking): regera quando o índice tiver essa idade
   MAX_IDADE_H: 24,    // sem pendência: regera depois disso mesmo assim
   USO_HORAS: 8        // manutenção de 30 min só regera se a tela foi usada nas últimas N horas
@@ -105,7 +117,7 @@ function painelRecebimentoRegerarIndice() {
 
 /**
  * Bipagens conferidas no navegador pelo índice: só grava (em lote). lista = JSON [{ id, ms, codigo, encontrado,
- * campo, protocolo, pedido, parceiro, prime, status, observacao }]. Devolve { ok, ids }.
+ * campo, protocolo, pedido, parceiro, prime, status, observacao, base, classificacao }]. Devolve { ok, ids }.
  */
 function painelRecebimentoRegistrar(lista) {
   const itens = JSON.parse(String(lista || '[]'));
@@ -119,7 +131,8 @@ function painelRecebimentoRegistrar(lista) {
     const ms = Number(b.ms);
     const quando = new Date(isFinite(ms) && Math.abs(ms - agora) < 15 * 60000 ? ms : agora); // relógio do navegador muito errado: hora do servidor
     return [quando, txt(String(b.codigo || '').replace(/\s+/g, '').toUpperCase()), b.encontrado ? 'Sim' : 'Não', txt(b.campo),
-      txt(b.protocolo), txt(b.pedido), txt(b.parceiro), b.encontrado ? (b.prime ? 'Sim' : 'Não') : '', txt(b.status), txt(b.observacao), por];
+      txt(b.protocolo), txt(b.pedido), txt(b.parceiro), b.encontrado ? (b.prime ? 'Sim' : 'Não') : '', txt(b.status), txt(b.observacao), por,
+      txt(b.base), txt(b.classificacao)];
   });
   return comTravaRegistro_(20000, function () {
     anexarRecebimento_(obterAbaRecebimento_(ss), linhas);
@@ -153,12 +166,16 @@ function painelRecebimentoBipar(codigo, foraDoIndice) {
     const p = itens[0] || null;
     const obs = [];
     if (anterior) obs.push('Repetido: já bipado hoje às ' + anterior.hora + (anterior.encontrado ? '' : ' (não encontrado)'));
-    if (itens.length > 1) obs.push(itens.length + ' protocolos com este código: ' + itens.map(function (i) { return i.protocolo; }).join(', '));
-    // vários protocolos: parceiros distintos juntos e Prime se algum for
-    const parceiros = itens.map(function (i) { return i.parceiro; }).filter(function (x, k, a) { return x && a.indexOf(x) === k; });
+    const comProtocolo = itens.filter(function (i) { return i.protocolo; });
+    if (comProtocolo.length > 1) obs.push(comProtocolo.length + ' protocolos com este código: ' + comProtocolo.map(function (i) { return i.protocolo; }).join(', '));
+    // vários protocolos: parceiros distintos juntos e Prime se algum for; achado em mais de uma base: as bases juntas
+    const distintos = function (campo) {
+      return itens.map(function (i) { return i[campo]; }).filter(function (x, k, a) { return x && a.indexOf(x) === k; }).join(', ');
+    };
     const prime = itens.some(function (i) { return i.prime; });
-    const linha = [agora, lido, p ? 'Sim' : 'Não', p ? p.campo : '', p ? p.protocolo : '', p ? p.pedido : '', parceiros.join(', '),
-      p ? (prime ? 'Sim' : 'Não') : '', p ? p.status : '', obs.join(' · '), por];
+    const d = comProtocolo[0] || p; // protocolo/pedido/status: da linha da Base_Dados, se houver
+    const linha = [agora, lido, p ? 'Sim' : 'Não', p ? p.campo : '', d ? d.protocolo : '', d ? d.pedido : '', distintos('parceiro'),
+      p ? (prime ? 'Sim' : 'Não') : '', d ? d.status : '', obs.join(' · '), por, distintos('fonte'), distintos('classificacao')];
     anexarRecebimento_(abaR, [linha]);
     return JSON.stringify({
       ok: true, codigo: lido, encontrado: !!p, itens: itens, repetido: anterior,
@@ -220,6 +237,8 @@ function marcarIndiceRecebimentoPendente_(urgente) {
 }
 
 function indiceRecebimentoPrecisaRegerar_(props, versao) {
+  // índice de formato antigo (ex.: sem a Base_Correios): refaz já
+  if (Number(props.getProperty(RECEBIMENTO_INDICE.FORMATO_PROP) || 1) < RECEBIMENTO_INDICE.FORMATO) return true;
   const idadeMin = (Date.now() - Number(versao || 0)) / 60000;
   const pendente = props.getProperty(RECEBIMENTO_INDICE.PENDENTE_PROP) || '';
   if (idadeMin >= RECEBIMENTO_INDICE.MAX_IDADE_H * 60) return true;
@@ -280,6 +299,7 @@ function gerarIndiceRecebimento_(motivo) {
   guardarJsonNoCache_(meta, pedacos, RECEBIMENTO_INDICE);
 
   props.setProperty(RECEBIMENTO_INDICE.VERSAO_PROP, versao);
+  props.setProperty(RECEBIMENTO_INDICE.FORMATO_PROP, String(RECEBIMENTO_INDICE.FORMATO));
   // pendência marcada durante a geração continua valendo
   if ((props.getProperty(RECEBIMENTO_INDICE.PENDENTE_PROP) || '') === pendenteAntes) props.deleteProperty(RECEBIMENTO_INDICE.PENDENTE_PROP);
   marcarUsoIndiceRecebimento_(props);
@@ -291,8 +311,9 @@ function gerarIndiceRecebimento_(motivo) {
 
 /**
  * Índice em colunas (comprime melhor): uma posição por linha das bases que tem algum código.
- * { formato, geradoEm, fontes: [{ id, nome, busca }], n, codigos, dic: { parceiro, status },
- *   colunas: { fonte, protocolo, pedido, parceiro (nº no dic), prime (1/0), status (nº no dic), codigos: [[por coluna de busca]] },
+ * { formato, geradoEm, fontes: [{ id, nome, busca }], n, codigos, dic: { parceiro, status, classificacao },
+ *   colunas: { fonte, protocolo, pedido, parceiro (nº no dic), prime (1/0), status (nº no dic), classificacao (nº no dic),
+ *     codigos: [[por coluna de busca]] },
  *   faltando }
  * Códigos já normalizados (normalizarCodigoRecebimento_), vários na mesma célula separados por espaço.
  * Protocolo/pedido só com dígitos (sem zero à esquerda) vão como número.
@@ -301,10 +322,10 @@ function montarIndiceRecebimento_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const fuso = ss.getSpreadsheetTimeZone();
   const maxBusca = Math.max.apply(null, RECEBIMENTO.FONTES.map(function (f) { return f.busca.length; }));
-  const c = { fonte: [], protocolo: [], pedido: [], parceiro: [], prime: [], status: [], codigos: [] };
+  const c = { fonte: [], protocolo: [], pedido: [], parceiro: [], prime: [], status: [], classificacao: [], codigos: [] };
   for (let k = 0; k < maxBusca; k++) c.codigos.push([]);
-  const dic = { parceiro: [''], status: [''] };
-  const pos = { parceiro: { '': 0 }, status: { '': 0 } };
+  const dic = { parceiro: [''], status: [''], classificacao: [''] };
+  const pos = { parceiro: { '': 0 }, status: { '': 0 }, classificacao: { '': 0 } };
   const noDic = function (tipo, v) {
     if (!Object.prototype.hasOwnProperty.call(pos[tipo], v)) { pos[tipo][v] = dic[tipo].length; dic[tipo].push(v); }
     return pos[tipo][v];
@@ -314,7 +335,7 @@ function montarIndiceRecebimento_() {
   let codigos = 0;
 
   RECEBIMENTO.FONTES.forEach(function (f, fi) {
-    const aba = f.aba ? ss.getSheetByName(f.aba) : obterAba_();
+    const aba = abaFonteRecebimento_(ss, f);
     if (!aba) { faltando.push(f.nome + ' (aba)'); return; }
     const cab = CONFIG.PLANILHA.LINHA_CABECALHO;
     const largura = aba.getLastColumn();
@@ -329,7 +350,7 @@ function montarIndiceRecebimento_() {
     };
     const busca = f.busca.map(coluna);
     const campos = {};
-    ['protocolo', 'pedido', 'parceiro', 'prime', 'status'].forEach(function (k) { campos[k] = coluna(f.campos[k]); });
+    RECEBIMENTO.CAMPOS.forEach(function (k) { campos[k] = coluna(f.campos[k]); });
     const v = function (col, r) { return col ? String(valorParaTela_(col[r][0], fuso, false)).trim() : ''; };
 
     for (let r = 0; r < total; r++) {
@@ -341,6 +362,7 @@ function montarIndiceRecebimento_() {
       c.parceiro.push(noDic('parceiro', v(campos.parceiro, r)));
       c.prime.push(normalizarTexto_(v(campos.prime, r)) === 'sim' ? 1 : 0);
       c.status.push(noDic('status', v(campos.status, r)));
+      c.classificacao.push(noDic('classificacao', v(campos.classificacao, r)));
       for (let k = 0; k < maxBusca; k++) {
         const l = cods[k] || [];
         codigos += l.length;
@@ -355,6 +377,13 @@ function montarIndiceRecebimento_() {
     fontes: RECEBIMENTO.FONTES.map(function (f) { return { id: f.id, nome: f.nome, busca: f.busca }; }),
     n: c.fonte.length, codigos: codigos, dic: dic, colunas: c, faltando: faltando
   };
+}
+
+// Aba de uma fonte: vazia = a aba base; senão pelo nome, sem diferenciar acento/maiúsculas
+function abaFonteRecebimento_(ss, f) {
+  if (!f.aba) return obterAba_();
+  const alvo = normalizarTexto_(f.aba);
+  return ss.getSheetByName(f.aba) || ss.getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0] || null;
 }
 
 /* ---------- Busca na planilha (sem índice) ---------- */
@@ -379,7 +408,7 @@ function procurarRecebimento_(cod, fuso) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const out = { itens: [], faltando: [] };
   RECEBIMENTO.FONTES.forEach(function (f) {
-    const aba = f.aba ? ss.getSheetByName(f.aba) : obterAba_();
+    const aba = abaFonteRecebimento_(ss, f);
     if (!aba) { out.faltando.push(f.nome + ' (aba)'); return; }
     const r = procurarNaFonteRecebimento_(aba, f, cod, fuso);
     out.itens = out.itens.concat(r.itens);
@@ -400,7 +429,7 @@ function procurarNaFonteRecebimento_(aba, fonte, cod, fuso) {
   const indice = function (nome) { return nome ? cabecalho.indexOf(normalizarTexto_(nome)) : -1; };
   const busca = fonte.busca.map(function (nome) { return { nome: nome, i: indice(nome) }; });
   const faltando = busca.filter(function (b) { return b.i < 0; }).map(function (b) { return fonte.nome + ': ' + b.nome; })
-    .concat(['parceiro', 'prime'].filter(function (k) { return fonte.campos[k] && indice(fonte.campos[k]) < 0; })
+    .concat(['parceiro', 'prime', 'classificacao'].filter(function (k) { return fonte.campos[k] && indice(fonte.campos[k]) < 0; })
       .map(function (k) { return fonte.nome + ': ' + fonte.campos[k]; }));
   if (!total) return { itens: [], faltando: faltando };
 
@@ -435,8 +464,8 @@ function procurarNaFonteRecebimento_(aba, fonte, cod, fuso) {
     const r = aba.getRange(n, 1, 1, largura).getValues()[0];
     const v = function (k) { const i = indice(fonte.campos[k]); return i < 0 ? '' : String(valorParaTela_(r[i], fuso, false)).trim(); };
     return {
-      fonte: fonte.nome, linha: n, campo: linhas[n], protocolo: v('protocolo'), pedido: v('pedido'), parceiro: v('parceiro'),
-      prime: normalizarTexto_(v('prime')) === 'sim', status: v('status')
+      fonte: fonte.nome, fonteId: fonte.id, linha: n, campo: linhas[n], protocolo: v('protocolo'), pedido: v('pedido'),
+      parceiro: v('parceiro'), prime: normalizarTexto_(v('prime')) === 'sim', status: v('status'), classificacao: v('classificacao')
     };
   });
   return { itens: itens, faltando: faltando };
@@ -446,6 +475,7 @@ function procurarNaFonteRecebimento_(aba, fonte, cod, fuso) {
 
 function obterAbaRecebimento_(ss, soLer) {
   let aba = ss.getSheetByName(RECEBIMENTO.ABA);
+  if (aba && !soLer) garantirColunasRecebimento_(aba);
   if (aba || soLer) return aba;
   aba = ss.insertSheet(RECEBIMENTO.ABA);
   aba.getRange(1, 1, 1, RECEBIMENTO.COLUNAS.length).setValues([RECEBIMENTO.COLUNAS]).setFontWeight('bold');
@@ -455,6 +485,17 @@ function obterAbaRecebimento_(ss, soLer) {
   return aba;
 }
 
+// Aba de antes de dez/2026 (11 colunas): acrescenta os títulos novos no fim (quem chama tem a trava curta do documento)
+function garantirColunasRecebimento_(aba) {
+  const n = RECEBIMENTO.COLUNAS.length;
+  if (aba.getMaxColumns() < n) aba.insertColumnsAfter(aba.getMaxColumns(), n - aba.getMaxColumns());
+  const atual = aba.getRange(1, 1, 1, n).getValues()[0];
+  const faltam = [];
+  for (let k = 0; k < n; k++) if (String(atual[k] == null ? '' : atual[k]).trim() === '') faltam.push(k);
+  if (!faltam.length) return;
+  faltam.forEach(function (k) { aba.getRange(1, k + 1).setValue(RECEBIMENTO.COLUNAS[k]).setFontWeight('bold'); });
+}
+
 // Acrescenta as linhas no fim da aba (quem chama tem a trava curta do documento)
 function anexarRecebimento_(abaR, linhas) {
   if (!linhas.length) return;
@@ -462,6 +503,7 @@ function anexarRecebimento_(abaR, linhas) {
   const ultima = n + linhas.length - 1;
   if (ultima > abaR.getMaxRows()) abaR.insertRowsAfter(abaR.getMaxRows(), Math.max(500, ultima - abaR.getMaxRows()));
   abaR.getRange(n, 2, linhas.length, 8).setNumberFormat('@'); // texto antes de gravar: códigos com todos os dígitos
+  abaR.getRange(n, 12, linhas.length, 2).setNumberFormat('@'); // Base, Classificação
   abaR.getRange(n, 1, linhas.length, 1).setNumberFormat('dd/MM/yyyy HH:mm:ss');
   abaR.getRange(n, 1, linhas.length, RECEBIMENTO.COLUNAS.length).setValues(linhas);
 }
@@ -486,7 +528,8 @@ function diaRecebimento_(data, fuso) {
 
 // Linhas da aba com Data/Hora no dia (lidas de baixo para cima até passar do início do dia), mais recente primeiro
 function bipagensDoDia_(abaR, dia, fuso) {
-  const largura = RECEBIMENTO.COLUNAS.length;
+  // aba antiga pode ter menos colunas (só leitura: não cria); as que faltam ficam vazias em registroRecebimentoParaTela_
+  const largura = Math.min(RECEBIMENTO.COLUNAS.length, abaR.getMaxColumns());
   const ultima = abaR.getLastRow();
   const out = [];
   for (let fim = ultima; fim >= 2; fim -= RECEBIMENTO.BLOCO_LEITURA) {
@@ -532,7 +575,8 @@ function registroRecebimentoParaTela_(l, fuso) {
   return {
     dataHora: Object.prototype.toString.call(d) === '[object Date]' ? Utilities.formatDate(d, fuso, 'dd/MM/yyyy HH:mm:ss') : txt(d),
     codigo: txt(l[1]), encontrado: normalizarTexto_(l[2]) === 'sim', campo: txt(l[3]), protocolo: txt(l[4]), pedido: txt(l[5]),
-    parceiro: txt(l[6]), prime: normalizarTexto_(l[7]) === 'sim', status: txt(l[8]), observacao: txt(l[9]), por: txt(l[10])
+    parceiro: txt(l[6]), prime: normalizarTexto_(l[7]) === 'sim', status: txt(l[8]), observacao: txt(l[9]), por: txt(l[10]),
+    base: txt(l[11]), classificacao: txt(l[12])
   };
 }
 
@@ -554,10 +598,13 @@ function gerarJsonRecebimento_(data) {
     naoEncontrados: regs.length - encontrados.length,
     prime: encontrados.filter(function (r) { return r.prime; }).length,
     comParceiro: encontrados.filter(function (r) { return r.parceiro; }).length,
+    // encontrados por Classificação (Base_Correios; dez/2026), ex.: { "Assistência": 3, "MAGALU": 10 }
+    porClassificacao: contarClassificacoesRecebimento_(encontrados),
     // quem bipou (e-mail) fica só na aba; o arquivo leva o que foi recebido
     bipagens: regs.map(function (r) {
       return { dataHora: r.dataHora, codigo: r.codigo, encontrado: r.encontrado ? 'Sim' : 'Não', campo: r.campo, protocolo: r.protocolo,
-        pedido: r.pedido, parceiro: r.parceiro, prime: r.prime ? 'Sim' : 'Não', status: r.status, observacao: r.observacao };
+        pedido: r.pedido, parceiro: r.parceiro, prime: r.prime ? 'Sim' : 'Não', status: r.status, observacao: r.observacao,
+        base: r.base, classificacao: r.classificacao };
     })
   };
   const p = dia.texto.split('/');
@@ -565,4 +612,80 @@ function gerarJsonRecebimento_(data) {
   gravarArquivoJson_(RECEBIMENTO.PASTA_JSON, nome, JSON.stringify(json));
   return { msg: nome + ' gravado no Drive: ' + regs.length + ' bipagem(ns) de ' + dia.texto + ' (' + encontrados.length +
     ' encontrada(s), ' + (regs.length - encontrados.length) + ' não encontrada(s)).', nome: nome, json: json };
+}
+
+function contarClassificacoesRecebimento_(regs) {
+  const n = {};
+  regs.forEach(function (r) {
+    String(r.classificacao || '').split(', ').filter(String).forEach(function (c) { n[c] = (n[c] || 0) + 1; });
+  });
+  return n;
+}
+
+/* ---------- Recebidos saem do tracking (dez/2026) ---------- */
+
+/**
+ * Códigos já recebidos (bipados e encontrados na aba Recebimento, qualquer dia), normalizados como na conferência:
+ * { CODIGO: true }. Inclui a Nº Autorização da Base_Correios dos objetos recebidos (Nº do Objeto bipado), para a
+ * linha da Base_Dados com essa Autorização Postagem também sair do tracking. Só leitura (sem trava).
+ * Devolve { codigos, bipagens } ou null se a aba Recebimento não existir.
+ */
+function codigosRecebidos_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const abaR = obterAbaRecebimento_(ss, true);
+  if (!abaR || abaR.getLastRow() < 2) return null;
+  const linhas = abaR.getRange(2, 2, abaR.getLastRow() - 1, 2).getValues(); // Código bipado, Encontrado
+  const codigos = {};
+  let bipagens = 0;
+  linhas.forEach(function (l) {
+    if (normalizarTexto_(l[1]) !== 'sim') return;
+    const cod = normalizarCodigoRecebimento_(l[0]);
+    if (!cod) return;
+    if (!codigos[cod]) bipagens++;
+    codigos[cod] = true;
+  });
+  if (!bipagens) return { codigos: codigos, bipagens: 0 };
+  // objetos da Base_Correios recebidos → a autorização deles
+  RECEBIMENTO.FONTES.forEach(function (f) {
+    if (!f.autorizacao) return;
+    try {
+      const aba = abaFonteRecebimento_(ss, f);
+      const cab = CONFIG.PLANILHA.LINHA_CABECALHO;
+      const total = aba ? aba.getLastRow() - cab : 0;
+      if (total <= 0) return;
+      const cabecalho = aba.getRange(cab, 1, 1, aba.getLastColumn()).getValues()[0].map(normalizarTexto_);
+      const iAut = cabecalho.indexOf(normalizarTexto_(f.autorizacao));
+      if (iAut < 0) return;
+      const autorizacoes = aba.getRange(cab + 1, iAut + 1, total, 1).getValues();
+      f.busca.forEach(function (nome) {
+        const i = cabecalho.indexOf(normalizarTexto_(nome));
+        if (i < 0) return;
+        aba.getRange(cab + 1, i + 1, total, 1).getValues().forEach(function (r, k) {
+          if (!codigosDaCelulaRecebimento_(r[0]).some(function (c) { return codigos[c]; })) return;
+          codigosDaCelulaRecebimento_(autorizacoes[k][0]).forEach(function (a) { codigos[a] = true; });
+        });
+      });
+    } catch (e) {
+      console.warn('Recebidos: ' + f.nome + ' não lida (' + mensagemErro_(e) + ').');
+    }
+  });
+  return { codigos: codigos, bipagens: bipagens };
+}
+
+// A linha da base (Autorização Postagem, Código convertido) tem algum código recebido?
+function linhaRecebida_(recebidos, codigo, convertido) {
+  if (!recebidos) return false;
+  const ok = function (v) { return codigosDaCelulaRecebimento_(v).some(function (c) { return recebidos[c]; }); };
+  return ok(codigo) || ok(convertido);
+}
+
+// Para o tracking e a contagem de pendentes: nunca derruba quem chama (sem a aba ou com erro = nada recebido)
+function codigosRecebidosSeguro_() {
+  try {
+    const r = codigosRecebidos_();
+    return r && r.bipagens ? r.codigos : null;
+  } catch (e) {
+    console.warn('Recebidos não lidos (o tracking segue sem pular): ' + mensagemErro_(e));
+    return null;
+  }
 }

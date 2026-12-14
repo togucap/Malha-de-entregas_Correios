@@ -71,6 +71,13 @@
 .receb-por-item .receb-selo-longo { font-size: 7px; }
 .receb-por-item b { font-family: 'IBM Plex Mono', monospace; color: var(--text-main); }
 .receb-sem-parceiro { font-size: 13px; color: var(--text-support); }
+/* Classificação da Base_Correios (Assistência, MAGALU…): faixa azul (informação) */
+.receb-classificacao {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--border-color); border-left: 6px solid var(--blue); background: var(--blue-soft);
+}
+.receb-classificacao span { font-size: 12px; font-weight: 600; color: var(--text-support); text-transform: uppercase; letter-spacing: 0.04em; }
+.receb-classificacao b { font-size: 24px; font-weight: 800; color: var(--text-main); line-height: 1.15; overflow-wrap: anywhere; }
 .receb-dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 16px; font-size: 13px; }
 .receb-dados dt { color: var(--text-support); font-size: 12px; font-weight: 600; }
 .receb-dados dd { margin: 0; font-family: 'IBM Plex Mono', monospace; font-weight: 600; word-break: break-all; }

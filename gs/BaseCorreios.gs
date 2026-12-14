@@ -71,6 +71,8 @@ function importarBaseCorreios_(origem) {
     }
     const msg = consolidarBaseCorreios_();
     console.log(nome + ' (' + origem + '): ' + msg);
+    // a aba é uma das bases da vista Recebimento (Nº do Objeto): o índice da conferência precisa ser refeito
+    if (typeof marcarIndiceRecebimentoPendente_ === 'function') marcarIndiceRecebimentoPendente_(true);
     return { ok: true, msg: nome + ': ' + msg };
   } catch (e) {
     return { ok: false, msg: nome + ' não atualizada: ' + mensagemErro_(e) };

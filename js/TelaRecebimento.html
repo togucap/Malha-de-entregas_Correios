@@ -270,8 +270,11 @@
       if (vistas[r]) return;
       vistas[r] = true;
       var c = ix.c, fonte = ix.fontes[c.fonte[r]] || { busca: [] };
-      out.push({ fonte: fonte.nome, campo: fonte.busca[k] || '', protocolo: String(c.protocolo[r]), pedido: String(c.pedido[r]),
-        parceiro: ix.dic.parceiro[c.parceiro[r]] || '', prime: c.prime[r] === 1, status: ix.dic.status[c.status[r]] || '' });
+      // índice de formato antigo (sem a Base_Correios): sem classificação
+      var cls = c.classificacao && ix.dic.classificacao ? ix.dic.classificacao[c.classificacao[r]] || '' : '';
+      out.push({ fonte: fonte.nome || '', fonteId: fonte.id || '', campo: fonte.busca[k] || '', protocolo: String(c.protocolo[r]),
+        pedido: String(c.pedido[r]), parceiro: ix.dic.parceiro[c.parceiro[r]] || '', prime: c.prime[r] === 1,
+        status: ix.dic.status[c.status[r]] || '', classificacao: cls });
     });
     return out;
   }
@@ -289,18 +292,27 @@
     return null;
   }
 
+  // valores distintos e preenchidos de um campo dos itens, juntos por ", "
+  function distintos(itens, campo) {
+    return itens.map(function (i) { return i[campo]; }).filter(function (x, k, a) { return x && a.indexOf(x) === k; }).join(', ');
+  }
+
   function preencher(item, itens) {
     var p = itens[0];
-    var parceiros = itens.map(function (i) { return i.parceiro; }).filter(function (x, k, a) { return x && a.indexOf(x) === k; });
+    var comProtocolo = itens.filter(function (i) { return i.protocolo; });
+    var d = comProtocolo[0] || p; // protocolo/pedido/status: da linha da Base_Dados, se houver
     item.itens = itens;
     item.res = p ? 'ok' : 'nao';
-    item.campo = p ? p.campo : ''; item.protocolo = p ? p.protocolo : ''; item.pedido = p ? p.pedido : '';
-    item.parceiro = parceiros.join(', ');
+    item.campo = p ? p.campo : ''; item.protocolo = d ? d.protocolo : ''; item.pedido = d ? d.pedido : '';
+    item.parceiro = distintos(itens, 'parceiro');
     item.prime = itens.some(function (i) { return i.prime; });
-    item.status = p ? p.status : '';
+    item.status = d ? d.status : '';
+    item.base = distintos(itens, 'fonte');
+    item.classificacao = distintos(itens, 'classificacao');
+    item.soCorreios = !!p && !comProtocolo.length && itens.every(function (i) { return i.fonteId === 'correios' || i.fonte === 'Base_Correios'; });
     var obs = [];
     if (item.repetido) obs.push('Repetido: já bipado hoje às ' + item.repetido.hora + (item.repetido.encontrado ? '' : ' (não encontrado)'));
-    if (itens.length > 1) obs.push(itens.length + ' protocolos com este código: ' + itens.map(function (i) { return i.protocolo; }).join(', '));
+    if (comProtocolo.length > 1) obs.push(comProtocolo.length + ' protocolos com este código: ' + comProtocolo.map(function (i) { return i.protocolo; }).join(', '));
     item.observacao = obs.join(' · ');
   }
 
@@ -375,7 +387,8 @@
       .withFailureHandler(function (e) { fim(false, erroTexto(e)); })
       .painelRecebimentoRegistrar(JSON.stringify(lote.map(function (i) {
         return { id: i.id, ms: i.ms, codigo: i.codigo, encontrado: i.res === 'ok', campo: i.campo, protocolo: i.protocolo,
-          pedido: i.pedido, parceiro: i.parceiro, prime: i.prime, status: i.status, observacao: i.observacao };
+          pedido: i.pedido, parceiro: i.parceiro, prime: i.prime, status: i.status, observacao: i.observacao,
+          base: i.base || '', classificacao: i.classificacao || '' };
       })));
   }
 
@@ -543,22 +556,34 @@
     } else if (i.res === 'nao') {
       h = '<div class="resultado stop"><div class="resultado-icone">' + icone('nao') + '</div><div class="receb-corpo">' +
         '<div class="resultado-titulo">Não encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
-        '<div class="resultado-sub">Nenhuma linha da Base_Dados com esta Autorização Postagem ou Código convertido. Confira a etiqueta.</div>' +
+        '<div class="resultado-sub">' + escapar(textoNaoEncontrado()) + '</div>' +
         rep + '</div></div>';
     } else {
       var itens = i.itens || [];
+      var comProt = itens.filter(function (o) { return o.protocolo; });
+      // achado só na Base_Correios: sem parceiro/protocolo; mostra a Classificação, se houver (vazia = só "Encontrado")
+      var soCorreios = i.soCorreios || (!i.protocolo && !i.parceiro && /Base_Correios/.test(i.base || '') && !/Base_Dados/.test(i.base || ''));
       h = '<div class="resultado ok"><div class="resultado-icone">' + icone('ok') + '</div><div class="receb-corpo">' +
         '<div class="resultado-titulo">Encontrado na base</div><div class="resultado-id">' + escapar(i.codigo) + '</div>' +
         (i.prime ? '<div class="receb-prime" role="alert">' + icone('prime') + '<span>PRIME</span><small>Cliente Prime</small></div>' : '') +
-        (i.parceiro ? blocoParceiro(i.parceiro) : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
-        '<dl class="receb-dados">' + dado('Protocolo', i.protocolo) + dado('Pedido', i.pedido) +
-        dado('Achado em', i.campo, true) + dado('Status tracking', i.status, true) + '</dl>' +
+        (i.classificacao ? '<div class="receb-classificacao"><span>Classificação</span><b>' + escapar(i.classificacao) + '</b></div>' : '') +
+        (soCorreios ? '' : i.parceiro ? blocoParceiro(i.parceiro) : '<div class="receb-sem-parceiro">Sem parceiro (Parceiro_Nome vazio)</div>') +
+        '<dl class="receb-dados">' + (soCorreios ? '' : dado('Protocolo', i.protocolo) + dado('Pedido', i.pedido)) +
+        dado('Achado em', i.campo + (i.base ? ' (' + i.base + ')' : ''), true) + (soCorreios ? '' : dado('Status tracking', i.status, true)) + '</dl>' +
         rep +
-        (itens.length > 1 ? '<div class="aviso aviso-info">' + itens.length + ' protocolos com este código: ' +
-          itens.map(function (o) { return escapar(o.protocolo) + (o.parceiro ? ' (' + escapar(o.parceiro) + ')' : '') + (o.prime ? ' · Prime' : ''); }).join(', ') + '</div>' : '') +
+        (comProt.length > 1 ? '<div class="aviso aviso-info">' + comProt.length + ' protocolos com este código: ' +
+          comProt.map(function (o) { return escapar(o.protocolo) + (o.parceiro ? ' (' + escapar(o.parceiro) + ')' : '') + (o.prime ? ' · Prime' : ''); }).join(', ') + '</div>' : '') +
         '</div></div>';
     }
     el.resultado.innerHTML = h;
+  }
+
+  // texto do "não encontrado" pelas bases do índice (sem índice: as duas de hoje)
+  function textoNaoEncontrado() {
+    var fontes = estado.indice && estado.indice.fontes && estado.indice.fontes.length ? estado.indice.fontes
+      : [{ nome: 'Base_Dados', busca: ['Autorização Postagem', 'Código convertido'] }, { nome: 'Base_Correios', busca: ['Nº do Objeto'] }];
+    return 'Nenhuma linha ' + fontes.map(function (f) { return 'da ' + f.nome + ' (' + (f.busca || []).join(' ou ') + ')'; }).join(' nem ') +
+      ' com este código. Confira a etiqueta.';
   }
 
   function chipResultado(i) {
@@ -609,10 +634,11 @@
         '<td class="mono">' + escapar(i.pedido || '—') + '</td>' +
         '<td>' + chipParceiro(i.parceiro) + '</td>' +
         '<td>' + (i.prime ? '<span class="chip chip-divergencia">Prime</span>' : '—') + '</td>' +
+        '<td>' + (i.classificacao ? '<span class="chip chip-info">' + escapar(i.classificacao) + '</span>' : '—') + '</td>' +
         '<td>' + st + '</td>' +
         '<td class="obs">' + escapar(obsDaLinha(i)) + '</td></tr>';
     }).join('');
-    el.linhas.innerHTML = html || '<tr><td colspan="9" class="obs">' + (todas.length ? 'Nenhuma bipagem neste filtro.' : 'Nenhuma bipagem ' + (estado.dia.hoje ? 'hoje' : 'em ' + escapar(estado.dia.texto)) + '.') + '</td></tr>';
+    el.linhas.innerHTML = html || '<tr><td colspan="10" class="obs">' + (todas.length ? 'Nenhuma bipagem neste filtro.' : 'Nenhuma bipagem ' + (estado.dia.hoje ? 'hoje' : 'em ' + escapar(estado.dia.texto)) + '.') + '</td></tr>';
 
     var ok = todas.filter(function (i) { return i.res === 'ok'; });
     var n = { total: todas.length, encontrados: ok.length, nao: todas.filter(function (i) { return i.res === 'nao'; }).length,
@@ -689,13 +715,17 @@
   function baixarJson() {
     var regs = lista().filter(function (i) { return i.res === 'ok' || i.res === 'nao'; }).slice().reverse();
     var ok = regs.filter(function (i) { return i.res === 'ok'; });
-    var json = { versao: 1, data: estado.dia.texto, geradoEm: agoraTexto(), total: regs.length, encontrados: ok.length,
+    var porClassificacao = {};
+    ok.forEach(function (i) {
+      String(i.classificacao || '').split(', ').filter(String).forEach(function (c) { porClassificacao[c] = (porClassificacao[c] || 0) + 1; });
+    });
+    var json = { versao: 2, data: estado.dia.texto, geradoEm: agoraTexto(), total: regs.length, encontrados: ok.length,
       naoEncontrados: regs.length - ok.length, prime: ok.filter(function (i) { return i.prime; }).length,
-      comParceiro: ok.filter(function (i) { return i.parceiro; }).length,
+      comParceiro: ok.filter(function (i) { return i.parceiro; }).length, porClassificacao: porClassificacao,
       bipagens: regs.map(function (i) {
         return { dataHora: i.dataHora, codigo: i.codigo, encontrado: i.res === 'ok' ? 'Sim' : 'Não', campo: i.campo || '',
           protocolo: i.protocolo || '', pedido: i.pedido || '', parceiro: i.parceiro || '', prime: i.prime ? 'Sim' : 'Não',
-          status: i.status || '', observacao: i.observacao || '' };
+          status: i.status || '', observacao: i.observacao || '', base: i.base || '', classificacao: i.classificacao || '' };
       }) };
     var p = estado.dia.texto.split('/');
     var nome = 'Recebimento_' + p[2] + '-' + p[1] + '-' + p[0] + '.json';

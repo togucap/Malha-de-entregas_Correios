@@ -266,6 +266,9 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
   let semProtocolo = 0; // fonte Intelipost: linhas dos Correios sem Protocolo (não dá para montar Protocolo + RE)
   // finalizados manualmente no painel (gs/EstadoManual) saem do tracking, também no "Reprocessar todas"
   const manuais = dados.protocolos ? protocolosFinalizadosManualmente_() : {};
+  // recebidos na vista Recebimento (bipados e encontrados) saem do tracking, qualquer que seja o status (dez/2026)
+  const recebidos = typeof codigosRecebidosSeguro_ === 'function' ? codigosRecebidosSeguro_() : null;
+  let foraRecebidos = 0;
   const pendentes = [];
   for (let i = primeiro; i < total; i++) {
     if (dados.protocolos && manuais[chavePainel_(dados.protocolos[i][0], dados.fuso)]) continue;
@@ -280,6 +283,7 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     }
     if (!reprocessar && statusFinalizado_(status[i][0])) continue;
     if (parceiros && !String(parceiros[i][0] == null ? '' : parceiros[i][0]).trim() !== ehIn) { foraSegmento++; continue; }
+    if (recebidos && linhaRecebida_(recebidos, codigos[i][0], convertidos[i][0])) { foraRecebidos++; continue; }
     pendentes.push(i);
   }
   const notaParceiros = ehIn
@@ -288,7 +292,8 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     : !cfg.SOMENTE_PARCEIROS ? ''
     : parceiros ? ' Só pedidos OUT (' + cfg.COL_PARCEIRO + ' preenchido): ' + foraSegmento + ' linha(s) sem parceiro fora do tracking.'
       : ' Coluna "' + cfg.COL_PARCEIRO + '" não encontrada: consultando a base inteira.';
-  const notaFonte = ' Fonte: ' + fonte.nome + '.' + (viaIntelipost
+  const notaRecebidos = foraRecebidos ? ' ' + foraRecebidos + ' linha(s) já recebida(s) (bipadas na vista Recebimento) fora do tracking.' : '';
+  const notaFonte = notaRecebidos + ' Fonte: ' + fonte.nome + '.' + (viaIntelipost
     ? ' Sem conversão das autorizações em código de rastreio nem previsão de entrega por essa fonte.' +
       (semProtocolo ? ' ' + semProtocolo + ' linha(s) dos Correios sem ' + cfg.COL_PROTOCOLO + ' fora da consulta.' : '')
     : '');
@@ -354,7 +359,8 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
   // além da coluna Parceiro_Nome (dez/2026; painel de execuções)
   try {
     gravarPendentesTracking_(contarPendentesTracking_({ codigos: codigos, status: status, protocolos: dados.protocolos,
-      parceiros: parceiros || lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total), fuso: dados.fuso, manuais: manuais }),
+      parceiros: parceiros || lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total), fuso: dados.fuso, manuais: manuais,
+      convertidos: convertidos, recebidos: recebidos }),
       ehIn ? 'trackingIn' : 'trackingOut');
   } catch (e) {
     console.warn('Contagem de pendentes: ' + mensagemErro_(e));

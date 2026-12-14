@@ -250,9 +250,10 @@ const ORIGENS_PENDENTES = { trackingOut: 'no fim do tracking OUT', trackingIn: '
 /**
  * Quantas linhas da base ainda precisam de tracking: código consultável (autorização de 10, rastreio de 13 ou
  * Jadlog de 14), Status tracking sem status finalizador (statusFinalizado_: vazio, "Erro…" e "Não entregue"
- * contam como pendentes) e não finalizadas manualmente no painel. Separadas em OUT (com Parceiro_Nome) e IN
- * (sem; sem a coluna, tudo é IN). É o tamanho do próximo ciclo completo de cada tracking.
- * d = { codigos, status, protocolos, parceiros, fuso, manuais } (colunas já lidas: [[valor]]).
+ * contam como pendentes), não finalizadas manualmente no painel e não recebidas (bipadas na vista Recebimento;
+ * d.recebidos de codigosRecebidosSeguro_). Separadas em OUT (com Parceiro_Nome) e IN (sem; sem a coluna, tudo é IN).
+ * É o tamanho do próximo ciclo completo de cada tracking.
+ * d = { codigos, status, protocolos, parceiros, fuso, manuais, convertidos, recebidos } (colunas já lidas: [[valor]]).
  */
 function contarPendentesTracking_(d) {
   const vazio = function () { return { total: 0, correios: 0, jadlog: 0, semProtocolo: 0 }; };
@@ -264,6 +265,7 @@ function contarPendentesTracking_(d) {
     if (statusFinalizado_(d.status[i][0])) continue;
     const protocolo = d.protocolos ? d.protocolos[i][0] : '';
     if (d.manuais && protocolo !== '' && d.manuais[chavePainel_(protocolo, d.fuso)]) continue;
+    if (d.recebidos && linhaRecebida_(d.recebidos, d.codigos[i][0], d.convertidos ? d.convertidos[i][0] : '')) continue;
     const comParceiro = d.parceiros && String(d.parceiros[i][0] == null ? '' : d.parceiros[i][0]).trim() !== '';
     const s = comParceiro ? r.out : r.in;
     s.total++;
@@ -314,7 +316,9 @@ function contarConsultasPendentes(origem) {
     protocolos: protocolos,
     parceiros: lerColunaOpcional_(aba, cfg.COL_PARCEIRO, total),
     fuso: aba.getParent().getSpreadsheetTimeZone(),
-    manuais: manuais
+    manuais: manuais,
+    convertidos: lerColunaOpcional_(aba, cfg.COL_CONVERTIDO, total),
+    recebidos: typeof codigosRecebidosSeguro_ === 'function' ? codigosRecebidosSeguro_() : null
   }), origem || 'painel');
   return lerPendentesTracking_();
 }
