@@ -90,6 +90,11 @@ function importarTransportadora_(opc) {
         msg: nome + ' atualizada: ' + gravado.linhas + ' pedido(s) (versão ' + textoMetaTransportadora_(meta) + '; ' + gravado.entregues + ' entregue(s); ' +
           porParceiro.join(', ') + ').' + (avisos.length ? ' Atenção: ' + avisos.join('; ') + '.' : '') };
       if (!o.semPainel) r.msg += ' ' + regerarPainelPelaTransportadora_();
+      // dez/2026: as coletas vão no Payload_Tracking; fora da cadeia (que gera o JSON na última etapa) ele é refeito já
+      if (o.origem !== 'cadeia' && typeof gerarPayloadTracking === 'function' && PAYLOAD_TRACKING.COLETAS) {
+        try { gerarPayloadTracking('transportadora'); r.msg += ' Payload_Tracking refeito com as coletas.'; }
+        catch (e) { r.msg += ' Payload_Tracking não refeito (' + mensagemErro_(e) + '); sai na próxima geração.'; }
+      }
     }
   } catch (e) {
     r = { ok: false, importou: false, msg: nome + ' não atualizada: ' + mensagemErro_(e) };
@@ -275,6 +280,32 @@ function gravarAbaTransportadora_(registros, meta) {
       TRANSPORTADORA.abasOrigem[0] + ' (planilha de origem; versão ' + textoMetaTransportadora_(meta) + '). As linhas são regravadas a cada versão nova.');
   } catch (e) { /* nota é só informação */ }
   return { linhas: linhas.length, entregues: entregues, porParceiro: porParceiro, cientifico: cientifico };
+}
+
+/**
+ * Registros da aba Base_Transportadora (sem criar a aba), para o Payload_Tracking: { existe, registros: [{ Pedido,
+ * Parceiro, parceiro_pedido, Transportadora, ... }] } com os títulos de TRANSPORTADORA.colunas (valores em texto).
+ */
+function lerColetasTransportadora_() {
+  const ss = SpreadsheetApp.getActive();
+  const alvo = normalizarTexto_(TRANSPORTADORA.aba);
+  const aba = ss.getSheetByName(TRANSPORTADORA.aba) ||
+    ss.getSheets().filter(function (a) { return normalizarTexto_(a.getName()) === alvo; })[0] || null;
+  if (!aba) return { existe: false, registros: [] };
+  const n = aba.getLastRow() - 1;
+  const largura = aba.getLastColumn();
+  if (n < 1 || largura < 1) return { existe: true, registros: [] };
+  const valores = aba.getRange(1, 1, n + 1, largura).getDisplayValues();
+  const cab = valores[0].map(normalizarTexto_);
+  const pos = TRANSPORTADORA.colunas.map(function (c) { return cab.indexOf(normalizarTexto_(c)); });
+  if (pos[0] < 0) return { existe: true, registros: [] };
+  const registros = [];
+  for (let i = 1; i < valores.length; i++) {
+    const reg = {};
+    TRANSPORTADORA.colunas.forEach(function (c, k) { reg[c] = pos[k] < 0 ? '' : String(valores[i][pos[k]] == null ? '' : valores[i][pos[k]]).trim(); });
+    if (reg.Pedido) registros.push(reg);
+  }
+  return { existe: true, registros: registros };
 }
 
 // Status da coleta que é entrega (a mesma regra dos kanbans: contém "entregue", exceto "não entregue" e "ao remetente")
