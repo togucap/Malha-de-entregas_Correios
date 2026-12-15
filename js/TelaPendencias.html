@@ -1,0 +1,299 @@
+<script>
+/*
+ * Vista "Pendências" (caixa IN, dez/2026): tudo o que foi bipado na vista Recebimento (encontrado ou não), uma linha
+ * por código, com os dados da Base_Dados e da Base_Correios (gs/Pendencias: painelPendencias).
+ * - Carrega na primeira abertura da vista; confere a cada 60 s com a vista aberta e a aba visível (o servidor só
+ *   manda os dados quando mudaram); "Atualizar" pede ao servidor para ler de novo.
+ * - Pesquisa (parte do texto, sem acento/maiúsculas) e consulta em massa (js/ConsultaMassa: vários códigos/pedidos,
+ *   valor exato). Filtros js/FiltroMultiplo em cascata: Dia da bipagem, Encontrado, Classificação, Parceiro.
+ * - Mais recente primeiro; 500 linhas por vez ("Mostrar mais"); botão "Histórico" com o código bipado.
+ */
+(function () {
+  var VISTA = 'pendencias';
+  var POR_PAGINA = 500;
+  var CONFERIR_MS = 60000;
+  var LIMITE_ESPERA = 120000; // sem resposta: desiste e tenta na próxima conferência
+  var VAZIO = '__vazio__';
+  var FORA_DA_TABELA = ['primeira', 'base', 'achadoDepois'];
+  var MONO = ['codigo', 'protocolo', 'pedido', 'pedidoParceiro', 'controle', 'codigoProduto', 'etiqueta'];
+  var BUSCA = ['codigo', 'pedido', 'pedidoParceiro', 'protocolo', 'controle', 'codigoProduto', 'descricaoProduto', 'etiqueta', 'classificacao', 'parceiro', 'status'];
+  var BUSCA_LISTA = ['codigo', 'pedido', 'pedidoParceiro', 'protocolo', 'etiqueta', 'controle'];
+
+  var estado = { iniciado: false, carregando: false, versao: '', campos: [], titulos: {}, linhas: [], filtradas: [],
+    limite: POR_PAGINA, geradoEm: '', conferidoEm: '', erro: '', pedido: 0 };
+
+  function $(id) { return document.getElementById(id); }
+  function escapar(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function normalizar(s) { return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); }
+  function milhar(n) { return Number(n || 0).toLocaleString('pt-BR'); }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function horaAgora() { var d = new Date(); return p2(d.getHours()) + ':' + p2(d.getMinutes()); }
+  function vistaAberta() { var v = document.querySelector('.vista[data-vista="' + VISTA + '"]'); return v && !v.hidden && !document.hidden; }
+  function filtros() { return Array.prototype.slice.call(document.querySelectorAll('[data-vista="' + VISTA + '"] [data-filtro-multiplo]')); }
+  function cm() {
+    return window.ConsultaMassa || { termos: function () { return null; }, ligar: function () {},
+      chave: function (v) { return String(v == null ? '' : v).trim().toUpperCase(); } };
+  }
+  function i(campo) { return estado.campos.indexOf(campo); }
+  function val(l, campo) { var k = i(campo); return k < 0 ? '' : (l.v[k] || ''); }
+
+  /* ---------- Servidor ---------- */
+
+  function carregar(forcar) {
+    if (!window.google || !google.script || !google.script.run) { avisar('Abra o painel pelo Apps Script para carregar as pendências.'); return; }
+    if (estado.carregando) return;
+    estado.carregando = true;
+    var pedido = ++estado.pedido;
+    $('atualizarPendencias').disabled = true;
+    desenharResumo();
+    var espera = setTimeout(function () {
+      if (pedido !== estado.pedido) return;
+      estado.pedido++; // resposta atrasada é descartada
+      terminar('Sem resposta do servidor em ' + (LIMITE_ESPERA / 1000) + ' s. Nova tentativa em 1 min.');
+    }, LIMITE_ESPERA);
+    google.script.run.withSuccessHandler(function (texto) {
+      clearTimeout(espera);
+      if (pedido !== estado.pedido) return;
+      try {
+        var r = JSON.parse(texto);
+        if (r.tipo === 'completo') receber(JSON.parse(r.texto), r.versao);
+        estado.conferidoEm = horaAgora();
+        terminar('');
+      } catch (e) { terminar('Não foi possível abrir os dados das pendências: ' + (e && e.message ? e.message : e)); }
+    }).withFailureHandler(function (e) {
+      clearTimeout(espera);
+      if (pedido !== estado.pedido) return;
+      var msg = e && e.message ? e.message : String(e);
+      terminar(/painelPendencias/.test(msg)
+        ? 'O servidor não tem o script Pendencias (copie gs/Pendencias.gs para o projeto e reimplante o App da Web).'
+        : 'Não foi possível carregar as pendências: ' + msg + (estado.linhas.length ? ' Os dados na tela continuam valendo.' : ''));
+    }).painelPendencias(estado.versao, !!forcar);
+  }
+
+  function terminar(erro) {
+    estado.carregando = false;
+    estado.erro = erro;
+    $('atualizarPendencias').disabled = false;
+    if (erro) avisar(erro); else if (estado.faltandoTexto) avisar(estado.faltandoTexto); else $('avisoPendencias').hidden = true;
+    desenharResumo();
+  }
+
+  function avisar(texto) { var a = $('avisoPendencias'); a.textContent = texto; a.hidden = false; }
+
+  function receber(d, versao) {
+    estado.versao = versao;
+    estado.geradoEm = d.geradoEm;
+    estado.bipagens = d.bipagens;
+    estado.campos = d.colunas.map(function (c) { return c.campo; });
+    d.colunas.forEach(function (c) { estado.titulos[c.campo] = c.titulo; });
+    var busca = BUSCA.map(i).filter(function (k) { return k >= 0; });
+    var lista = BUSCA_LISTA.map(i).filter(function (k) { return k >= 0; });
+    var iUltima = i('ultima');
+    estado.linhas = d.linhas.map(function (v) {
+      return { v: v, dia: iUltima >= 0 ? String(v[iUltima] || '').slice(0, 10) : '',
+        busca: normalizar(busca.map(function (k) { return v[k]; }).join(' ')),
+        chaves: lista.map(function (k) { return cm().chave(v[k]); }).concat(
+          // colunas com vários valores ("P1, P2"): cada um vale
+          lista.reduce(function (acc, k) { return acc.concat(String(v[k] || '').split(', ').map(cm().chave)); }, []))
+          .filter(Boolean) };
+    });
+    estado.faltandoTexto = d.faltando && d.faltando.length
+      ? 'Não encontrado nas bases: ' + d.faltando.join(', ') + '. Essas informações aparecem vazias.' : '';
+    montarCabecalho();
+    aplicar(true);
+  }
+
+  /* ---------- Filtros ---------- */
+
+  function leitor(raiz) {
+    var campo = raiz.getAttribute('data-campo');
+    if (campo === 'dia') return function (l) { return l.dia; };
+    return function (l) { return val(l, campo); };
+  }
+
+  // datas dd/MM/yyyy: mais recente primeiro
+  function ordemDia(a, b) {
+    var ka = a.split('/').reverse().join(''), kb = b.split('/').reverse().join('');
+    return ka < kb ? 1 : ka > kb ? -1 : 0;
+  }
+
+  function criterio(excluir) {
+    var lista = cm().termos($('buscaPendencias').value);
+    var termo = lista ? '' : normalizar($('buscaPendencias').value);
+    var ativos = filtros().filter(function (r) { return r !== excluir; }).map(function (raiz) {
+      var marcados = FiltroMultiplo.selecionados(raiz);
+      var conjunto = {};
+      marcados.forEach(function (v) { conjunto[v === VAZIO ? '' : v] = true; });
+      return { valor: leitor(raiz), conjunto: conjunto, vazio: !marcados.length };
+    }).filter(function (f) { return !f.vazio; });
+    return function (l) {
+      if (lista && !l.chaves.some(function (k) { return lista.conjunto[k]; })) return false;
+      if (termo && l.busca.indexOf(termo) < 0) return false;
+      for (var k = 0; k < ativos.length; k++) if (!ativos[k].conjunto[ativos[k].valor(l)]) return false;
+      return true;
+    };
+  }
+
+  // em cascata: opções de cada filtro = linhas que passam na pesquisa e nos outros filtros (o aberto não é remontado)
+  function montarFiltros() {
+    filtros().forEach(function (raiz) {
+      var menu = raiz.querySelector('[data-menu]');
+      if (menu && !menu.hidden) return;
+      var passa = criterio(raiz);
+      var valor = leitor(raiz);
+      var contagem = {};
+      estado.linhas.forEach(function (l) {
+        if (!passa(l)) return;
+        var v = valor(l);
+        var chave = v === '' ? VAZIO : v;
+        contagem[chave] = (contagem[chave] || 0) + 1;
+      });
+      FiltroMultiplo.selecionados(raiz).forEach(function (v) { if (!(v in contagem)) contagem[v] = 0; });
+      var dia = raiz.getAttribute('data-campo') === 'dia';
+      var opcoes = Object.keys(contagem).sort(function (a, b) {
+        if (a === VAZIO) return 1;
+        if (b === VAZIO) return -1;
+        return dia ? ordemDia(a, b) : a.localeCompare(b, 'pt-BR');
+      }).map(function (v) { return { valor: v, rotulo: v === VAZIO ? '(vazio)' : v, qtd: contagem[v] }; });
+      FiltroMultiplo.preencher(raiz, opcoes);
+    });
+  }
+
+  function aplicar(manterLimite) {
+    var passa = criterio(null);
+    estado.filtradas = estado.linhas.filter(passa);
+    if (manterLimite !== true) estado.limite = POR_PAGINA;
+    montarFiltros();
+    desenharLinhas();
+  }
+  window.aplicarFiltrosPendencias = aplicar;
+
+  /* ---------- Tabela ---------- */
+
+  function camposTabela() { return estado.campos.filter(function (c) { return FORA_DA_TABELA.indexOf(c) < 0; }); }
+
+  function montarCabecalho() {
+    $('tabelaPendencias').tHead.innerHTML = '<tr>' + camposTabela().map(function (c) {
+      return '<th scope="col"' + (c === 'descricaoProduto' ? ' class="col-descricao"' : '') + '>' + escapar(estado.titulos[c] || c) + '</th>';
+    }).join('') + '<th scope="col" class="col-acoes">Histórico</th></tr>';
+  }
+
+  function celula(campo, l) {
+    var v = val(l, campo);
+    if (campo === 'ultima') {
+      var primeira = val(l, 'primeira');
+      return '<td class="numero"' + (primeira && primeira !== v ? ' title="Primeira bipagem: ' + escapar(primeira) + '"' : '') + '>' + escapar(v) + '</td>';
+    }
+    if (campo === 'encontrado') {
+      var sim = v === 'Sim';
+      var depois = val(l, 'achadoDepois') === 'Sim';
+      var base = val(l, 'base');
+      return '<td class="celula-status"><span class="chip ' + (sim ? 'chip-sucesso' : 'chip-erro') + '"' +
+        (base ? ' title="Achado em: ' + escapar(base) + '"' : '') + '>' + escapar(v || 'Não') + '</span>' +
+        (depois ? ' <span class="chip chip-divergencia" title="Não estava nas bases na hora da bipagem; achado depois">Achado depois</span>' : '') + '</td>';
+    }
+    if (campo === 'status') return '<td class="celula-status">' + (v ? '<span class="chip ' + window.classeStatus(v) + '">' + escapar(v) + '</span>' : '') + '</td>';
+    if (campo === 'classificacao') return '<td>' + (v ? '<span class="chip chip-info">' + escapar(v) + '</span>' : '') + '</td>';
+    if (campo === 'bipagens') {
+      var n = Number(v) || 0;
+      return '<td class="numero">' + (n > 1 ? '<span class="chip chip-divergencia" title="Bipado ' + n + ' vezes">' + n + '×</span>' : escapar(v)) + '</td>';
+    }
+    if (campo === 'qtdProdutos') return '<td class="numero">' + escapar(v) + '</td>';
+    if (campo === 'descricaoProduto') return '<td class="col-descricao" title="' + escapar(v) + '">' + escapar(v) + '</td>';
+    return '<td' + (MONO.indexOf(campo) >= 0 ? ' class="mono"' : '') + '>' + escapar(v) + '</td>';
+  }
+
+  function botaoHistorico(l, k) {
+    var cod = val(l, 'codigo');
+    if (!cod) return '<td class="col-acoes"></td>';
+    return '<td class="col-acoes"><button type="button" class="btn btn-fantasma btn-linha" data-historico="' + k + '"' +
+      ' title="Histórico de rastreio" aria-label="Histórico de rastreio do código ' + escapar(cod) + '">' +
+      '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button></td>';
+  }
+
+  function abrirHistorico(k, botao) {
+    var l = estado.filtradas[k];
+    if (!l || !window.HistoricoTracking) return;
+    var protocolo = val(l, 'protocolo').split(', ')[0];
+    var contexto = [['Pedido', val(l, 'pedido')], ['Protocolo', val(l, 'protocolo')], ['Classificação', val(l, 'classificacao')]]
+      .filter(function (p) { return p[1]; }).map(function (p) { return p[0] + ' ' + p[1]; }).join(' · ');
+    HistoricoTracking.abrir({ codigo: val(l, 'codigo'), protocolo: protocolo, contexto: contexto, origem: botao });
+  }
+
+  function desenharLinhas() {
+    var campos = camposTabela();
+    var visiveis = estado.filtradas.slice(0, estado.limite);
+    $('tabelaPendencias').tBodies[0].innerHTML = visiveis.map(function (l, k) {
+      return '<tr>' + campos.map(function (c) { return celula(c, l); }).join('') + botaoHistorico(l, k) + '</tr>';
+    }).join('');
+    var achadas = estado.filtradas.length;
+    $('vazioPendencias').hidden = achadas > 0 || !estado.versao;
+    $('tabelaPendencias').hidden = achadas === 0;
+    var semNada = estado.versao && !estado.linhas.length;
+    $('vazioTituloPendencias').textContent = semNada ? 'Nada bipado ainda' : 'Nenhum item encontrado';
+    $('vazioTextoPendencias').textContent = semNada ? 'Os códigos bipados na vista Recebimento aparecem aqui.' : 'Ajuste a pesquisa ou os filtros.';
+    $('maisPendencias').hidden = achadas <= visiveis.length;
+    desenharResumo();
+  }
+
+  function desenharResumo() {
+    var info = $('infoPendencias');
+    if (!estado.versao) {
+      info.textContent = estado.carregando ? 'Lendo as bipagens e as bases…' : (estado.erro ? '' : 'Abra a vista para carregar.');
+    } else {
+      var lista = cm().termos($('buscaPendencias').value);
+      var achadas = estado.filtradas.length;
+      var encontrados = 0;
+      estado.filtradas.forEach(function (l) { if (val(l, 'encontrado') === 'Sim') encontrados++; });
+      var txt = '';
+      if (lista) {
+        var achou = {};
+        estado.linhas.forEach(function (l) { l.chaves.forEach(function (k) { if (lista.conjunto[k]) achou[k] = true; }); });
+        var falta = lista.termos.filter(function (k) { return !achou[k]; });
+        txt = 'Consulta de ' + milhar(lista.termos.length) + ': ' + milhar(lista.termos.length - falta.length) + ' bipado(s)' +
+          (falta.length ? ', ' + milhar(falta.length) + ' não bipado(s): ' + falta.slice(0, 10).join(', ') + (falta.length > 10 ? ' e mais ' + milhar(falta.length - 10) : '') : '') + ' · ';
+      }
+      txt += milhar(achadas) + ' código(s)' + (achadas !== estado.linhas.length ? ' de ' + milhar(estado.linhas.length) : '') +
+        ' · ' + milhar(encontrados) + ' encontrado(s), ' + milhar(achadas - encontrados) + ' não encontrado(s)' +
+        (achadas > estado.limite ? ' · mostrando ' + milhar(Math.min(achadas, estado.limite)) : '');
+      info.textContent = txt;
+    }
+    $('atualizadoPendencias').textContent = estado.carregando && estado.versao ? 'conferindo com o servidor…'
+      : estado.geradoEm ? 'Dados de ' + estado.geradoEm + (estado.conferidoEm ? ' · conferido às ' + estado.conferidoEm : '') : '';
+  }
+
+  /* ---------- Eventos ---------- */
+
+  var esperaBusca;
+  document.addEventListener('DOMContentLoaded', function () {
+    $('buscaPendencias').addEventListener('input', function () { clearTimeout(esperaBusca); esperaBusca = setTimeout(aplicar, 150); });
+    cm().ligar($('buscaPendencias'));
+    $('limparPendencias').addEventListener('click', function () {
+      $('buscaPendencias').value = '';
+      filtros().forEach(FiltroMultiplo.limpar);
+      aplicar();
+    });
+    $('atualizarPendencias').addEventListener('click', function () { carregar(true); });
+    $('maisPendencias').addEventListener('click', function () { estado.limite += POR_PAGINA; desenharLinhas(); });
+    $('tabelaPendencias').tBodies[0].addEventListener('click', function (e) {
+      var botao = e.target.closest('[data-historico]');
+      if (botao) abrirHistorico(Number(botao.getAttribute('data-historico')), botao);
+    });
+  });
+
+  // só começa ao abrir a vista; depois confere a cada 60 s com a vista aberta e a aba visível
+  document.addEventListener('vistamostrada', function (ev) {
+    if (ev.detail !== VISTA) return;
+    if (!estado.iniciado) {
+      estado.iniciado = true;
+      setInterval(function () { if (vistaAberta()) carregar(false); }, CONFERIR_MS);
+    }
+    carregar(false);
+  });
+  document.addEventListener('visibilitychange', function () { if (estado.iniciado && vistaAberta()) carregar(false); });
+})();
+</script>

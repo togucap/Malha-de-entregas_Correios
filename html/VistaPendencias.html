@@ -1,0 +1,104 @@
+<!-- Vista "Pendências" (caixa IN, dez/2026): tudo o que foi bipado na vista Recebimento (encontrado ou não), uma linha
+     por código, com os dados da Base_Dados e da Base_Correios (gs/Pendencias, js/TelaPendencias). Estilo da tela
+     Acompanhamento (css/EstiloAcompanhamento) + css/EstiloPendencias. -->
+<section class="vista vista-tabela" data-vista="pendencias" hidden>
+
+  <div class="card-container barra-filtros">
+    <div class="campo campo-busca">
+      <label class="campo-rotulo" for="buscaPendencias">Pesquisar</label>
+      <input class="input" id="buscaPendencias" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Código, pedido, protocolo, etiqueta… ou cole vários" title="Um termo: pesquisa por parte do texto. Vários (colados de uma planilha ou separados por vírgula/espaço): mostra só esses, pelo valor exato do código bipado, Pedido, Pedido parceiro, Protocolo, Etiqueta ou Controle do Cliente">
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Dia da bipagem</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-campo="dia" data-rotulo="Dia" data-ao-mudar="aplicarFiltrosPendencias">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Dia (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar dia…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Encontrado</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-campo="encontrado" data-rotulo="Encontrado" data-ao-mudar="aplicarFiltrosPendencias">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Encontrado (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Classificação</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-campo="classificacao" data-rotulo="Classificação" data-ao-mudar="aplicarFiltrosPendencias">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Classificação (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar classificação…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="campo">
+      <span class="campo-rotulo">Parceiro</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-campo="parceiro" data-rotulo="Parceiro" data-ao-mudar="aplicarFiltrosPendencias">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Parceiro (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar parceiro…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="acoes-filtro">
+      <button class="btn btn-fantasma" id="limparPendencias" type="button">Limpar</button>
+      <button class="btn btn-secundario" id="atualizarPendencias" type="button" title="Ler as bipagens e as bases de novo">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+        <span>Atualizar</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="aviso aviso-perigo" id="avisoPendencias" role="alert" hidden></div>
+
+  <div class="resumo-tabela">
+    <span id="infoPendencias" class="texto-apoio">Abra a vista para carregar.</span>
+    <span id="atualizadoPendencias" class="texto-apoio resumo-direita"></span>
+  </div>
+
+  <div class="tabela-caixa tabela-tela">
+    <table class="tabela" id="tabelaPendencias">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+    <div class="vazio" id="vazioPendencias" hidden>
+      <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+      <div class="vazio-titulo" id="vazioTituloPendencias">Nenhum item encontrado</div>
+      <div class="vazio-texto" id="vazioTextoPendencias">Ajuste a pesquisa ou os filtros.</div>
+    </div>
+  </div>
+
+  <div class="mais-linhas">
+    <button class="btn btn-secundario" id="maisPendencias" type="button" hidden>Mostrar mais</button>
+  </div>
+</section>

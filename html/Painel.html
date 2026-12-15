@@ -19,6 +19,7 @@
   <?!= include('EstiloAmazon'); ?>
   <?!= include('EstiloDevolucoes'); ?>
   <?!= include('EstiloRecebimento'); ?>
+  <?!= include('EstiloPendencias'); ?>
   <?!= include('Tema'); ?>
 </head>
 <body>
@@ -57,7 +58,7 @@
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h11"/><path d="m10 8 4 4-4 4"/><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg>
         <span class="nav-texto">Acompanhamento - IN</span>
       </button>
-      <button class="nav-item" data-vista="pendencias" data-titulo="Pendências" data-subtitulo="Pendências dos protocolos do IN">
+      <button class="nav-item" data-vista="pendencias" data-titulo="Pendências" data-subtitulo="Tudo o que foi bipado no Recebimento (encontrado ou não), com os dados da Base_Dados e da Base_Correios">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         <span class="nav-texto">Pendências</span>
       </button>
@@ -105,13 +106,7 @@
 
     <?!= include('VistaAmazon'); ?>
 
-    <section class="vista" data-vista="pendencias" hidden>
-      <div class="card-container vazio">
-        <div class="vazio-icone"><svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
-        <div class="vazio-titulo">Pendências em construção</div>
-        <div class="vazio-texto">As pendências dos protocolos do IN aparecerão aqui.</div>
-      </div>
-    </section>
+    <?!= include('VistaPendencias'); ?>
 
     <?!= include('VistaDevolucoes'); ?>
 
@@ -136,6 +131,7 @@
   <?!= include('TelaAmazon'); ?>
   <?!= include('TelaDevolucoes'); ?>
   <?!= include('TelaRecebimento'); ?>
+  <?!= include('TelaPendencias'); ?>
   <?!= include('Navegacao'); ?>
 </body>
 </html>
