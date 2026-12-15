@@ -51,6 +51,7 @@
   var SELECAO = { transporte: { conferir: true }, entregue: { conferir: false } };
   var ICONE_CONFERIDO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>';
 
+  var CALENDARIO = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
   var OCORRENCIA = '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg>';
 
   function $(id) { return document.getElementById(id); }
@@ -222,8 +223,8 @@
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Amazon fora da regra (noPayloadTracking)' : '') +
       (d.coletas && d.coletas.foraDoPendente ? ' · ' + numero(d.coletas.foraDoPendente) + ' pedido(s) do Pendente com coleta por transportadora (estão em Em transporte/Entregue)' : '');
 
-    $('kanbanAmazon').classList.toggle('kanban-foco', !!foco);
-    $('kanbanAmazon').innerHTML = colunas.map(function (col) {
+    // monta o quadro inteiro antes de mexer no DOM: um erro no meio não deixa a classe do modo coluna sobre o quadro antigo
+    var htmlQuadro = colunas.map(function (col) {
       var itens = porColuna[col.id];
       var limite = estado.limite[col.id] || POR_VEZ;
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
@@ -249,6 +250,8 @@
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
+    $('kanbanAmazon').classList.toggle('kanban-foco', !!foco);
+    $('kanbanAmazon').innerHTML = htmlQuadro;
     // "Selecionar todos" com parte selecionada
     document.querySelectorAll('#kanbanAmazon [data-sel-parcial]').forEach(function (el) { el.indeterminate = true; });
     devolverFoco(focoTeclado);

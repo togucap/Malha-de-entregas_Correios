@@ -247,8 +247,8 @@
       (d.foraDoQuadro ? ' · ' + numero(d.foraDoQuadro) + ' pedido(s) da Retorno_Extensão_Shopee fora da regra (origem/situação)' : '') +
       (d.coletas && d.coletas.foraDoPendente ? ' · ' + numero(d.coletas.foraDoPendente) + ' pedido(s) do Pendente com coleta por transportadora (estão em Em transporte/Entregue)' : '');
 
-    $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
-    $('kanbanShopee').innerHTML = colunas.map(function (col) {
+    // monta o quadro inteiro antes de mexer no DOM: um erro no meio não deixa a classe do modo coluna sobre o quadro antigo
+    var htmlQuadro = colunas.map(function (col) {
       var itens = porColuna[col.id];
       var limite = estado.limite[col.id] || POR_VEZ;
       var cartoes = itens.slice(0, limite).map(function (c) { return cartao(c, c.i); }).join('');
@@ -274,6 +274,8 @@
         (resto > 0 ? '<button type="button" class="btn btn-secundario kanban-mais" data-mais="' + escapar(col.id) + '">Mostrar mais (' + numero(resto) + ')</button>' : '') +
         '</section>';
     }).join('');
+    $('kanbanShopee').classList.toggle('kanban-foco', !!foco);
+    $('kanbanShopee').innerHTML = htmlQuadro;
     // "Selecionar todos" com parte selecionada
     document.querySelectorAll('#kanbanShopee [data-sel-parcial]').forEach(function (el) { el.indeterminate = true; });
     devolverFoco(focoTeclado);
