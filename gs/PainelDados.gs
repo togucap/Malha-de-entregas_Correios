@@ -202,6 +202,12 @@ function manterPainelDados() {
   } catch (e) {
     console.warn('Manutenção da Base_Transportadora: ' + mensagemErro_(e));
   }
+  // triados da Lista MSPC da vista Pendências (gs/Pendencias): lê as linhas novas do histórico de triagem
+  try {
+    if (typeof manterTriados_ === 'function') manterTriados_();
+  } catch (e) {
+    console.warn('Manutenção dos triados: ' + mensagemErro_(e));
+  }
   const props = PropertiesService.getScriptProperties();
   const seq = Number(props.getProperty(PAINEL_DADOS.SEQ_PROP) || 0);
   const incluido = Number(props.getProperty(PAINEL_DADOS.INCLUIDO_PROP) || 0);

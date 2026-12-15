@@ -1,12 +1,14 @@
 <script>
 /*
  * Vista "Pendências" (caixa IN, dez/2026): tudo o que foi bipado na vista Recebimento (encontrado ou não), uma linha
- * por código, com os dados da Base_Dados e da Base_Correios (gs/Pendencias: painelPendencias).
+ * por código, com os dados da Base_Dados e da Base_Correios (gs/Pendencias: painelPendencias), até ser triado
+ * (entrada na Lista MSPC, histórico de triagem lido pelo servidor).
  * - Carrega na primeira abertura da vista; confere a cada 60 s com a vista aberta e a aba visível (o servidor só
  *   manda os dados quando mudaram); "Atualizar" pede ao servidor para ler de novo.
+ * - Visão: "Pendentes" (padrão) ou "Triados"; com pesquisa, as duas juntas (os triados com a marca "Triado").
  * - Pesquisa (parte do texto, sem acento/maiúsculas) e consulta em massa (js/ConsultaMassa: vários códigos/pedidos,
  *   valor exato). Filtros js/FiltroMultiplo em cascata: Dia da bipagem, Encontrado, Classificação, Parceiro.
- * - Mais recente primeiro; 500 linhas por vez ("Mostrar mais"); botão "Histórico" com o código bipado.
+ * - Mais recente primeiro; 500 linhas por vez ("Mostrar mais").
  */
 (function () {
   var VISTA = 'pendencias';
@@ -14,13 +16,14 @@
   var CONFERIR_MS = 60000;
   var LIMITE_ESPERA = 120000; // sem resposta: desiste e tenta na próxima conferência
   var VAZIO = '__vazio__';
-  var FORA_DA_TABELA = ['primeira', 'base', 'achadoDepois'];
-  var MONO = ['codigo', 'protocolo', 'pedido', 'pedidoParceiro', 'controle', 'codigoProduto', 'etiqueta'];
-  var BUSCA = ['codigo', 'pedido', 'pedidoParceiro', 'protocolo', 'controle', 'codigoProduto', 'descricaoProduto', 'etiqueta', 'classificacao', 'parceiro', 'status'];
-  var BUSCA_LISTA = ['codigo', 'pedido', 'pedidoParceiro', 'protocolo', 'etiqueta', 'controle'];
+  var FORA_DA_TABELA = ['primeira', 'bipagens', 'base', 'achadoDepois', 'triado', 'triadoPor', 'cdTriagem'];
+  var MONO = ['codigo', 'pedido', 'pedidoParceiro', 'controle', 'codigoProduto', 'etiqueta'];
+  var BUSCA = ['codigo', 'pedido', 'pedidoParceiro', 'controle', 'codigoProduto', 'descricaoProduto', 'etiqueta', 'classificacao', 'parceiro'];
+  var BUSCA_LISTA = ['codigo', 'pedido', 'pedidoParceiro', 'etiqueta', 'controle'];
 
   var estado = { iniciado: false, carregando: false, versao: '', campos: [], titulos: {}, linhas: [], filtradas: [],
-    limite: POR_PAGINA, geradoEm: '', conferidoEm: '', erro: '', pedido: 0 };
+    limite: POR_PAGINA, geradoEm: '', conferidoEm: '', erro: '', pedido: 0, visao: 'pendentes', pesquisando: false,
+    qtd: { pendentes: 0, triados: 0 }, triados: null };
 
   function $(id) { return document.getElementById(id); }
   function escapar(s) {
@@ -61,6 +64,7 @@
       try {
         var r = JSON.parse(texto);
         if (r.tipo === 'completo') receber(JSON.parse(r.texto), r.versao);
+        estado.triados = r.triados || null;
         estado.conferidoEm = horaAgora();
         terminar('');
       } catch (e) { terminar('Não foi possível abrir os dados das pendências: ' + (e && e.message ? e.message : e)); }
@@ -78,7 +82,10 @@
     estado.carregando = false;
     estado.erro = erro;
     $('atualizarPendencias').disabled = false;
-    if (erro) avisar(erro); else if (estado.faltandoTexto) avisar(estado.faltandoTexto); else $('avisoPendencias').hidden = true;
+    var t = estado.triados;
+    var avisos = [erro, estado.faltandoTexto, t && t.ok === false ? t.msg + ' Os triados já guardados continuam valendo.' : '']
+      .filter(Boolean);
+    if (avisos.length) avisar(avisos.join(' ')); else $('avisoPendencias').hidden = true;
     desenharResumo();
   }
 
@@ -93,14 +100,21 @@
     var busca = BUSCA.map(i).filter(function (k) { return k >= 0; });
     var lista = BUSCA_LISTA.map(i).filter(function (k) { return k >= 0; });
     var iUltima = i('ultima');
+    var iTriado = i('triado');
     estado.linhas = d.linhas.map(function (v) {
-      return { v: v, dia: iUltima >= 0 ? String(v[iUltima] || '').slice(0, 10) : '',
+      return { v: v, dia: iUltima >= 0 ? String(v[iUltima] || '').slice(0, 10) : '', triado: iTriado >= 0 && !!v[iTriado],
         busca: normalizar(busca.map(function (k) { return v[k]; }).join(' ')),
         chaves: lista.map(function (k) { return cm().chave(v[k]); }).concat(
           // colunas com vários valores ("P1, P2"): cada um vale
           lista.reduce(function (acc, k) { return acc.concat(String(v[k] || '').split(', ').map(cm().chave)); }, []))
           .filter(Boolean) };
     });
+    if (!d.formato || d.formato < 2) {
+      estado.faltandoTexto = 'O servidor ainda tem o script Pendencias antigo (sem os triados): copie o gs/Pendencias.gs novo e reimplante o App da Web.';
+      montarCabecalho();
+      aplicar(true);
+      return;
+    }
     estado.faltandoTexto = d.faltando && d.faltando.length
       ? 'Não encontrado nas bases: ' + d.faltando.join(', ') + '. Essas informações aparecem vazias.' : '';
     montarCabecalho();
@@ -121,9 +135,13 @@
     return ka < kb ? 1 : ka > kb ? -1 : 0;
   }
 
-  function criterio(excluir) {
+  function naVisao(l) { return estado.visao === 'triados' ? l.triado : !l.triado; }
+
+  // semVisao: só pesquisa e filtros (contagem dos botões de visão)
+  function criterio(excluir, semVisao) {
     var lista = cm().termos($('buscaPendencias').value);
     var termo = lista ? '' : normalizar($('buscaPendencias').value);
+    var visao = !semVisao && !lista && !termo; // com pesquisa, as duas visões juntas
     var ativos = filtros().filter(function (r) { return r !== excluir; }).map(function (raiz) {
       var marcados = FiltroMultiplo.selecionados(raiz);
       var conjunto = {};
@@ -131,6 +149,7 @@
       return { valor: leitor(raiz), conjunto: conjunto, vazio: !marcados.length };
     }).filter(function (f) { return !f.vazio; });
     return function (l) {
+      if (visao && !naVisao(l)) return false;
       if (lista && !l.chaves.some(function (k) { return lista.conjunto[k]; })) return false;
       if (termo && l.busca.indexOf(termo) < 0) return false;
       for (var k = 0; k < ativos.length; k++) if (!ativos[k].conjunto[ativos[k].valor(l)]) return false;
@@ -166,11 +185,30 @@
   function aplicar(manterLimite) {
     var passa = criterio(null);
     estado.filtradas = estado.linhas.filter(passa);
+    var termo = $('buscaPendencias').value.trim();
+    estado.pesquisando = !!termo;
+    var semVisao = criterio(null, true);
+    var q = { pendentes: 0, triados: 0 };
+    estado.linhas.forEach(function (l) { if (semVisao(l)) q[l.triado ? 'triados' : 'pendentes']++; });
+    estado.qtd = q;
+    $('qtdPendentesPend').textContent = milhar(q.pendentes);
+    $('qtdTriadosPend').textContent = milhar(q.triados);
     if (manterLimite !== true) estado.limite = POR_PAGINA;
     montarFiltros();
     desenharLinhas();
   }
   window.aplicarFiltrosPendencias = aplicar;
+
+  function trocarVisao(visao) {
+    if (visao === estado.visao) return;
+    estado.visao = visao;
+    document.querySelectorAll('[data-vista="' + VISTA + '"] [data-visao]').forEach(function (b) {
+      var ativo = b.getAttribute('data-visao') === visao;
+      b.classList.toggle('ativo', ativo);
+      b.setAttribute('aria-pressed', ativo ? 'true' : 'false');
+    });
+    aplicar();
+  }
 
   /* ---------- Tabela ---------- */
 
@@ -179,14 +217,17 @@
   function montarCabecalho() {
     $('tabelaPendencias').tHead.innerHTML = '<tr>' + camposTabela().map(function (c) {
       return '<th scope="col"' + (c === 'descricaoProduto' ? ' class="col-descricao"' : '') + '>' + escapar(estado.titulos[c] || c) + '</th>';
-    }).join('') + '<th scope="col" class="col-acoes">Histórico</th></tr>';
+    }).join('') + '</tr>';
   }
 
   function celula(campo, l) {
     var v = val(l, campo);
     if (campo === 'ultima') {
       var primeira = val(l, 'primeira');
-      return '<td class="numero"' + (primeira && primeira !== v ? ' title="Primeira bipagem: ' + escapar(primeira) + '"' : '') + '>' + escapar(v) + '</td>';
+      var n = Number(val(l, 'bipagens')) || 0;
+      var dica = [primeira && primeira !== v ? 'Primeira bipagem: ' + primeira : '', n > 1 ? 'Bipado ' + n + ' vezes' : ''].filter(Boolean).join(' · ');
+      return '<td class="numero"' + (dica ? ' title="' + escapar(dica) + '"' : '') + '>' + escapar(v) +
+        (n > 1 ? ' <span class="chip chip-divergencia" title="Bipado ' + n + ' vezes">' + n + '×</span>' : '') + '</td>';
     }
     if (campo === 'encontrado') {
       var sim = v === 'Sim';
@@ -194,48 +235,40 @@
       var base = val(l, 'base');
       return '<td class="celula-status"><span class="chip ' + (sim ? 'chip-sucesso' : 'chip-erro') + '"' +
         (base ? ' title="Achado em: ' + escapar(base) + '"' : '') + '>' + escapar(v || 'Não') + '</span>' +
-        (depois ? ' <span class="chip chip-divergencia" title="Não estava nas bases na hora da bipagem; achado depois">Achado depois</span>' : '') + '</td>';
+        (depois ? ' <span class="chip chip-divergencia" title="Não estava nas bases na hora da bipagem; achado depois">Achado depois</span>' : '') +
+        marcaTriado(l) + '</td>';
     }
-    if (campo === 'status') return '<td class="celula-status">' + (v ? '<span class="chip ' + window.classeStatus(v) + '">' + escapar(v) + '</span>' : '') + '</td>';
     if (campo === 'classificacao') return '<td>' + (v ? '<span class="chip chip-info">' + escapar(v) + '</span>' : '') + '</td>';
-    if (campo === 'bipagens') {
-      var n = Number(v) || 0;
-      return '<td class="numero">' + (n > 1 ? '<span class="chip chip-divergencia" title="Bipado ' + n + ' vezes">' + n + '×</span>' : escapar(v)) + '</td>';
-    }
     if (campo === 'qtdProdutos') return '<td class="numero">' + escapar(v) + '</td>';
     if (campo === 'descricaoProduto') return '<td class="col-descricao" title="' + escapar(v) + '">' + escapar(v) + '</td>';
     return '<td' + (MONO.indexOf(campo) >= 0 ? ' class="mono"' : '') + '>' + escapar(v) + '</td>';
   }
 
-  function botaoHistorico(l, k) {
-    var cod = val(l, 'codigo');
-    if (!cod) return '<td class="col-acoes"></td>';
-    return '<td class="col-acoes"><button type="button" class="btn btn-fantasma btn-linha" data-historico="' + k + '"' +
-      ' title="Histórico de rastreio" aria-label="Histórico de rastreio do código ' + escapar(cod) + '">' +
-      '<svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button></td>';
-  }
-
-  function abrirHistorico(k, botao) {
-    var l = estado.filtradas[k];
-    if (!l || !window.HistoricoTracking) return;
-    var protocolo = val(l, 'protocolo').split(', ')[0];
-    var contexto = [['Pedido', val(l, 'pedido')], ['Protocolo', val(l, 'protocolo')], ['Classificação', val(l, 'classificacao')]]
-      .filter(function (p) { return p[1]; }).map(function (p) { return p[0] + ' ' + p[1]; }).join(' · ');
-    HistoricoTracking.abrir({ codigo: val(l, 'codigo'), protocolo: protocolo, contexto: contexto, origem: botao });
+  // marca "Triado" (entrada na Lista MSPC): data no chip, CD e chave da triagem na dica
+  function marcaTriado(l) {
+    if (!l.triado) return '';
+    var em = val(l, 'triado');
+    var dica = 'Triado (Lista MSPC)' + (em && em !== 'Sim' ? ' em ' + em : '') + (val(l, 'cdTriagem') ? ' · ' + val(l, 'cdTriagem') : '') +
+      (val(l, 'triadoPor') ? ' · pelo ' + val(l, 'triadoPor') : '');
+    return ' <span class="chip chip-sucesso" title="' + escapar(dica) + '">Triado' + (em && em !== 'Sim' ? ' ' + escapar(em.slice(0, 5)) : '') + '</span>';
   }
 
   function desenharLinhas() {
     var campos = camposTabela();
     var visiveis = estado.filtradas.slice(0, estado.limite);
     $('tabelaPendencias').tBodies[0].innerHTML = visiveis.map(function (l, k) {
-      return '<tr>' + campos.map(function (c) { return celula(c, l); }).join('') + botaoHistorico(l, k) + '</tr>';
+      return '<tr>' + campos.map(function (c) { return celula(c, l); }).join('') + '</tr>';
     }).join('');
     var achadas = estado.filtradas.length;
     $('vazioPendencias').hidden = achadas > 0 || !estado.versao;
     $('tabelaPendencias').hidden = achadas === 0;
     var semNada = estado.versao && !estado.linhas.length;
-    $('vazioTituloPendencias').textContent = semNada ? 'Nada bipado ainda' : 'Nenhum item encontrado';
-    $('vazioTextoPendencias').textContent = semNada ? 'Os códigos bipados na vista Recebimento aparecem aqui.' : 'Ajuste a pesquisa ou os filtros.';
+    var outra = estado.pesquisando ? 0 : estado.visao === 'pendentes' ? estado.qtd.triados : estado.qtd.pendentes;
+    var tudoTriado = !semNada && !estado.pesquisando && estado.visao === 'pendentes' && !estado.qtd.pendentes;
+    $('vazioTituloPendencias').textContent = semNada ? 'Nada bipado ainda' : tudoTriado ? 'Nenhuma pendência' : 'Nenhum item encontrado';
+    $('vazioTextoPendencias').textContent = semNada ? 'Os códigos bipados na vista Recebimento aparecem aqui.'
+      : tudoTriado ? 'Tudo o que foi bipado já entrou na Lista MSPC (veja a visão Triados).'
+      : 'Ajuste a pesquisa ou os filtros.' + (outra ? ' Há ' + milhar(outra) + ' na visão ' + (estado.visao === 'pendentes' ? 'Triados' : 'Pendentes') + '.' : '');
     $('maisPendencias').hidden = achadas <= visiveis.length;
     desenharResumo();
   }
@@ -257,13 +290,20 @@
         txt = 'Consulta de ' + milhar(lista.termos.length) + ': ' + milhar(lista.termos.length - falta.length) + ' bipado(s)' +
           (falta.length ? ', ' + milhar(falta.length) + ' não bipado(s): ' + falta.slice(0, 10).join(', ') + (falta.length > 10 ? ' e mais ' + milhar(falta.length - 10) : '') : '') + ' · ';
       }
-      txt += milhar(achadas) + ' código(s)' + (achadas !== estado.linhas.length ? ' de ' + milhar(estado.linhas.length) : '') +
-        ' · ' + milhar(encontrados) + ' encontrado(s), ' + milhar(achadas - encontrados) + ' não encontrado(s)' +
+      var triados = 0;
+      estado.filtradas.forEach(function (l) { if (l.triado) triados++; });
+      txt += estado.pesquisando
+        ? milhar(achadas) + ' código(s) na pesquisa (' + milhar(achadas - triados) + ' pendente(s), ' + milhar(triados) + ' triado(s))'
+        : milhar(achadas) + (estado.visao === 'triados' ? ' triado(s)' : ' pendente(s)');
+      txt += ' · ' + milhar(encontrados) + ' encontrado(s), ' + milhar(achadas - encontrados) + ' não encontrado(s)' +
         (achadas > estado.limite ? ' · mostrando ' + milhar(Math.min(achadas, estado.limite)) : '');
       info.textContent = txt;
     }
+    var t = estado.triados;
     $('atualizadoPendencias').textContent = estado.carregando && estado.versao ? 'conferindo com o servidor…'
-      : estado.geradoEm ? 'Dados de ' + estado.geradoEm + (estado.conferidoEm ? ' · conferido às ' + estado.conferidoEm : '') : '';
+      : estado.geradoEm ? 'Dados de ' + estado.geradoEm + (estado.conferidoEm ? ' · conferido às ' + estado.conferidoEm : '') +
+        (t && t.ok ? ' · triados conferidos em ' + t.em : '') : '';
+    $('atualizadoPendencias').title = t && t.msg ? t.msg : '';
   }
 
   /* ---------- Eventos ---------- */
@@ -279,9 +319,8 @@
     });
     $('atualizarPendencias').addEventListener('click', function () { carregar(true); });
     $('maisPendencias').addEventListener('click', function () { estado.limite += POR_PAGINA; desenharLinhas(); });
-    $('tabelaPendencias').tBodies[0].addEventListener('click', function (e) {
-      var botao = e.target.closest('[data-historico]');
-      if (botao) abrirHistorico(Number(botao.getAttribute('data-historico')), botao);
+    document.querySelectorAll('[data-vista="' + VISTA + '"] [data-visao]').forEach(function (b) {
+      b.addEventListener('click', function () { trocarVisao(b.getAttribute('data-visao')); });
     });
   });
 

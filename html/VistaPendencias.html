@@ -1,5 +1,6 @@
 <!-- Vista "Pendências" (caixa IN, dez/2026): tudo o que foi bipado na vista Recebimento (encontrado ou não), uma linha
-     por código, com os dados da Base_Dados e da Base_Correios (gs/Pendencias, js/TelaPendencias). Estilo da tela
+     por código, com os dados da Base_Dados e da Base_Correios, até entrar na Lista MSPC (triado) (gs/Pendencias,
+     js/TelaPendencias). Estilo da tela
      Acompanhamento (css/EstiloAcompanhamento) + css/EstiloPendencias. -->
 <section class="vista vista-tabela" data-vista="pendencias" hidden>
 
@@ -7,7 +8,7 @@
     <div class="campo campo-busca">
       <label class="campo-rotulo" for="buscaPendencias">Pesquisar</label>
       <input class="input" id="buscaPendencias" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Código, pedido, protocolo, etiqueta… ou cole vários" title="Um termo: pesquisa por parte do texto. Vários (colados de uma planilha ou separados por vírgula/espaço): mostra só esses, pelo valor exato do código bipado, Pedido, Pedido parceiro, Protocolo, Etiqueta ou Controle do Cliente">
+             placeholder="Código, pedido, etiqueta… ou cole vários" title="Um termo: pesquisa por parte do texto (pendentes e triados juntos). Vários (colados de uma planilha ou separados por vírgula/espaço): mostra só esses, pelo valor exato do código bipado, Pedido, Pedido parceiro, Etiqueta ou Controle do Cliente">
     </div>
 
     <div class="campo">
@@ -82,6 +83,11 @@
   <div class="aviso aviso-perigo" id="avisoPendencias" role="alert" hidden></div>
 
   <div class="resumo-tabela">
+    <!-- visão: "Pendentes" (ainda sem entrada na Lista MSPC) ou "Triados"; contagens já com pesquisa e filtros -->
+    <div class="segmentado" role="group" aria-label="Visão">
+      <button type="button" class="ativo" data-visao="pendentes" aria-pressed="true">Pendentes <span class="numero" id="qtdPendentesPend"></span></button>
+      <button type="button" data-visao="triados" aria-pressed="false" title="Já com entrada na Lista MSPC (histórico de triagem)">Triados <span class="numero" id="qtdTriadosPend"></span></button>
+    </div>
     <span id="infoPendencias" class="texto-apoio">Abra a vista para carregar.</span>
     <span id="atualizadoPendencias" class="texto-apoio resumo-direita"></span>
   </div>
