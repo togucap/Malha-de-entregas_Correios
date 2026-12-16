@@ -645,11 +645,12 @@
         assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
         codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
       // linha da Retorno_Extensão_Amazon do cartão (Pedido_Parceiro = Pedido_Amazon ou, sem ela, Pedido = Pedido):
-      // o link ("Abrir na Amazon") vale em todas as colunas; em "Em transporte" também o status da devolução
+      // o link ("Abrir na Amazon") e a observacaoStatus (dez/2026) valem em todas as colunas; em "Em transporte" também o status da devolução
       var ret = retPorAmazon[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
       if (ret && ret.link) cartao.link = ret.link;
+      if (ret && ret.observacao) cartao.observacao = ret.observacao;
       if (coluna === 'transporte') {
-        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
+        if (ret) { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; }
         cartao.conferido = conferidoDe(l.protocolo);
       }
       // coleta por transportadora do mesmo pedido: vai junto deste cartão (sem cartão à parte)
@@ -662,7 +663,8 @@
       var cartao = cartaoColeta(c);
       var ret = retPorAmazon[chave(c.pedidoParceiro)] || retPorPedido[chave(c.pedido)] || null;
       if (ret && ret.link) cartao.link = ret.link;
-      if (ret && cartao.coluna === 'transporte') { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; cartao.observacao = ret.observacao; }
+      if (ret && ret.observacao) cartao.observacao = ret.observacao;
+      if (ret && cartao.coluna === 'transporte') { cartao.retorno = true; cartao.statusSolicitacao = ret.statusSolicitacao; }
       cartoes.push(cartao);
     });
 

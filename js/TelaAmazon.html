@@ -705,7 +705,8 @@
     return '<div class="kanban-linha">' + partes.join('') + '</div>';
   }
 
-  // dados da Retorno_Extensão_Amazon nos cartões de Em transporte (base e coleta)
+  // dados da Retorno_Extensão_Amazon nos cartões da base e das coletas: status da devolução (só Em transporte) e
+  // observacaoStatus (todas as colunas, quando preenchida; dez/2026)
   function dadosRetornoColeta(c) {
     return dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao);
   }
@@ -754,7 +755,7 @@
 
     $('amazonDados').innerHTML = c.tipo === 'transportadora'
       ? dadoPedido(c.pedido) + dado('Pedido do parceiro', c.pedidoParceiro, true) + dado('Parceiro', c.coleta.parceiro) + dadosColeta(c.coleta) +
-        (c.retorno ? dadosRetornoColeta(c) : '')
+        (c.retorno || c.observacao ? dadosRetornoColeta(c) : '')
       : c.tipo === 'retorno'
       ? dadoPedido(c.pedido) + dado('Status da devolução', c.statusSolicitacao) + dado('Observação do status', c.observacao) +
         dado('No Payload_Tracking', c.situacao) +
@@ -763,7 +764,7 @@
       : dadoPedido(c.pedido) + dado('Protocolo', c.protocolo, true) + dado('Autorização Postagem', c.autorizacao, true) +
         dado('Assistência técnica', c.assistencia) + dado('Entrada na lista', c.entradaLista) +
         (c.conferido ? dado('Conferido', 'Em ' + c.conferido.em + ' por ' + c.conferido.por) : '') +
-        (c.retorno ? dadosRetornoColeta(c) : '') + (c.coleta ? dadosColeta(c.coleta) : '');
+        (c.retorno || c.observacao ? dadosRetornoColeta(c) : '') + (c.coleta ? dadosColeta(c.coleta) : '');
 
     $('amazonTracking').innerHTML = t
       ? (c.tipo === 'retorno' ? dado('Status tracking', t.status) : '') +
