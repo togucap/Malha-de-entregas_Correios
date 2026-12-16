@@ -10,7 +10,7 @@
                placeholder="Pedido Amazon, Pedido_Parceiro ou Pedido… ou cole vários" title="Um pedido: pesquisa por parte do texto. Vários (colados de uma planilha ou separados por vírgula/espaço): mostra só esses pedidos, pelo Pedido ou pelo pedido do parceiro">
       </div>
       <div class="acoes-filtro">
-        <button class="btn btn-secundario" id="massaAmazon" type="button" title="Colar vários pedidos para finalizar de uma vez (Pendente de atendimento e Em transporte)">
+        <button class="btn btn-secundario" id="massaAmazon" type="button" title="Colar vários pedidos para finalizar de uma vez (Pendente de atendimento, Em transporte e Entregue)">
           <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l2 2 4-4"/><path d="M3 17l2 2 4-4"/><path d="M13 6h8M13 12h8M13 18h8"/></svg>
           <span>Finalizar em massa</span>
         </button>
@@ -192,8 +192,8 @@
       </button>
       <h2 class="massa-titulo" id="massaAmazonTitulo">Finalizar em massa</h2>
       <p class="massa-texto">Cole os pedidos (Pedido Amazon, Pedido_Parceiro ou Pedido), um por linha ou separados por vírgula ou espaço.
-        Vale para <strong>Pendente de atendimento</strong> (finaliza o atendimento) e <strong>Em transporte</strong>
-        ("Forçar finalizado" em todos os protocolos do pedido, que saem do tracking). Pode ser desfeito cartão a cartão.</p>
+        Vale para <strong>Pendente de atendimento</strong> (finaliza o atendimento), <strong>Em transporte</strong> e <strong>Entregue</strong>
+        ("Forçar finalizado" em todos os protocolos do pedido, que vão para Finalizados e saem do tracking). Pode ser desfeito cartão a cartão.</p>
       <div class="campo">
         <label class="campo-rotulo" for="massaAmazonPedidos">Pedidos</label>
         <textarea class="textarea mono massa-pedidos" id="massaAmazonPedidos" rows="7" spellcheck="false" autocomplete="off"></textarea>

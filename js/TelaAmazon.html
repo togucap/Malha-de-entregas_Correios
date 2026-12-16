@@ -12,7 +12,8 @@
  * - Filtros FiltroMultiplo: Status tracking, Status da devolução (statusSolicitacao), Possível duplicidade,
  *   Entrada_Lista, Assistência técnica, Transportadora (cascata, como na Shopee). Coletas das transportadoras como na Shopee. Mudança chama aplicarFiltrosAmazon.
  * - Janela do cartão: link "Abrir na Amazon" (linkAmazon; só https://sellercentral.amazon.com[.br]/).
- * - Coluna em foco, copiar em massa e finalizar em massa iguais aos da Shopee (ids próprios: …Amazon, massaAmazon…).
+ * - Coluna em foco, copiar em massa e finalizar em massa iguais aos da Shopee (ids próprios: …Amazon, massaAmazon…),
+ *   mas o finalizar em massa da Amazon também alcança a coluna Entregue (dez/2026).
  * - Consulta em massa no campo de pesquisa (js/ConsultaMassa), seleção em Em transporte/Entregue (copiar, conferido
  *   só em Em transporte, finalizar) e switch "Conferidos" (só filtra; o mais antigo primeiro): iguais aos da Shopee.
  * Depende de js/StatusVisual (window.classeStatus) e js/HistoricoTracking.
@@ -849,8 +850,8 @@
 
   /*
    * Confere os pedidos colados com os cartões do quadro (todos, sem pesquisa/filtros):
-   * Pendente de atendimento → pedidosAmazon; Em transporte → protocolos (todos do pedido);
-   * demais colunas → fora (só listados); sem cartão → não encontrados.
+   * Pendente de atendimento → pedidosAmazon; Em transporte e Entregue → protocolos (todos do pedido;
+   * Entregue desde dez/2026, pedido do usuário); demais colunas → fora (só listados); sem cartão → não encontrados.
    */
   function analisarMassa(texto) {
     var tokens = [], vistos = {};
@@ -859,10 +860,11 @@
       if (k && !vistos[k]) { vistos[k] = true; tokens.push(k); }
     });
     var pend = {}, transp = {}, outros = {};
+    var COLUNAS_PROTOCOLO = { transporte: true, entregue: true }; // cartões da base que o "Forçar finalizado" em massa alcança
     var nomes = {};
     estado.dados.colunas.forEach(function (c) { nomes[c.id] = c.titulo; });
     estado.dados.cartoes.forEach(function (c) {
-      var alvo = c.tipo === 'retorno' && c.coluna === 'pendente' ? pend : c.tipo === 'base' && c.coluna === 'transporte' ? transp : null;
+      var alvo = c.tipo === 'retorno' && c.coluna === 'pendente' ? pend : c.tipo === 'base' && COLUNAS_PROTOCOLO[c.coluna] ? transp : null;
       [c.titulo, c.pedido, c.pedidoParceiro].forEach(function (v) {
         var k = chaveMassa(v);
         if (!k) return;
@@ -871,12 +873,13 @@
           : (nomes[c.coluna] || c.coluna) + (c.tipo === 'transportadora' ? ' (coleta por transportadora, sem protocolo)' : '');
       });
     });
-    var r = { tokens: tokens, pedidosAmazon: [], protocolos: [], noPendente: 0, emTransporte: 0, fora: [], naoEncontrados: [] };
+    var r = { tokens: tokens, pedidosAmazon: [], protocolos: [], noPendente: 0, emTransporte: 0, emEntregue: 0, fora: [], naoEncontrados: [] };
     var pedidosVistos = {}, protVistos = {};
     tokens.forEach(function (t) {
       var p = pend[t] || [], tr = transp[t] || [];
       if (p.length) r.noPendente++;
-      if (tr.length) r.emTransporte++;
+      if (tr.some(function (c) { return c.coluna === 'transporte'; })) r.emTransporte++;
+      if (tr.some(function (c) { return c.coluna === 'entregue'; })) r.emEntregue++;
       p.forEach(function (c) { var k = chaveMassa(c.titulo); if (!pedidosVistos[k]) { pedidosVistos[k] = true; r.pedidosAmazon.push(k); } });
       tr.forEach(function (c) { var k = chaveMassa(c.protocolo); if (k && !protVistos[k]) { protVistos[k] = true; r.protocolos.push(k); } });
       if (!p.length && !tr.length) {
@@ -901,8 +904,8 @@
       partes.push('<p class="massa-linha"><strong>' + numero(r.tokens.length) + '</strong> pedido(s) colado(s).</p>');
       partes.push('<p class="massa-linha massa-ok">' + numero(r.noPendente) + ' no Pendente de atendimento → finalizar atendimento de ' +
         numero(r.pedidosAmazon.length) + ' cartão(ões).</p>');
-      partes.push('<p class="massa-linha massa-ok">' + numero(r.emTransporte) + ' em Em transporte → "Forçar finalizado" em ' +
-        numero(r.protocolos.length) + ' protocolo(s).</p>');
+      partes.push('<p class="massa-linha massa-ok">' + numero(r.emTransporte) + ' em Em transporte e ' + numero(r.emEntregue) +
+        ' em Entregue → "Forçar finalizado" em ' + numero(r.protocolos.length) + ' protocolo(s).</p>');
       if (r.fora.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.fora.length) + ' em outras colunas (não serão finalizados): ' + listaCurta(r.fora) + '</p>');
       if (r.naoEncontrados.length) partes.push('<p class="massa-linha massa-fora">' + numero(r.naoEncontrados.length) + ' não encontrado(s) no quadro: ' + listaCurta(r.naoEncontrados) + '</p>');
     }
