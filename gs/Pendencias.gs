@@ -23,11 +23,16 @@
  * "Payload JSON" (atualizada a cada ~15 min por outro processo) traz as entradas no RMA:
  * [{ etiquetaProduto, numPedido, dataEntradaRma, responsavelLogin, cdDestino, lojaNome, protocoloRastreio }].
  * As linhas novas são lidas (a partir da última lida) e guardadas na aba oculta Triados_MSPC (só pedido, objeto,
- * etiqueta, data e CD; o nome de quem triou não é guardado). Código com Pedido (Base_Dados ou, nas assistências, o
- * "Número do Pedido" da Base_Correios): triado se algum Pedido = numPedido. Sem Pedido: pelo "Nº do Objeto" (o código
- * bipado ou o Nº do Objeto da Base_Correios) = protocoloRastreio. Triado sai da lista de pendentes (fica na visão
- * "Triados" da tela). Conferido com a tela aberta (no máximo a cada CONFERIR_SEG), na manutenção de 30 min
- * (manterPainelDados), pelo menu e por atualizarTriados() (acionador opcional de 15 min).
+ * etiqueta, data e CD; o nome de quem triou não é guardado). Regra (triagemPendencia_): código com Pedido (Base_Dados
+ * ou, nas assistências, o "Número do Pedido" da Base_Correios) → primeiro a chave Pedido + rastreio (numPedido +
+ * protocoloRastreio), sem ela só o Pedido (numPedido); sem Pedido → só o rastreio (protocoloRastreio). Rastreios do
+ * código: o próprio código bipado, a Autorização Postagem e o Código convertido (Base_Dados) e o Nº do Objeto
+ * (Base_Correios). Triado sai da lista de pendentes (fica na visão "Triados" da tela). Conferido com a tela aberta (no
+ * máximo a cada CONFERIR_SEG), na manutenção de 30 min (manterPainelDados), pelo menu e por atualizarTriados().
+ *
+ * Remoção manual (dez/2026): painelPendenciaManual tira um código da pendência (produto enviado por um rastreio e
+ * recebido em outro pedido/rastreio, que a triagem não pega) ou desfaz; aba oculta Pendencias_Manual + aba Eventos.
+ * Triado vale antes da remoção manual (visão "Triados"); removido e não triado fica na visão "Removidos".
  *
  * Só leitura nas bases e na aba Recebimento.
  */
@@ -55,8 +60,10 @@ const PENDENCIAS = {
     ['classificacao', 'Classificação'], ['controle', 'Controle do Cliente'], ['ultima', 'Bipado em'], ['qtdProdutos', 'Qtd Produtos'],
     // fora da tabela (dicas, marcas e visão)
     ['primeira', 'Primeira bipagem'], ['bipagens', 'Bipagens'], ['base', 'Base'], ['achadoDepois', 'Achado depois'],
-    ['triado', 'Triado em'], ['triadoPor', 'Triado por'], ['cdTriagem', 'CD da triagem']
+    ['triado', 'Triado em'], ['triadoPor', 'Triado por'], ['cdTriagem', 'CD da triagem'],
+    ['removido', 'Removido em'], ['removidoPor', 'Removido por'], ['removidoComentario', 'Comentário da remoção']
   ],
+  FORMATO_ESTADO: 3,     // sobe quando muda o que o estado guarda por código (3 = rastreios para a triagem)
   CACHE: 'PENDENCIAS_',  // saída: META + P<n>; estado: EMETA + EP<n>
   CACHE_SEG: 21600,      // máximo do CacheService (6 h)
   PEDACO: 90000,         // caracteres por chave do cache (limite de 100 KB)
@@ -78,6 +85,17 @@ const PENDENCIAS = {
     CONFERIDO_PROP: 'TRIADOS_CONFERIDO', // última conferência (ms)
     ESTADO_PROP: 'TRIADOS_ESTADO',       // { em, ok, msg } da última conferência
     CACHE_SINC: 'TRIADOS_SINC'           // marca no CacheService enquanto alguém confere
+  },
+
+  // Remoção manual da pendência (produto recebido em outro pedido/rastreio, que a triagem não pega): aba oculta
+  MANUAL: {
+    ABA: 'Pendencias_Manual',
+    CABECALHO: ['Código', 'Código bipado', 'Pedido', 'Situação', 'Comentário', 'Por', 'Em'],
+    SITUACAO: 'Removido manualmente',
+    VERSAO_PROP: 'PEND_MANUAL_VERSAO',   // muda a cada remoção/desfazer (refaz a saída)
+    MAX: 500,
+    MAX_COMENTARIO: 500,
+    ACOES: { remover: 'Remover da pendência', desfazer: 'Desfazer remoção da pendência' }
   }
 };
 
@@ -113,12 +131,12 @@ function painelPendencias(versaoCliente, forcar) {
 
 /* ---------- Montagem ---------- */
 
-// Bipagem nova (última linha da aba Recebimento), base mudou (versão do índice do Recebimento) ou triado novo
+// Bipagem nova (última linha da aba Recebimento), base mudou (versão do índice do Recebimento), triado novo ou remoção manual
 function assinaturaPendencias_() {
   const abaR = obterAbaRecebimento_(SpreadsheetApp.getActiveSpreadsheet(), true);
   const props = PropertiesService.getScriptProperties();
-  return (abaR ? abaR.getLastRow() : 0) + '|' + (props.getProperty(RECEBIMENTO_INDICE.VERSAO_PROP) || '') + '|' +
-    (props.getProperty(PENDENCIAS.TRIADOS.VERSAO_PROP) || '');
+  return 'f' + PENDENCIAS.FORMATO_ESTADO + '|' + (abaR ? abaR.getLastRow() : 0) + '|' + (props.getProperty(RECEBIMENTO_INDICE.VERSAO_PROP) || '') + '|' +
+    (props.getProperty(PENDENCIAS.TRIADOS.VERSAO_PROP) || '') + '|' + (props.getProperty(PENDENCIAS.MANUAL.VERSAO_PROP) || '');
 }
 
 /**
@@ -136,12 +154,12 @@ function montarPendencias_(opcoes) {
 
   let estado = lerEstadoPendencias_();
   const idade = estado ? Date.now() - estado.em : Infinity;
-  const relerBases = !estado || estado.formato !== 2 || estado.baseVersao !== baseVersao || ultimaR < estado.recebLinhas ||
+  const relerBases = !estado || estado.formato !== PENDENCIAS.FORMATO_ESTADO || estado.baseVersao !== baseVersao || ultimaR < estado.recebLinhas ||
     idade > PENDENCIAS.VALIDADE_MIN * 60000 || ((opcoes || {}).forcar && idade > PENDENCIAS.FORCAR_MIN_SEG * 1000);
 
   const mudou = relerBases || ultimaR > estado.recebLinhas;
   if (relerBases) {
-    estado = { formato: 2, em: Date.now(), baseVersao: baseVersao, recebLinhas: 1, bipagens: 0, faltando: [], cods: {} };
+    estado = { formato: PENDENCIAS.FORMATO_ESTADO, em: Date.now(), baseVersao: baseVersao, recebLinhas: 1, bipagens: 0, faltando: [], cods: {} };
     lerBipagensPendencias_(abaR, estado, ultimaR, fuso);
     const resolvidos = resolverCodigosPendencias_(ss, Object.keys(estado.cods), fuso, estado.faltando);
     Object.keys(estado.cods).forEach(function (c) { estado.cods[c].d = resolvidos[c] || null; estado.cods[c].r = 1; });
@@ -157,7 +175,7 @@ function montarPendencias_(opcoes) {
     }
   }
   if (mudou) gravarEstadoPendencias_(estado); // só triado novo: o estado não muda
-  return saidaPendencias_(estado, lerTriados_(ss), fuso);
+  return saidaPendencias_(estado, lerTriados_(ss), lerManualPendencias_(ss).mapa, fuso);
 }
 
 /**
@@ -196,7 +214,7 @@ function lerBipagensPendencias_(abaR, estado, ultimaR, fuso) {
 
 /**
  * Dados das bases para os códigos: { código: { naBase, naCor, pedidoBase, pedidoCor, pedidoParceiro, parceiro,
- * codigoProduto, etiqueta, descricaoBase, produtoCor, qtdProdutos, classificacao, controle, pedidos, objetos } }
+ * codigoProduto, etiqueta, descricaoBase, produtoCor, qtdProdutos, classificacao, controle, pedidos, rastreios } }
  * (código sem linha nas bases não entra). Colunas de código lidas inteiras; colunas de dados só nas linhas achadas.
  */
 function resolverCodigosPendencias_(ss, codigos, fuso, faltando) {
@@ -276,14 +294,16 @@ function resolverCodigosPendencias_(ss, codigos, fuso, faltando) {
       .map(function (r) { return dC.controle[r]; })) : '';
     const pedidos = (dB.pedido ? lig.base.map(function (r) { return txt(dB.pedido[r]); }) : [])
       .concat(dC.pedido ? lig.cor.map(function (r) { return txt(dC.pedido[r]); }) : []);
-    const objetos = [];
-    lig.cor.forEach(function (r) { if (corObj) Array.prototype.push.apply(objetos, codigosDaCelulaRecebimento_(corObj[r][0])); });
+    // rastreios da linha para a triagem: Autorização Postagem e Código convertido (Base_Dados) e Nº do Objeto (Base_Correios)
+    const rastreios = [];
+    lig.base.forEach(function (r) { busca.forEach(function (col) { if (col) Array.prototype.push.apply(rastreios, codigosDaCelulaRecebimento_(col[r][0])); }); });
+    lig.cor.forEach(function (r) { if (corObj) Array.prototype.push.apply(rastreios, codigosDaCelulaRecebimento_(corObj[r][0])); });
     out[cod] = {
       naBase: lig.base.length > 0, naCor: lig.cor.length > 0,
       pedidoBase: b('pedido'), pedidoCor: c('pedido'), pedidoParceiro: b('pedidoParceiro'), parceiro: b('parceiro'),
       codigoProduto: b('codigoProduto'), etiqueta: b('etiqueta'), descricaoBase: b('descricaoProduto'), produtoCor: c('produto'),
       qtdProdutos: b('qtdProdutos'), classificacao: uniao_(classif.filter(String)).join(', '), controle: controle,
-      pedidos: norm(pedidos), objetos: norm(objetos)
+      pedidos: norm(pedidos), rastreios: norm(rastreios)
     };
   });
   return out;
@@ -292,28 +312,21 @@ function resolverCodigosPendencias_(ss, codigos, fuso, faltando) {
 /**
  * JSON da tela a partir do estado e dos triados (sem ler as bases). Mais recente primeiro.
  */
-function saidaPendencias_(estado, triados, fuso) {
+function saidaPendencias_(estado, triados, manual, fuso) {
   const dh = function (ms) { return Utilities.formatDate(new Date(ms), fuso, 'dd/MM/yyyy HH:mm'); };
   const partes = function (t) { return String(t || '').split(', ').map(normalizarCodigoRecebimento_).filter(String); };
   const cods = Object.keys(estado.cods).sort(function (a, b) { return estado.cods[b].u - estado.cods[a].u; });
-  let nTriados = 0;
+  manual = manual || {};
+  let nTriados = 0, nRemovidos = 0;
   const linhas = cods.map(function (cod) {
     const p = estado.cods[cod];
     const d = p.d || {};
     const achado = !!(d.naBase || d.naCor);
     const pedido = (d.naBase ? d.pedidoBase : p.g.pedido.join(', ')) || d.pedidoCor || '';
-    // triagem: com Pedido, pelo numPedido; sem Pedido, pelo Nº do Objeto (código bipado ou o da Base_Correios)
-    const pedidos = uniao_(partes(pedido).concat(d.pedidos || []));
-    let tri = null, por = '';
-    if (pedidos.length) {
-      for (let k = 0; k < pedidos.length && !tri; k++) tri = triados.porPedido[pedidos[k]] || null;
-      por = 'Pedido';
-    } else {
-      const objetos = uniao_([cod].concat(d.objetos || []));
-      for (let k = 0; k < objetos.length && !tri; k++) tri = triados.porObjeto[objetos[k]] || null;
-      por = 'Nº do Objeto';
-    }
-    if (tri) nTriados++;
+    const tri = triagemPendencia_(triados, uniao_(partes(pedido).concat(d.pedidos || [])),
+      uniao_([cod].concat(d.rastreios || d.objetos || [])));
+    const man = manual[cod] || null;
+    if (tri) nTriados++; else if (man) nRemovidos++;
     const v = {
       pedido: pedido, pedidoParceiro: d.pedidoParceiro || '',
       parceiro: d.naBase ? d.parceiro : p.g.parceiro.join(', '),
@@ -325,7 +338,8 @@ function saidaPendencias_(estado, triados, fuso) {
       primeira: dh(p.p), bipagens: String(p.n),
       base: [d.naBase ? 'Base_Dados' : '', d.naCor ? 'Base_Correios' : ''].filter(String).join(', '),
       achadoDepois: achado && !p.e ? 'Sim' : '',
-      triado: tri ? (tri.em || 'Sim') : '', triadoPor: tri ? por : '', cdTriagem: tri ? tri.cd : ''
+      triado: tri ? (tri.em || 'Sim') : '', triadoPor: tri ? tri.por : '', cdTriagem: tri ? tri.cd : '',
+      removido: man ? (man.em || 'Sim') : '', removidoPor: man ? man.por : '', removidoComentario: man ? man.comentario : ''
     };
     return PENDENCIAS.COLUNAS.map(function (col) { return v[col[0]]; });
   });
@@ -336,8 +350,30 @@ function saidaPendencias_(estado, triados, fuso) {
     linhas: linhas,
     bipagens: estado.bipagens || 0,
     faltando: estado.faltando,
-    triados: { registros: triados.registros, codigos: nTriados }
+    triados: { registros: triados.registros, codigos: nTriados },
+    removidos: nRemovidos
   };
+}
+
+/**
+ * Entrada na Lista MSPC do código (pedido do usuário, dez/2026), ou null:
+ *   com Pedido: primeiro a chave Pedido + rastreio (numPedido + protocoloRastreio); sem ela, só o Pedido (numPedido);
+ *   sem Pedido: só o rastreio (protocoloRastreio).
+ * rastreios = código bipado + Autorização Postagem / Código convertido (Base_Dados) + Nº do Objeto (Base_Correios).
+ * Devolve { em, cd, por } (por = como casou, para a dica da tela).
+ */
+function triagemPendencia_(triados, pedidos, rastreios) {
+  const achar = function (mapa, chaves) {
+    for (let k = 0; k < chaves.length; k++) if (mapa[chaves[k]]) return mapa[chaves[k]];
+    return null;
+  };
+  const com = function (info, por) { return info ? { em: info.em, cd: info.cd, por: por } : null; };
+  if (pedidos.length) {
+    const chaves = [];
+    pedidos.forEach(function (p) { rastreios.forEach(function (r) { chaves.push(p + '|' + r); }); });
+    return com(achar(triados.porChave || {}, chaves), 'Pedido e rastreio') || com(achar(triados.porPedido, pedidos), 'Pedido');
+  }
+  return com(achar(triados.porObjeto, rastreios), 'Protocolo de rastreio');
 }
 
 // valores distintos, na ordem
@@ -541,9 +577,9 @@ function gravarTriadosLocais_(registros) {
   });
 }
 
-// { porPedido: { PEDIDO: { em, cd } }, porObjeto: { OBJETO: { em, cd } }, registros } da aba Triados_MSPC
+// { porPedido: { PEDIDO: { em, cd } }, porObjeto: { RASTREIO: … }, porChave: { 'PEDIDO|RASTREIO': … }, registros } da aba Triados_MSPC
 function lerTriados_(ss) {
-  const out = { porPedido: {}, porObjeto: {}, registros: 0 };
+  const out = { porPedido: {}, porObjeto: {}, porChave: {}, registros: 0 };
   const aba = ss.getSheetByName(PENDENCIAS.TRIADOS.ABA_LOCAL);
   if (!aba || aba.getLastRow() < 2) return out;
   aba.getRange(2, 1, aba.getLastRow() - 1, PENDENCIAS.TRIADOS.CABECALHO.length).getValues().forEach(function (l) {
@@ -552,6 +588,7 @@ function lerTriados_(ss) {
     const p = normalizarCodigoRecebimento_(l[0]), o = normalizarCodigoRecebimento_(l[1]);
     if (p && !out.porPedido[p]) out.porPedido[p] = info;
     if (o && !out.porObjeto[o]) out.porObjeto[o] = info;
+    if (p && o && !out.porChave[p + '|' + o]) out.porChave[p + '|' + o] = info;
   });
   return out;
 }
@@ -585,6 +622,102 @@ function menuAtualizarTriados() {
   } catch (e) {
     ss.toast(mensagemErro_(e), 'Correios – erro', 30);
   }
+}
+
+/* ---------- Remoção manual ---------- */
+
+/**
+ * Painel: tira (ou devolve) códigos da lista de pendentes à mão — produto enviado por um rastreio e recebido em outro
+ * pedido/rastreio, que a triagem não pega. Entrada JSON { acao: 'remover'|'desfazer', itens: [{ codigo, pedido }],
+ * comentario }. Aba oculta Pendencias_Manual (uma linha por código) + aba Eventos. Trava curta do registro (funciona
+ * com o tracking rodando). Devolve JSON { ok, msg, manual: { CÓDIGO: { situacao, comentario, por, em } }, desfeitos }.
+ */
+function painelPendenciaManual(entrada) {
+  const M = PENDENCIAS.MANUAL;
+  const dados = typeof entrada === 'string' ? JSON.parse(entrada) : (entrada || {});
+  const acao = dados.acao;
+  if (!M.ACOES[acao]) throw new Error('Ação desconhecida: ' + acao);
+  const vistos = {};
+  const itens = (dados.itens || []).map(function (it) {
+    it = typeof it === 'object' && it ? it : { codigo: it };
+    return { codigo: normalizarCodigoRecebimento_(it.codigo), lido: String(it.codigo == null ? '' : it.codigo).trim(),
+      pedido: String(it.pedido == null ? '' : it.pedido).trim() };
+  }).filter(function (it) { if (!it.codigo || vistos[it.codigo]) return false; vistos[it.codigo] = true; return true; });
+  if (!itens.length) throw new Error('Nenhum código informado.');
+  if (itens.length > M.MAX) throw new Error('Máximo de ' + M.MAX + ' códigos por vez.');
+  const comentario = String(dados.comentario == null ? '' : dados.comentario).replace(/\s+/g, ' ').trim().slice(0, M.MAX_COMENTARIO);
+  const usuario = usuarioAtual_();
+
+  return comTravaRegistro_(15000, function () {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const quando = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
+    const est = lerManualPendencias_(ss, true);
+    const resultado = { manual: {}, desfeitos: [], jaEstavam: 0 };
+    const eventos = [];
+    itens.forEach(function (it) {
+      if (acao === 'remover') {
+        if (est.mapa[it.codigo]) resultado.jaEstavam++;
+        const reg = { lido: it.lido, pedido: it.pedido, situacao: M.SITUACAO, comentario: comentario, por: usuario, em: quando };
+        est.mapa[it.codigo] = reg;
+        resultado.manual[it.codigo] = publicoManualPendencia_(reg);
+      } else {
+        if (!est.mapa[it.codigo]) return;
+        delete est.mapa[it.codigo];
+        resultado.desfeitos.push(it.codigo);
+      }
+      eventos.push(['', it.pedido, M.ACOES[acao], usuario, 'painel',
+        'Código bipado: ' + (it.lido || it.codigo) + (comentario && acao === 'remover' ? ' · ' + comentario : '')]);
+    });
+    if (eventos.length) {
+      gravarManualPendencias_(est.aba, est.mapa);
+      registrarEventos_(eventos);
+      PropertiesService.getScriptProperties().setProperty(M.VERSAO_PROP, String(Date.now()));
+    }
+    const n = acao === 'remover' ? Object.keys(resultado.manual).length : resultado.desfeitos.length;
+    resultado.ok = true;
+    resultado.msg = acao === 'remover'
+      ? n + ' código(s) removido(s) da pendência em ' + quando + '.'
+      : n ? 'Remoção desfeita: ' + n + ' código(s) de volta às pendências.' : 'Nada a desfazer (o código já estava nas pendências).';
+    return JSON.stringify(resultado);
+  });
+}
+
+function publicoManualPendencia_(m) {
+  return { situacao: m.situacao, comentario: m.comentario, por: m.por, em: m.em };
+}
+
+// { aba (só com criar), mapa: { CÓDIGO: { lido, pedido, situacao, comentario, por, em } } } da aba Pendencias_Manual
+function lerManualPendencias_(ss, criar) {
+  const M = PENDENCIAS.MANUAL;
+  const aba = criar ? obterAbaPainel_(M.ABA, M.CABECALHO) : ss.getSheetByName(M.ABA);
+  const mapa = {};
+  if (aba && aba.getLastRow() > 1) {
+    const fuso = ss.getSpreadsheetTimeZone();
+    aba.getRange(2, 1, aba.getLastRow() - 1, M.CABECALHO.length).getValues().forEach(function (r) {
+      const cod = normalizarCodigoRecebimento_(r[0]);
+      if (!cod) return;
+      const em = Object.prototype.toString.call(r[6]) === '[object Date]' ? Utilities.formatDate(r[6], fuso, 'dd/MM/yyyy HH:mm') : String(r[6] || '');
+      mapa[cod] = { lido: String(r[1] || ''), pedido: String(r[2] || ''), situacao: String(r[3] || M.SITUACAO),
+        comentario: String(r[4] || ''), por: String(r[5] || ''), em: em };
+    });
+  }
+  return { aba: aba, mapa: mapa };
+}
+
+// regrava a aba inteira (aba em texto puro; textos com = + @ no início vão com ')
+function gravarManualPendencias_(aba, mapa) {
+  const largura = PENDENCIAS.MANUAL.CABECALHO.length;
+  const txt = function (v) { v = String(v == null ? '' : v); return /^[=+@]/.test(v) ? "'" + v : v; };
+  const linhas = Object.keys(mapa).map(function (k) {
+    const m = mapa[k];
+    return [k, m.lido, m.pedido, m.situacao, m.comentario, m.por, m.em].map(txt);
+  });
+  const antes = Math.max(aba.getLastRow() - 1, 0);
+  if (linhas.length) {
+    garantirLinhas_(aba, linhas.length + 1);
+    aba.getRange(2, 1, linhas.length, largura).setValues(linhas);
+  }
+  if (antes > linhas.length) aba.getRange(linhas.length + 2, 1, antes - linhas.length, largura).clearContent();
 }
 
 /* ---------- Cache (gzip/base64 em pedaços) ---------- */

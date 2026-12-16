@@ -81,12 +81,14 @@
   </div>
 
   <div class="aviso aviso-perigo" id="avisoPendencias" role="alert" hidden></div>
+  <div class="aviso aviso-info" id="acaoPendencias" role="status" tabindex="-1" hidden></div>
 
   <div class="resumo-tabela">
-    <!-- visão: "Pendentes" (ainda sem entrada na Lista MSPC) ou "Triados"; contagens já com pesquisa e filtros -->
+    <!-- visão: "Pendentes" (ainda sem entrada na Lista MSPC), "Triados" ou "Removidos" (à mão); contagens já com pesquisa e filtros -->
     <div class="segmentado" role="group" aria-label="Visão">
       <button type="button" class="ativo" data-visao="pendentes" aria-pressed="true">Pendentes <span class="numero" id="qtdPendentesPend"></span></button>
       <button type="button" data-visao="triados" aria-pressed="false" title="Já com entrada na Lista MSPC (histórico de triagem)">Triados <span class="numero" id="qtdTriadosPend"></span></button>
+      <button type="button" data-visao="removidos" aria-pressed="false" title="Tirados da pendência à mão (ex.: recebido em outro pedido/rastreio)">Removidos <span class="numero" id="qtdRemovidosPend"></span></button>
     </div>
     <span id="infoPendencias" class="texto-apoio">Abra a vista para carregar.</span>
     <span id="atualizadoPendencias" class="texto-apoio resumo-direita"></span>
@@ -106,5 +108,26 @@
 
   <div class="mais-linhas">
     <button class="btn btn-secundario" id="maisPendencias" type="button" hidden>Mostrar mais</button>
+  </div>
+
+  <!-- remover da pendência / desfazer (js/TelaPendencias → painelPendenciaManual) -->
+  <div class="modal-fundo" id="pendManualFundo" hidden>
+    <div class="modal modal-massa" role="dialog" aria-modal="true" aria-labelledby="pendManualTitulo">
+      <button class="btn btn-fantasma btn-icone modal-fechar" type="button" data-fechar-pend aria-label="Fechar" title="Fechar (Esc)">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+      <h2 class="massa-titulo" id="pendManualTitulo">Remover da pendência</h2>
+      <p class="massa-texto" id="pendManualTexto"></p>
+      <div class="massa-resumo" id="pendManualItem"></div>
+      <div class="campo" id="pendManualCampo">
+        <label class="campo-rotulo" for="pendManualComentario">Comentário (opcional)</label>
+        <textarea class="textarea" id="pendManualComentario" rows="3" maxlength="500" placeholder="Ex.: recebido no pedido 12345678, rastreio AB123456789BR"></textarea>
+      </div>
+      <p class="aviso aviso-perigo" id="pendManualErro" role="alert" hidden></p>
+      <div class="modal-acoes">
+        <button class="btn btn-fantasma" type="button" data-fechar-pend>Cancelar</button>
+        <button class="btn btn-brand" id="pendManualConfirmar" type="button">Remover da pendência</button>
+      </div>
+    </div>
   </div>
 </section>
