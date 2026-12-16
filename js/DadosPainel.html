@@ -342,19 +342,109 @@
     return aba + ': ' + coluna + (coluna === 'Pedido' ? ' (menu Correios › "Cruzar ' + aba + ' com Anymarket (Pedido)")' : '');
   }
 
+  // Coluna calculada da tela Acompanhamento - OUT (dez/2026): transportadora da coleta (Base_Transportadora)
+  var COLUNA_TRANSPORTADORA = 'Transportadora';
+
+  /*
+   * Coletas das transportadoras na tabela do Acompanhamento - OUT (dez/2026, pedido do usuário). Todas as coletas da
+   * Base_Transportadora (qualquer parceiro), pela mesma regra dos kanbans:
+   * - linha da base com o mesmo Pedido_Parceiro (= parceiro_pedido) ou, sem ele, o mesmo Pedido: a coleta vai junto
+   *   (coluna Transportadora + dica com os dados da coleta);
+   * - coleta sem linha da base no painel: linha própria (sem Protocolo), com Status tracking = Status da coleta,
+   *   Data Ocorrencia = Data Coleta (sem ela, Data Solicitada) e Parceiro_Nome = Parceiro da coleta como na base
+   *   ("Amazon" -> "AMAZON", "Mercado Livre" -> "MERCADO_LIVRE") ou, vazio, SHOPEE/AMAZON pela aba de retorno do pedido.
+   * Devolve { porLinha: [coleta|null por linha da base], soColeta: [coletas sem linha], parceiroDe(c) }.
+   */
+  function coletasAcompanhamento(linhas, cols) {
+    var s = st.dados.transportadora, r = { porLinha: linhas.map(function () { return null; }), soColeta: [] };
+    if (!s || !s.linhas || !s.linhas.length) return r;
+    var it = {}; s.colunas.forEach(function (c, i) { it[c] = i; });
+    var v = function (l, nome) { var i = it[nome]; return i == null || l[i] == null ? '' : String(l[i]).trim(); };
+    var porParceiro = {}, porPedido = {}, lista = [];
+    s.linhas.forEach(function (l) {
+      var c = { pedido: v(l, 'Pedido'), parceiro: v(l, 'Parceiro'), pedidoParceiro: v(l, 'parceiro_pedido'), transportadora: v(l, 'Transportadora'),
+        nf: v(l, 'NF Coleta'), dataSolicitada: v(l, 'Data Solicitada'), previsaoColeta: v(l, 'Previsão de coleta'), dataColeta: v(l, 'Data Coleta'),
+        status: v(l, 'Status') };
+      if (!c.pedido) return;
+      lista.push(c);
+      if (c.pedidoParceiro && !porParceiro[chave(c.pedidoParceiro)]) porParceiro[chave(c.pedidoParceiro)] = c;
+      if (!porPedido[chave(c.pedido)]) porPedido[chave(c.pedido)] = c;
+    });
+    var iPP = cols.indexOf('Pedido_Parceiro'), iPed = cols.indexOf('Pedido');
+    linhas.forEach(function (l, k) {
+      var pp = iPP >= 0 ? l[iPP] : '', ped = iPed >= 0 ? l[iPed] : '';
+      var c = (pp && porParceiro[chave(pp)]) || (ped && porPedido[chave(ped)]) || null;
+      if (c) { c.usada = true; r.porLinha[k] = c; }
+    });
+    r.soColeta = lista.filter(function (c) { return !c.usada; });
+    return r;
+  }
+
+  // Parceiro_Nome da linha própria de uma coleta (mesma regra do Payload_Tracking, gs/PayloadTracking)
+  function parceiroColetaTela(c, retornos) {
+    if (c.parceiro) return String(c.parceiro).normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase().replace(/[\s.\-]+/g, '_');
+    for (var i = 0; i < retornos.length; i++) {
+      var ret = retornos[i];
+      if ((c.pedidoParceiro && ret.porParceiro[chave(c.pedidoParceiro)]) || ret.porPedido[chave(c.pedido)]) return ret.parceiro;
+    }
+    return '';
+  }
+
+  // pedidos de uma aba de retorno (pedido do marketplace e Pedido), para achar o parceiro da coleta sem Parceiro
+  function pedidosRetornoTela(mapa, secao, colParceiro, parceiro) {
+    var r = { parceiro: String(parceiro || '').toUpperCase(), porParceiro: {}, porPedido: {} };
+    if (!mapa || !secao || !secao.colunas || !parceiro) return r;
+    var a = secao.colunas.indexOf(colParceiro), b = secao.colunas.indexOf('Pedido');
+    mapa.forEach(function (l) {
+      if (a >= 0 && l[a]) r.porParceiro[chave(l[a])] = true;
+      if (b >= 0 && l[b]) r.porPedido[chave(l[b])] = true;
+    });
+    return r;
+  }
+
   // Mesmo formato de antes: { colunas, rotulos, linhas, finalizadas, faltando, atualizadoEm } + totais dos antigos
+  // + coleta por linha (dez/2026: coluna calculada "Transportadora" e linhas próprias das coletas sem linha na base; soColeta)
   function telaAcompanhamento() {
     var d = st.dados, cols = d.base.colunas, iStatus = cols.indexOf('Status tracking'), iProt = cols.indexOf('Protocolo');
     var linhas = Array.from(st.base.values());
     var manuais = linhas.map(function (l) { return iProt >= 0 ? manualDe(l[iProt]) : null; });
+    var finalizadas = linhas.map(function (l, k) { return !!manuais[k] || (iStatus >= 0 && finalizado(l[iStatus])); });
+    var duplicidades = linhas.map(function (l) { return iProt >= 0 ? duplicidadeDe(l[iProt]) : ''; });
+    var coletas = linhas.map(function () { return null; }), soColeta = linhas.map(function () { return false; });
+    var faltando = d.faltando.base;
+    // dados de versão antiga (sem a seção transportadora): a tabela fica como antes, sem a coluna
+    if (d.transportadora) {
+      var col = coletasAcompanhamento(linhas, cols);
+      var pos = cols.indexOf('Parceiro_Nome') + 1 || cols.length; // a coluna nova entra logo depois do parceiro
+      var novas = cols.slice(); novas.splice(pos, 0, COLUNA_TRANSPORTADORA);
+      linhas = linhas.map(function (l, k) {
+        var c = l.slice(); c.splice(pos, 0, col.porLinha[k] ? col.porLinha[k].transportadora : ''); return c;
+      });
+      coletas = col.porLinha.map(function (c) { return c ? resumoColeta(c) : null; });
+      var amazon = d.config.amazon || {};
+      var retornos = [pedidosRetornoTela(st.retorno, d.retorno, 'Pedido_Shopee', d.config.parceiroShopee),
+        pedidosRetornoTela(st.retornoAmazon, d.retornoAmazon, 'Pedido_Amazon', amazon.parceiro)];
+      col.soColeta.forEach(function (c) {
+        var valores = { 'Pedido': c.pedido, 'Pedido_Parceiro': c.pedidoParceiro, 'Parceiro_Nome': parceiroColetaTela(c, retornos),
+          'Status tracking': c.status, 'Data Ocorrencia': c.dataColeta || c.dataSolicitada };
+        valores[COLUNA_TRANSPORTADORA] = c.transportadora;
+        linhas.push(novas.map(function (nome) { return valores[nome] == null ? '' : valores[nome]; }));
+        finalizadas.push(finalizado(c.status));
+        manuais.push(null); duplicidades.push(''); coletas.push(resumoColeta(c)); soColeta.push(true);
+      });
+      cols = novas;
+      faltando = faltando.concat(faltandoColetas(d));
+    }
     return {
       colunas: cols,
       rotulos: cols.map(function (c) { return d.config.rotulos[c] || c; }),
       linhas: linhas,
-      finalizadas: linhas.map(function (l, k) { return !!manuais[k] || (iStatus >= 0 && finalizado(l[iStatus])); }),
+      finalizadas: finalizadas,
       manuais: manuais,
-      duplicidades: linhas.map(function (l) { return iProt >= 0 ? duplicidadeDe(l[iProt]) : ''; }),
-      faltando: d.faltando.base,
+      duplicidades: duplicidades,
+      coletas: coletas,     // { transportadora, status, nf, dataSolicitada, previsaoColeta, dataColeta, parceiro } ou null
+      soColeta: soColeta,   // true = linha própria de uma coleta sem linha da base (sem Protocolo)
+      faltando: faltando,
       atualizadoEm: d.geradoEm,
       diasFinalizados: d.diasFinalizados,
       finalizadosFora: d.totais.finalizadosFora,

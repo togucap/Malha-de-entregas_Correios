@@ -22,6 +22,8 @@
  *   não foram achados e "Buscar nos finalizados antigos" procura os que faltam.
  * - Filtros: js/FiltroMultiplo (seleção múltipla; nenhum marcado = todos). As opções de cada filtro
  *   vêm das linhas da visão atual (com pesquisa, das duas). Toda mudança chama aplicarFiltrosGlobais().
+ * - Coletas das transportadoras (OUT, dez/2026; js/DadosPainel): coluna "Transportadora" (chip azul, dados da coleta na dica)
+ *   e linha própria, marcada "Coleta sem protocolo", para a coleta cujo pedido não tem linha da base no painel; filtro próprio.
  * - Última coluna: botão "Histórico" (js/HistoricoTracking) com o Código convertido ou, se vazio,
  *   a Autorização Postagem da linha.
  */
@@ -101,7 +103,7 @@ function criarTelaAcompanhamento(cfg) {
     estado.linhas = d.linhas.map(function (v, k) {
       return { v: v, finalizada: !!(d.finalizadas && d.finalizadas[k]),
         manual: d.manuais ? d.manuais[k] : null, duplicidade: d.duplicidades ? d.duplicidades[k] : '', busca: normalizar(busca.map(function (i) { return v[i]; }).join(' ')),
-        chaves: chavesLinha(v) };
+        chaves: chavesLinha(v), coleta: d.coletas ? d.coletas[k] : null, soColeta: !!(d.soColeta && d.soColeta[k]) };
     });
     juntarAntigos();
     estado.pesquisando = !!termoBusca();
@@ -304,13 +306,27 @@ function criarTelaAcompanhamento(cfg) {
       if (l && l.manual) marcas += ' <span class="chip chip-divergencia" title="' + escapar('Por ' + l.manual.por + ' em ' + l.manual.em + ' · fora do tracking') + '">Finalizado manualmente</span>';
       if (l && l.antigo) marcas += ' <span class="chip chip-neutro" title="Finalizado há mais de ' + (estado.dias || 25) + ' dias: fora do painel, veio da busca na base">Há mais de ' + (estado.dias || 25) + ' dias</span>';
       if (l && l.duplicidade) marcas += ' <span class="chip chip-divergencia" title="' + escapar('O protocolo ' + l.duplicidade + ' do mesmo pedido já foi resolvido') + '">Possível duplicidade</span>';
+      // linha própria de uma coleta sem protocolo na base (dez/2026): o status é o da coleta da Base_Transportadora
+      if (l && l.soColeta) marcas += ' <span class="chip chip-info" title="' + escapar('Pedido sem protocolo na base: status da coleta da Base_Transportadora · ' + textoColeta(l.coleta)) + '">Coleta sem protocolo</span>';
       return '<td class="celula-status">' + (valor ? '<span class="chip ' + window.classeStatus(valor) + '">' + escapar(valor) + '</span>' : '') + marcas + '</td>';
+    }
+    // coleta por transportadora (Base_Transportadora; só no OUT): chip azul com o nome, dados da coleta na dica
+    if (coluna === 'Transportadora') {
+      return '<td>' + (valor ? '<span class="chip chip-info" title="' + escapar(textoColeta(l && l.coleta)) + '">' + escapar(valor) + '</span>' : '') + '</td>';
     }
     if (SIM_NAO.indexOf(coluna) >= 0 && valor) {
       return '<td><span class="chip ' + (normalizar(valor) === 'sim' ? 'chip-sucesso' : 'chip-neutro') + '">' + escapar(valor) + '</span></td>';
     }
     var classe = MONO.indexOf(coluna) >= 0 ? ' class="mono"' : /^Dt\.|^Data/.test(coluna) ? ' class="numero"' : '';
     return '<td' + classe + '>' + escapar(valor) + '</td>';
+  }
+
+  // dica com os dados da coleta (Status, NF, datas)
+  function textoColeta(c) {
+    if (!c) return '';
+    return [['Coleta por transportadora', c.transportadora], ['Status da coleta', c.status], ['NF', c.nf], ['Solicitada em', c.dataSolicitada],
+      ['Previsão de coleta', c.previsaoColeta], ['Coletado em', c.dataColeta]]
+      .filter(function (p) { return p[1]; }).map(function (p) { return p[0] + ': ' + p[1]; }).join(' · ');
   }
 
   function desenharLinhas() {
@@ -412,7 +428,7 @@ function criarTelaAcompanhamento(cfg) {
 // OUT: protocolos com parceiro (js/DadosPainel)
 criarTelaAcompanhamento({
   vista: 'acompanhamento-out', sufixo: 'Out', dados: 'DadosPainel', aplicarGlobal: 'aplicarFiltrosGlobais',
-  busca: ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro'],
+  busca: ['Pedido', 'Autorização Postagem', 'Código convertido', 'Parceiro_Nome', 'Pedido_Parceiro', 'Transportadora'],
   buscaLista: ['Pedido', 'Pedido_Parceiro'], grupo: 'Parceiro_Nome', rotuloGrupo: 'Parceiro', funcaoAntigos: 'painelBuscarAntigos'
 });
 // IN (dez/2026): protocolos sem parceiro (js/DadosPainelIn); filtro Transporte (Correios/Jadlog) no lugar do de parceiro

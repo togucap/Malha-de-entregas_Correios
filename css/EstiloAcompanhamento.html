@@ -68,4 +68,20 @@
   .acoes-filtro .btn { flex: 1; }
   .tabela-tela { max-height: none; }
 }
+
+/* Acompanhamento - OUT com cinco filtros (dez/2026: + Transportadora): tudo numa linha acima de 1800 px; abaixo, pesquisa
+   e botões em cima e os filtros embaixo (5, 3 abaixo de 1200 px, 2 abaixo de 900 px, 1 abaixo de 600 px) */
+.barra-filtros.barra-filtros-5 { grid-template-columns: minmax(240px, 1.4fr) repeat(5, minmax(150px, 1fr)) auto; }
+@media (max-width: 1800px) {
+  .barra-filtros.barra-filtros-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-areas: "busca busca busca acoes acoes"; }
+}
+@media (max-width: 1200px) {
+  .barra-filtros.barra-filtros-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "busca busca acoes"; }
+}
+@media (max-width: 900px) {
+  .barra-filtros.barra-filtros-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "busca busca" "acoes acoes"; }
+}
+@media (max-width: 600px) {
+  .barra-filtros.barra-filtros-5 { grid-template-columns: 1fr; grid-template-areas: none; }
+}
 </style>

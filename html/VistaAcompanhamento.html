@@ -1,7 +1,7 @@
 <!-- Tela "Acompanhamento - OUT": protocolos com parceiro (Parceiro_Nome preenchido). Lógica em js/TelaAcompanhamento. -->
 <section class="vista vista-tabela" data-vista="acompanhamento-out" hidden>
 
-  <div class="card-container barra-filtros">
+  <div class="card-container barra-filtros barra-filtros-5">
     <div class="campo campo-busca">
       <label class="campo-rotulo" for="buscaOut">Pesquisar</label>
       <input class="input" id="buscaOut" type="search" autocomplete="off" spellcheck="false"
@@ -33,6 +33,22 @@
         </button>
         <div class="filtro-menu" data-menu hidden>
           <input class="input" type="search" data-acao="buscar" placeholder="Buscar parceiro…" autocomplete="off">
+          <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
+          <ul class="filtro-lista" data-lista></ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- coletas das transportadoras (Base_Transportadora, dez/2026): coluna calculada em js/DadosPainel -->
+    <div class="campo">
+      <span class="campo-rotulo">Transportadora</span>
+      <div class="filtro-multiplo" data-filtro-multiplo data-coluna="Transportadora" data-rotulo="Transportadora" data-ao-mudar="aplicarFiltrosGlobais">
+        <button type="button" class="filtro-botao" data-acao="abrir" aria-haspopup="true" aria-expanded="false">
+          <span class="filtro-titulo" data-titulo>Transportadora (Todos)</span>
+          <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="filtro-menu" data-menu hidden>
+          <input class="input" type="search" data-acao="buscar" placeholder="Buscar transportadora…" autocomplete="off">
           <div class="filtro-acoes"><button type="button" data-acao="todos">Selecionar todos</button><button type="button" data-acao="limpar">Limpar</button></div>
           <ul class="filtro-lista" data-lista></ul>
         </div>
