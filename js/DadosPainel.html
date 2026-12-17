@@ -758,9 +758,8 @@
 
   /*
    * Vista MELI (Mercado Livre, dez/2026; regras de gs/Meli em config.meli). Mesmo formato de telaAmazon(); os dados do
-   * Mercado Livre vão em c.ml = { status (statusDevolucao), andamento, lista, quemResponde, prazo, dias, vencimento,
-   * alerta, motivo, produto, reclamacao, chegouNoCD, codigoPostagem, statusRastreio, dataRastreio, previsaoEntrega,
-   * time, resultado, resultadoRobo, porque, situacao } (pendente e, com linha na aba, os cartões da base e das coletas).
+   * Mercado Livre vão em c.ml = { status (statusDevolucao), lista, prazo, dias (diasParaVencer), situacao } (pendente e,
+   * com linha na aba, os cartões da base e das coletas). A aba não tem "Pedido": a ligação é pelo Pedido_Parceiro.
    * Pendente ordenado pelo diasParaVencer (o que vence antes primeiro; sem prazo no fim).
    */
   function telaMeli() {
@@ -802,12 +801,8 @@
     (regra.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
     var retPorMeli = {}, retPorPedido = {}, rets = [];
     Array.from(st.retornoMeli ? st.retornoMeli.values() : []).forEach(function (r) {
-      var ml = { status: v(r, ir, 'statusDevolucao'), andamento: v(r, ir, 'andamento'), lista: v(r, ir, 'lista'), quemResponde: v(r, ir, 'quemResponde'),
-        prazo: v(r, ir, 'prazo'), dias: v(r, ir, 'diasParaVencer'), vencimento: v(r, ir, 'vencimento'), alerta: v(r, ir, 'alerta'),
-        motivo: v(r, ir, 'motivo'), produto: v(r, ir, 'produto'), reclamacao: v(r, ir, 'idReclamacao'), chegouNoCD: v(r, ir, 'chegouNoCD'),
-        codigoPostagem: v(r, ir, 'codigoPostagem'), statusRastreio: v(r, ir, 'statusRastreio'), dataRastreio: v(r, ir, 'dataRastreio'),
-        previsaoEntrega: v(r, ir, 'previsaoEntrega'), time: v(r, ir, 'time'), resultado: v(r, ir, 'resultado'),
-        resultadoRobo: v(r, ir, 'resultadoRobo'), porque: v(r, ir, 'porque'), situacao: v(r, ir, 'noPayloadTracking') };
+      var ml = { status: v(r, ir, 'statusDevolucao'), lista: v(r, ir, 'lista'), prazo: v(r, ir, 'prazo'),
+        dias: v(r, ir, 'diasParaVencer').trim(), situacao: v(r, ir, 'noPayloadTracking') };
       var l = { meli: v(r, ir, 'Pedido_Meli'), pedido: v(r, ir, 'Pedido'), link: v(r, ir, 'linkMeli'), ml: ml,
         encerrado: !!encerrados[norm(v(r, ir, campoAtendimento))] };
       if (!l.meli) return;

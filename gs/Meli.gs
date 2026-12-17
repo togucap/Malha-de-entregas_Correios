@@ -7,14 +7,15 @@
  * Regras (as da Amazon com as colunas do Mercado Livre, pedido do usuário em dez/2026):
  *   - "Pendente de atendimento": linhas da Retorno_Extensão_Meli cujos campos de REGRA_PENDENTE_MELI.campos batem
  *     (noPayloadTracking = "Não encontrado": o pedido não está no Payload_Tracking). Equivalências com a Amazon:
- *     Pedido_Meli = Pedido_Amazon, linkMeli = linkAmazon, statusDevolucao igual; o "Pedido" (KaBuM!) vem pronto no
- *     arquivo (pedidoKabum), sem cruzamento com o Anymarket. Valor de REGRA_PENDENTE_MELI.campoAtendimento (andamento)
- *     em finalizadosAtendimento fica escondido da coluna (switch "Finalizados atendimento").
+ *     Pedido_Meli = Pedido_Amazon, linkMeli = linkAmazon, statusDevolucao igual. A aba não tem a coluna "Pedido"
+ *     (KaBuM!): o cartão do Pendente pega o Pedido da linha da base com Pedido_Parceiro = Pedido_Meli. Valor de
+ *     REGRA_PENDENTE_MELI.campoAtendimento em finalizadosAtendimento fica escondido da coluna (switch "Finalizados
+ *     atendimento"; lista vazia = nada escondido).
  *   - Aba base com Parceiro_Nome = PARCEIRO_MELI (MERCADO_LIVRE): "Em transporte" (status não finalizador),
  *     "Entregue" e "Finalizados" com a regra de ENTREGUE_FINALIZA_MELI (igual à Amazon: entregue só vai para
  *     Finalizados com Assistência técnica; o resto fica em Entregue até alguém finalizar ou até o corte de 25 dias).
- * Cartão do Mercado Livre: statusDevolucao, vencimento (diasParaVencer), quem responde, motivo, andamento/lista e o
- * alerta da extensão; a janela mostra também produto, reclamação, chegou no CD, código de postagem e o rastreio da extensão.
+ * Cartão do Mercado Livre (dez/2026, só as colunas que o operacional usa): statusDevolucao, diasParaVencer (com o prazo),
+ * lista; filtros Lista e Dias p/ vencer.
  * Comparações de texto sem acento/maiúsculas. Mudou uma regra aqui: regerar o JSON (menu "Regerar dados do painel").
  */
 
@@ -29,9 +30,10 @@ const REGRA_PENDENTE_MELI = {
   // coluna da Retorno_Extensão_Meli → valor exigido (todas precisam bater)
   campos: { noPayloadTracking: 'Não encontrado' },
   // coluna que diz se o atendimento já acabou no Mercado Livre e os valores que encerram (fora da coluna Pendente,
-  // vistos pelo switch "Finalizados atendimento"). Valores a confirmar com o operacional (o exemplo tinha "Pendente").
-  campoAtendimento: 'andamento',
-  finalizadosAtendimento: ['Concluído', 'Finalizado']
+  // vistos pelo switch "Finalizados atendimento"). A coluna andamento saiu da aba (dez/2026): por enquanto nenhum valor
+  // encerra (lista vazia); para usar, pôr aqui os textos exatos do statusDevolucao que encerram o atendimento.
+  campoAtendimento: 'statusDevolucao',
+  finalizadosAtendimento: []
 };
 
 const PARCEIRO_MELI = 'MERCADO_LIVRE'; // Parceiro_Nome da base (Anymarket); "Mercado Livre" também casa

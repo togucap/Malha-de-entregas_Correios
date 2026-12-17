@@ -4,16 +4,16 @@
  * informações do Mercado Livre. Dados de js/DadosPainel (telaMeli: Painel_JSON seção retornoMeli + base; regras de
  * gs/Meli, em config.meli).
  * - Pendente de atendimento: cartões da aba Retorno_Extensão_Meli com noPayloadTracking "Não encontrado" (título
- *   Pedido_Meli; Pedido = pedidoKabum do arquivo; tracking da linha da base com Pedido_Parceiro = Pedido_Meli ou, sem
- *   ela, Pedido = Pedido), do que vence antes para o que vence depois (diasParaVencer). Tick no canto do cartão
- *   (DadosPainel.acaoAtendimento(…, 'meli') → aba Atendimento_Meli); switches "Finalizados atendimento" (andamento em
- *   REGRA_PENDENTE_MELI.finalizadosAtendimento) e "Finalizados do Pendente".
+ *   Pedido_Meli; Pedido e tracking da linha da base com Pedido_Parceiro = Pedido_Meli), do que vence antes para o que
+ *   vence depois (diasParaVencer). Tick no canto do cartão (DadosPainel.acaoAtendimento(…, 'meli') → aba
+ *   Atendimento_Meli); switches "Finalizados atendimento" (statusDevolucao em REGRA_PENDENTE_MELI.finalizadosAtendimento;
+ *   lista vazia = nenhum) e "Finalizados do Pendente".
  * - Em transporte, Entregue e Finalizados: cartões da aba base com Parceiro_Nome = MERCADO_LIVRE (regra da Amazon).
- *   Cartão com linha na Retorno_Extensão_Meli (Pedido_Meli ou Pedido) mostra os dados do Mercado Livre em todas as colunas.
- * - Dados do Mercado Livre no cartão: statusDevolucao (2 linhas), vencimento, quem responde, andamento, motivo e o
- *   alerta da extensão (destaque laranja); na janela também lista, prazo, produto, reclamação, chegou no CD, código
- *   de postagem, rastreio e previsão da extensão, time, resultado/robô.
- * - Filtros FiltroMultiplo: Status tracking, Andamento, Lista, Quem responde, Motivo, Com alerta (Sim/Não), Possível
+ *   Cartão com linha na Retorno_Extensão_Meli (Pedido_Parceiro = Pedido_Meli) mostra os dados do Mercado Livre em todas
+ *   as colunas.
+ * - Dados do Mercado Livre no cartão (dez/2026, só as colunas usadas): statusDevolucao (2 linhas), dias para vencer
+ *   (diasParaVencer, chip: vencido/hoje vermelho, 1–2 dias laranja; dica com o prazo) e lista; na janela também o prazo.
+ * - Filtros FiltroMultiplo: Status tracking, Dias p/ vencer (diasFiltro, em ordem numérica), Lista, Possível
  *   duplicidade, Entrada_Lista, Assistência técnica, Transportadora (cascata). Mudança chama aplicarFiltrosMeli.
  * - Janela do cartão: link "Abrir no Mercado Livre" (linkMeli; só https://…mercadolivre.com.br/ ou mercadolibre).
  * - Coluna em foco, copiar em massa, finalizar em massa (também a coluna Entregue), consulta em massa, seleção em
@@ -37,7 +37,7 @@
   // switches das colunas: Pendente (atendimento encerrado no Mercado Livre) e Finalizados (finalizados pelo tick do Pendente)
   var SWITCHES = {
     pendente: { prop: 'atendidos', titulo: TITULO_ATENDIDOS, marca: function (c) { return !!c.atendido; },
-      dicaLigar: 'Mostrar os pedidos com andamento que encerra o atendimento',
+      dicaLigar: 'Mostrar os pedidos com status da devolução que encerra o atendimento',
       dicaDesligar: 'Voltar para os pendentes de atendimento', vazio: 'Nenhum pedido com atendimento finalizado.' },
     finalizados: { prop: 'doPendente', titulo: TITULO_DO_PENDENTE, marca: function (c) { return c.tipo === 'retorno'; },
       dicaLigar: 'Mostrar os pedidos finalizados pelo tick da coluna Pendente de atendimento',
@@ -107,12 +107,10 @@
       if (c.tipo === 'base') c.tracking = { status: c.status, dataOcorrencia: c.dataOcorrencia, cidade: c.cidade, previsao: c.previsao,
         codigo: c.codigo, autorizacao: c.autorizacao, protocolo: c.protocolo, pedido: c.pedido };
       var ml = c.ml || {};
-      c.busca = normalizar(c.titulo + ' ' + c.pedido + ' ' + (ml.produto || '') + ' ' + (ml.reclamacao || '') + ' ' + (ml.codigoPostagem || '') +
-        (c.coleta ? ' ' + c.coleta.transportadora + ' ' + c.coleta.nf : ''));
+      c.busca = normalizar(c.titulo + ' ' + c.pedido + (c.coleta ? ' ' + c.coleta.transportadora + ' ' + c.coleta.nf : ''));
       c.duplicidadeFiltro = c.duplicidade ? 'Sim' : 'Não'; // filtro "Possível duplicidade" (pendentes: Não)
-      // filtros do Mercado Livre (cartão sem linha na Retorno_Extensão_Meli = "(vazio)"; alerta: Sim/Não)
-      c.andamento = ml.andamento || ''; c.lista = ml.lista || ''; c.quemResponde = ml.quemResponde || ''; c.motivo = ml.motivo || '';
-      c.alertaFiltro = ml.alerta ? 'Sim' : 'Não';
+      // filtros do Mercado Livre (cartão sem linha na Retorno_Extensão_Meli = "(vazio)")
+      c.lista = ml.lista || ''; c.diasFiltro = ml.dias || '';
       c.chaves = [c.titulo, c.pedido, c.pedidoParceiro].map(cm().chave).filter(Boolean); // consulta em massa (valor exato)
       c.conferidoMs = c.conferido ? msData(c.conferido.em) : 0;
     });
@@ -146,11 +144,29 @@
       contagem[k] = (contagem[k] || 0) + 1;
     });
     FiltroMultiplo.selecionados(raiz).forEach(function (v) { if (!(v in contagem)) contagem[v] = 0; });
+    var dias = campo === 'diasFiltro'; // Dias p/ vencer: ordem numérica (vencidos primeiro) e rótulo "N dias"
     FiltroMultiplo.preencher(raiz, Object.keys(contagem).sort(function (a, b) {
       if (a === VAZIO) return 1;
       if (b === VAZIO) return -1;
+      if (dias) { var na = numeroDias(a), nb = numeroDias(b); if (na !== nb) return na - nb; }
       return a.localeCompare(b, 'pt-BR', { numeric: true });
-    }).map(function (v) { return { valor: v, rotulo: v === VAZIO ? '(vazio)' : v, qtd: contagem[v] }; }));
+    }).map(function (v) { return { valor: v, rotulo: v === VAZIO ? '(vazio)' : (dias ? textoDias(v) : v), qtd: contagem[v] }; }));
+  }
+
+  // diasParaVencer ("6", "0", "-2"…) → número (texto que não é número vai para o fim)
+  function numeroDias(v) {
+    var n = parseFloat(String(v).replace(',', '.'));
+    return isNaN(n) ? Infinity : n;
+  }
+
+  // "Vence em 6 dias", "Vence amanhã", "Vence hoje", "Venceu há 2 dias"; texto que não é número fica como veio
+  function textoDias(v) {
+    var n = numeroDias(v);
+    if (n === Infinity) return String(v);
+    if (n < 0) return 'Venceu há ' + numero(-n) + (n === -1 ? ' dia' : ' dias');
+    if (n === 0) return 'Vence hoje';
+    if (n === 1) return 'Vence amanhã';
+    return 'Vence em ' + numero(n) + ' dias';
   }
 
   /*
@@ -684,24 +700,24 @@
   }
 
   /*
-   * Dados do Mercado Livre no cartão (linha da Retorno_Extensão_Meli): status da devolução (2 linhas), vencimento,
-   * quem responde ("Nós" = laranja: falta a nossa resposta), andamento e motivo; o alerta da extensão em destaque.
+   * Dados do Mercado Livre no cartão (linha da Retorno_Extensão_Meli): status da devolução (2 linhas), dias para vencer
+   * (chip com relógio: vencido/hoje vermelho, 1–2 dias laranja, demais neutro; dica com o prazo) e a lista.
    */
   function blocoMeli(ml) {
     if (!ml) return '';
     var partes = [];
     if (ml.status) partes.push('<p class="kanban-comentario" title="' + escapar('Status da devolução: ' + ml.status) + '">' + escapar(ml.status) + '</p>');
     var linha = [];
-    if (ml.vencimento || ml.prazo) linha.push('<span class="kanban-prazo" title="' + escapar('Prazo para responder' + (ml.prazo ? ': ' + ml.prazo : '')) + '">' +
-      RELOGIO + escapar(ml.vencimento || 'Prazo ' + ml.prazo) + '</span>');
-    if (ml.quemResponde) linha.push('<span class="chip ' + (normalizar(ml.quemResponde) === 'nos' ? 'chip-marca' : 'chip-neutro') + '" title="Quem responde">Responde: ' +
-      escapar(ml.quemResponde) + '</span>');
+    if (ml.dias) {
+      var n = numeroDias(ml.dias);
+      var classe = n <= 0 ? 'chip-erro' : (n <= 2 ? 'chip-marca' : 'chip-neutro');
+      linha.push('<span class="chip ' + classe + '" title="' + escapar('Dias para vencer: ' + ml.dias + (ml.prazo ? ' · prazo ' + ml.prazo : '')) + '">' +
+        RELOGIO + escapar(textoDias(ml.dias)) + '</span>');
+    } else if (ml.prazo) {
+      linha.push('<span class="kanban-prazo" title="Prazo para responder">' + RELOGIO + 'Prazo ' + escapar(ml.prazo) + '</span>');
+    }
+    if (ml.lista) linha.push('<span class="chip chip-neutro" title="Lista">' + escapar(ml.lista) + '</span>');
     if (linha.length) partes.push('<div class="kanban-linha">' + linha.join('') + '</div>');
-    var chips = [];
-    if (ml.andamento) chips.push('<span class="chip chip-neutro" title="Andamento">' + escapar(ml.andamento) + '</span>');
-    if (ml.motivo) chips.push('<span class="chip chip-neutro" title="Motivo">' + escapar(ml.motivo) + '</span>');
-    if (chips.length) partes.push('<div class="kanban-linha">' + chips.join('') + '</div>');
-    if (ml.alerta) partes.push('<p class="kanban-alerta-meli" title="' + escapar('Alerta: ' + ml.alerta) + '">' + escapar(ml.alerta) + '</p>');
     return partes.join('');
   }
 
@@ -719,14 +735,8 @@
   // dados do Mercado Livre na janela (linha da Retorno_Extensão_Meli); só os preenchidos
   function dadosMeli(ml) {
     if (!ml) return '';
-    var prazo = [ml.prazo, ml.vencimento].filter(Boolean).join(' · ');
-    var rastreio = [ml.statusRastreio, ml.dataRastreio].filter(Boolean).join(' · ');
-    var resultado = [ml.resultado, ml.resultadoRobo ? 'robô: ' + ml.resultadoRobo : ''].filter(Boolean).join(' · ');
-    return [['Status da devolução', ml.status], ['Andamento', ml.andamento], ['Lista', ml.lista], ['Quem responde', ml.quemResponde],
-      ['Prazo para responder', prazo], ['Alerta', ml.alerta], ['Motivo', ml.motivo], ['Produto', ml.produto],
-      ['Reclamação', ml.reclamacao, true], ['Chegou no CD', ml.chegouNoCD], ['Código de postagem', ml.codigoPostagem, true],
-      ['Rastreio (extensão)', rastreio], ['Previsão de entrega (extensão)', ml.previsaoEntrega], ['Time', ml.time],
-      ['Resultado', resultado], ['Por quê', ml.porque], ['No Payload_Tracking', ml.situacao]]
+    return [['Status da devolução', ml.status], ['Dias para vencer', ml.dias ? textoDias(ml.dias) : ''],
+      ['Prazo para responder', ml.prazo], ['Lista', ml.lista], ['No Payload_Tracking', ml.situacao]]
       .filter(function (d) { return d[1]; }).map(function (d) { return dado(d[0], d[1], d[2]); }).join('');
   }
 
