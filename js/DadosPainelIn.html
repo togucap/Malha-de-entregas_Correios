@@ -52,6 +52,46 @@
       else { try { mapa.set(a[3], JSON.parse(a[4])); } catch (e) { /* registro ilegível: fica para o próximo JSON */ } }
       st.alteracoes.push(a);
     });
+    reaplicarOtimistas();
+  }
+
+  /*
+   * Ações "na hora" (dez/2026, como em js/DadosPainel): a ação vai para a cópia local e a tela redesenha antes de
+   * o servidor responder; fica por cima das conferências até a resposta; erro → volta como estava.
+   */
+  var otimistas = [];
+  function reaplicarOtimistas() {
+    otimistas.forEach(function (o) {
+      var m = st[o.mapa];
+      if (!m) return;
+      if (o.valor) m.set(o.chave, o.valor); else m.delete(o.chave);
+    });
+  }
+  function agoraTexto() {
+    var d = new Date(), p = function (n) { return ('0' + n).slice(-2); };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function marcaLocal(situacao) { return { situacao: situacao, por: 'você (salvando…)', em: agoraTexto(), salvando: true }; }
+  // itens: [{ mapa: 'manual'|'conferido', chave, valor (null = remover) }]
+  function aplicarOtimista(itens) {
+    itens = (itens || []).filter(function (o) { return st[o.mapa]; });
+    var antes = itens.map(function (o) {
+      var m = st[o.mapa];
+      return { mapa: o.mapa, chave: o.chave, valor: m.has(o.chave) ? m.get(o.chave) : null };
+    });
+    itens.forEach(function (o) { otimistas.push(o); });
+    reaplicarOtimistas();
+    if (itens.length) avisar('dados');
+    function tirar() { otimistas = otimistas.filter(function (o) { return itens.indexOf(o) < 0; }); }
+    return {
+      concluir: tirar,
+      desfazer: function () {
+        tirar();
+        antes.forEach(function (o) { var m = st[o.mapa]; if (!m) return; if (o.valor) m.set(o.chave, o.valor); else m.delete(o.chave); });
+        reaplicarOtimistas();
+        if (itens.length) avisar('dados');
+      }
+    };
   }
 
   function abrirJson(texto, versao, ultimoNum, b64) {
@@ -64,6 +104,7 @@
     st.alteracoes = [];
     st.b64 = b64 || '';
     st.pronto = true;
+    reaplicarOtimistas();
   }
 
   function descomprimir(b64) {
@@ -329,17 +370,20 @@
   }
 
   // chamada ao servidor com resposta JSON; aplica na hora (aplicar(r)) e confere com o servidor
-  function chamar(funcao, args, aplicarResposta) {
+  // otimista: itens aplicados na hora (aplicarOtimista); a resposta do servidor substitui, o erro desfaz
+  function chamar(funcao, args, aplicarResposta, otimista) {
     return new Promise(function (ok, erro) {
       if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+      var local = aplicarOtimista(otimista);
       var exec = google.script.run.withSuccessHandler(function (texto) {
         var r;
-        try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+        try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
+        local.concluir();
         if (st.pronto) aplicarResposta(r);
         avisar('dados');
         sincronizar();
         ok(r);
-      }).withFailureHandler(erro);
+      }).withFailureHandler(function (e) { local.desfazer(); erro(e); });
       exec[funcao].apply(exec, args);
     });
   }
@@ -379,20 +423,21 @@
     acaoManual: function (protocolo, acao) {
       return chamar('painelAcaoManual', [protocolo, acao], function (r) {
         if (r.manual) st.manual.set(chave(protocolo), r.manual); else st.manual.delete(chave(protocolo));
-      });
+      }, [{ mapa: 'manual', chave: chave(protocolo), valor: acao === 'finalizar' ? (manualDe(protocolo) || marcaLocal('Finalizado manualmente')) : null }]);
     },
     // finalização em massa por protocolo: { protocolos: [...], comentario }. Promise<resposta>
     finalizarEmMassa: function (pedido) {
       return chamar('painelFinalizarEmMassa', [JSON.stringify({ protocolos: pedido.protocolos || [], comentario: pedido.comentario || '' })], function (r) {
         Object.keys(r.manual || {}).forEach(function (k) { st.manual.set(k, r.manual[k]); });
-      });
+      }, (pedido.protocolos || []).map(chave).filter(function (k) { return k && !manualDe(k); })
+        .map(function (k) { return { mapa: 'manual', chave: k, valor: marcaLocal('Finalizado manualmente') }; }));
     },
     // conferido (coluna Em transporte): acao = 'conferir' | 'remover'. Promise<resposta>
     conferir: function (protocolos, acao) {
       return chamar('painelConferir', [JSON.stringify({ protocolos: protocolos, acao: acao })], function (r) {
         Object.keys(r.conferido || {}).forEach(function (k) { st.conferido.set(k, r.conferido[k]); });
         (r.removidos || []).forEach(function (k) { st.conferido.delete(k); });
-      });
+      }, (protocolos || []).map(function (p) { return { mapa: 'conferido', chave: chave(p), valor: acao === 'conferir' ? marcaLocal('Conferido') : null }; }));
     }
   };
 

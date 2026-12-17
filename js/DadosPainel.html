@@ -35,6 +35,50 @@
   function chave(v) { return String(v == null ? '' : v).trim().toUpperCase(); }
   function avisar(motivo) { ouvintes.forEach(function (fn) { try { fn(motivo); } catch (e) { console.error(e); } }); }
 
+  /*
+   * Ações das pessoas "na hora" (dez/2026, pedido do usuário: o cartão demorava a sair do kanban depois do
+   * "Forçar finalizado"): a ação é aplicada na cópia local e a tela redesenha antes de o servidor responder.
+   * Enquanto a resposta não chega, a alteração fica por cima de qualquer conferência (reaplicarOtimistas, depois
+   * de cada JSON ou registro aplicado). Resposta ok → vale o que o servidor devolveu; erro → a tela volta como estava.
+   */
+  var otimistas = [];
+  function reaplicarOtimistas() {
+    otimistas.forEach(function (o) {
+      var m = st[o.mapa];
+      if (!m) return;
+      if (o.valor) m.set(o.chave, o.valor); else m.delete(o.chave);
+    });
+  }
+  function agoraTexto() {
+    var d = new Date(), p = function (n) { return ('0' + n).slice(-2); };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  // itens: [{ mapa: 'manual'|'atendimento'|'atendimentoAmazon'|'conferido', chave, valor (null = remover) }]
+  function aplicarOtimista(itens) {
+    var antes = itens.filter(function (o) { return st[o.mapa]; }).map(function (o) {
+      var m = st[o.mapa];
+      return { mapa: o.mapa, chave: o.chave, valor: m.has(o.chave) ? m.get(o.chave) : null };
+    });
+    itens.forEach(function (o) { otimistas.push(o); });
+    reaplicarOtimistas();
+    avisar('dados');
+    function tirar() { otimistas = otimistas.filter(function (o) { return itens.indexOf(o) < 0; }); }
+    return {
+      concluir: tirar,
+      desfazer: function () {
+        tirar();
+        antes.forEach(function (o) { var m = st[o.mapa]; if (!m) return; if (o.valor) m.set(o.chave, o.valor); else m.delete(o.chave); });
+        reaplicarOtimistas();
+        avisar('dados');
+      }
+    };
+  }
+  function marcaLocal(situacao, comentario) {
+    var v = { situacao: situacao, por: 'você (salvando…)', em: agoraTexto(), salvando: true };
+    if (comentario != null) v.comentario = String(comentario).replace(/\s+/g, ' ').trim().slice(0, 500);
+    return v;
+  }
+
   /* ---------- Cópia em memória ---------- */
 
   function indexar(conjunto) {
@@ -56,6 +100,7 @@
       st.ultimoNum = num;
       st.alteracoes.push(a);
     });
+    reaplicarOtimistas();
   }
 
   function abrirJson(texto, versao, ultimoNum, b64) {
@@ -73,6 +118,7 @@
     st.alteracoes = [];
     st.b64 = b64 || '';
     st.pronto = true;
+    reaplicarOtimistas();
   }
 
   function descomprimir(b64) {
@@ -721,19 +767,23 @@
     finalizado: function (s) { return st.dados ? finalizado(s) : false; },
     // acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora para quem fez e confere com o servidor
     // (as alterações de outras pessoas e a desta ação chegam pelo registro, na ordem).
+    // O cartão muda de coluna na hora (antes de o servidor responder); com erro, volta.
     acaoManual: function (protocolo, acao) {
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        var local = aplicarOtimista([{ mapa: 'manual', chave: chave(protocolo),
+          valor: acao === 'finalizar' ? (manualDe(protocolo) || marcaLocal('Finalizado manualmente')) : null }]);
         google.script.run.withSuccessHandler(function (texto) {
           var r;
-          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
+          local.concluir();
           if (st.manual) {
             if (r.manual) st.manual.set(chave(protocolo), r.manual); else st.manual.delete(chave(protocolo));
           }
           avisar('dados');
           sincronizar();
           ok(r.msg);
-        }).withFailureHandler(erro).painelAcaoManual(protocolo, acao);
+        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelAcaoManual(protocolo, acao);
       });
     },
     // tick do Pendente: acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora e confere com o servidor
@@ -742,9 +792,13 @@
       var amazon = marketplace === 'amazon';
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        var nomeMapa = amazon ? 'atendimentoAmazon' : 'atendimento', atual = st[nomeMapa] ? st[nomeMapa].get(chave(pedido)) : null;
+        var local = aplicarOtimista([{ mapa: nomeMapa, chave: chave(pedido),
+          valor: acao === 'finalizar' ? (atual || marcaLocal('Atendimento finalizado', comentario || '')) : null }]);
         var executar = google.script.run.withSuccessHandler(function (texto) {
           var r;
-          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
+          local.concluir();
           var mapa = amazon ? st.atendimentoAmazon : st.atendimento;
           if (mapa) {
             if (r.atendimento) mapa.set(chave(pedido), r.atendimento); else mapa.delete(chave(pedido));
@@ -752,7 +806,7 @@
           avisar('dados');
           sincronizar();
           ok(r.msg);
-        }).withFailureHandler(erro);
+        }).withFailureHandler(function (e) { local.desfazer(); erro(e); });
         if (amazon) executar.painelAtendimentoAmazon(pedido, acao, comentario || '');
         else executar.painelAtendimentoShopee(pedido, acao, comentario || '');
       });
@@ -761,25 +815,40 @@
     finalizarEmMassa: function (pedido) {
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        var nomeMapa = pedido.marketplace === 'amazon' ? 'atendimentoAmazon' : 'atendimento', itens = [];
+        (pedido.pedidosRetorno || pedido.pedidosShopee || []).forEach(function (p) {
+          var k = chave(p);
+          if (k && !(st[nomeMapa] && st[nomeMapa].has(k))) itens.push({ mapa: nomeMapa, chave: k, valor: marcaLocal('Atendimento finalizado', pedido.comentario || '') });
+        });
+        (pedido.protocolos || []).forEach(function (p) {
+          var k = chave(p);
+          if (k && !manualDe(k)) itens.push({ mapa: 'manual', chave: k, valor: marcaLocal('Finalizado manualmente') });
+        });
+        var local = aplicarOtimista(itens);
         google.script.run.withSuccessHandler(function (texto) {
           var r;
-          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
+          local.concluir();
           var mapa = pedido.marketplace === 'amazon' ? st.atendimentoAmazon : st.atendimento;
           Object.keys(r.atendimento || {}).forEach(function (k) { if (mapa) mapa.set(k, r.atendimento[k]); });
           Object.keys(r.manual || {}).forEach(function (k) { if (st.manual) st.manual.set(k, r.manual[k]); });
           avisar('dados');
           sincronizar();
           ok(r);
-        }).withFailureHandler(erro).painelFinalizarEmMassa(JSON.stringify(pedido));
+        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelFinalizarEmMassa(JSON.stringify(pedido));
       });
     },
     // conferido (coluna Em transporte): acao = 'conferir' | 'remover'. Promise<resposta>. Mostra na hora e confere com o servidor
     conferir: function (protocolos, acao) {
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+        var local = aplicarOtimista((protocolos || []).map(function (p) {
+          return { mapa: 'conferido', chave: chave(p), valor: acao === 'conferir' ? marcaLocal('Conferido') : null };
+        }));
         google.script.run.withSuccessHandler(function (texto) {
           var r;
-          try { r = JSON.parse(texto); } catch (e) { erro(e); return; }
+          try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
+          local.concluir();
           if (st.conferido) {
             Object.keys(r.conferido || {}).forEach(function (k) { st.conferido.set(k, r.conferido[k]); });
             (r.removidos || []).forEach(function (k) { st.conferido.delete(k); });
@@ -787,7 +856,7 @@
           avisar('dados');
           sincronizar();
           ok(r);
-        }).withFailureHandler(erro).painelConferir(JSON.stringify({ protocolos: protocolos, acao: acao }));
+        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelConferir(JSON.stringify({ protocolos: protocolos, acao: acao }));
       });
     },
     telaAcompanhamento: telaAcompanhamento,

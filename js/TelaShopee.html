@@ -555,10 +555,9 @@
     var vistos = {};
     var protocolos = sel.map(chaveProt).filter(function (k) { if (!k || vistos[k]) return false; vistos[k] = true; return true; });
     if (!a || a.tipo !== tipo) a = { coluna: id, tipo: tipo, confirmando: tipo === 'finalizar', comentario: '' };
-    a.salvando = true;
-    a.erro = '';
-    estado.selAcao = a;
-    desenhar();
+    // na hora (dez/2026): os cartões já mudam de coluna/marca; a gravação segue em segundo plano e, com erro, volta
+    estado.selAcao = null;
+    estado.sel[id] = {};
     var promessa = tipo === 'finalizar'
       ? DadosPainel.finalizarEmMassa({ marketplace: MARKETPLACE, protocolos: protocolos, comentario: a.comentario }).then(function (r) {
         var n = Object.keys(r.manual || {}).length;
@@ -567,15 +566,12 @@
           (r.naoEncontrados && r.naoEncontrados.length ? ' ' + r.naoEncontrados.length + ' não encontrado(s) na planilha.' : '') };
       })
       : DadosPainel.conferir(protocolos, tipo);
+    desenhar();
+    mostrarAcao('Salvando ' + protocolos.length + ' protocolo(s) na planilha…', false);
     promessa.then(function (r) {
-      estado.selAcao = null;
-      estado.sel[id] = {};
-      desenhar();
       mostrarAcao(r.msg, true);
     }).catch(function (e) {
-      a.salvando = false;
-      a.erro = 'Não foi possível salvar: ' + (e && e.message ? e.message : e);
-      desenhar();
+      mostrarAcao('Não foi possível salvar: ' + (e && e.message ? e.message : e) + ' Os cartões voltaram para onde estavam.', true);
     });
   }
 
@@ -619,20 +615,15 @@
   function salvarTick() {
     var t = estado.tick;
     if (!t || t.salvando || !window.DadosPainel) return;
-    t.salvando = true;
-    t.erro = '';
+    // na hora (dez/2026): o cartão já muda de coluna; a gravação segue em segundo plano e, com erro, volta
+    estado.tick = null;
+    var promessa = DadosPainel.acaoAtendimento(t.pedido, t.acao, t.acao === 'finalizar' ? t.comentario : '');
     desenhar();
-    DadosPainel.acaoAtendimento(t.pedido, t.acao, t.acao === 'finalizar' ? t.comentario : '').then(function (msg) {
-      estado.tick = null;
-      desenhar();
-      var aviso = $('acaoShopee');
-      aviso.textContent = msg + (t.acao === 'finalizar' ? ' Está na coluna Finalizados (switch "' + TITULO_DO_PENDENTE + '").' : '');
-      aviso.hidden = false;
-      aviso.focus();
+    mostrarAcao('Salvando o atendimento do pedido ' + t.pedido + ' na planilha…', false);
+    promessa.then(function (msg) {
+      mostrarAcao(msg + (t.acao === 'finalizar' ? ' Está na coluna Finalizados (switch "' + TITULO_DO_PENDENTE + '").' : ''), true);
     }).catch(function (e) {
-      t.salvando = false;
-      t.erro = 'Não foi possível salvar: ' + (e && e.message ? e.message : e);
-      desenhar();
+      mostrarAcao('Não foi possível salvar o atendimento do pedido ' + t.pedido + ': ' + (e && e.message ? e.message : e) + ' O cartão voltou para onde estava.', true);
     });
   }
 
@@ -836,23 +827,31 @@
     $('shopeeManual').disabled = !c.protocolo;
   }
 
+  // na hora (dez/2026, pedido do usuário): DadosPainel aplica a ação antes da resposta do servidor, o cartão já
+  // muda de coluna e a janela acompanha; o botão fica em "Salvando…" até a resposta; com erro, tudo volta
   function acaoManual() {
     var c = estado.aberto;
     if (!c || c.tipo !== 'base' || !window.DadosPainel) return;
-    var protocolo = c.protocolo, botao = $('shopeeManual');
-    botao.disabled = true;
-    $('shopeeManualRotulo').textContent = 'Salvando…';
+    var protocolo = c.protocolo;
     $('shopeeAcaoErro').hidden = true;
-    DadosPainel.acaoManual(protocolo, c.manual ? 'desfazer' : 'finalizar').then(function () {
-      // a tela já foi redesenhada: reabre a janela com o cartão atualizado
-      var novo = (estado.dados ? estado.dados.cartoes : []).filter(function (x) { return x.tipo === 'base' && x.protocolo === protocolo; })[0];
-      if (novo && !$('shopeeFundo').hidden) abrirDetalhes(novo, document.querySelector('[data-cartao="' + novo.i + '"]') || estado.origem);
+    var promessa = DadosPainel.acaoManual(protocolo, c.manual ? 'desfazer' : 'finalizar');
+    reabrirManual(protocolo, true);
+    promessa.then(function () {
+      reabrirManual(protocolo, false);
     }).catch(function (e) {
-      botao.disabled = false;
-      $('shopeeManualRotulo').textContent = c.manual ? 'Desfazer finalização' : 'Forçar finalizado';
-      $('shopeeAcaoErro').textContent = 'Não foi possível salvar: ' + (e && e.message ? e.message : e);
-      $('shopeeAcaoErro').hidden = false;
+      var texto = 'Não foi possível salvar: ' + (e && e.message ? e.message : e) + ' O cartão voltou para onde estava.';
+      if (reabrirManual(protocolo, false)) { $('shopeeAcaoErro').textContent = texto; $('shopeeAcaoErro').hidden = false; }
+      else mostrarAcao(texto, true);
     });
+  }
+
+  // janela ainda aberta no mesmo protocolo → reabre com o cartão como está agora (true); salvando = botão em espera
+  function reabrirManual(protocolo, salvando) {
+    if ($('shopeeFundo').hidden || !estado.aberto || estado.aberto.protocolo !== protocolo) return false;
+    var novo = (estado.dados ? estado.dados.cartoes : []).filter(function (x) { return x.tipo === 'base' && x.protocolo === protocolo; })[0];
+    if (novo) abrirDetalhes(novo, document.querySelector('[data-cartao="' + novo.i + '"]') || estado.origem);
+    if (salvando) { $('shopeeManual').disabled = true; $('shopeeManualRotulo').textContent = 'Salvando…'; }
+    return true;
   }
 
   function fecharDetalhes(devolverFoco) {
@@ -959,24 +958,24 @@
   function confirmarMassa() {
     var r = estado.massa;
     if (!r || !(r.pedidosShopee.length + r.protocolos.length) || !window.DadosPainel) return;
-    var botao = $('massaConfirmar');
-    estado.massaSalvando = true;
-    botao.disabled = true;
-    botao.textContent = 'Finalizando…';
+    // na hora (dez/2026): os cartões já mudam de coluna; a janela fecha e a gravação segue em segundo plano
+    var texto = $('massaPedidos').value, comentario = $('massaComentario').value;
+    var total = r.pedidosShopee.length + r.protocolos.length;
     $('massaErro').hidden = true;
-    DadosPainel.finalizarEmMassa({ pedidosShopee: r.pedidosShopee, protocolos: r.protocolos, comentario: $('massaComentario').value })
-      .then(function (res) {
-        estado.massaSalvando = false;
-        $('massaPedidos').value = '';
-        $('massaComentario').value = '';
-        fecharMassa();
-        mostrarAcao(res.msg, true);
-      }).catch(function (e) {
-        estado.massaSalvando = false;
-        $('massaErro').textContent = 'Não foi possível finalizar: ' + (e && e.message ? e.message : e);
-        $('massaErro').hidden = false;
-        conferirMassa();
-      });
+    var promessa = DadosPainel.finalizarEmMassa({ pedidosShopee: r.pedidosShopee, protocolos: r.protocolos, comentario: comentario });
+    $('massaPedidos').value = '';
+    $('massaComentario').value = '';
+    fecharMassa();
+    mostrarAcao('Finalizando ' + total + ' item(ns): salvando na planilha…', true);
+    promessa.then(function (res) {
+      mostrarAcao(res.msg, true);
+    }).catch(function (e) {
+      // os pedidos voltam para a janela, para tentar de novo
+      $('massaPedidos').value = texto;
+      $('massaComentario').value = comentario;
+      mostrarAcao('Não foi possível finalizar: ' + (e && e.message ? e.message : e) +
+        ' Os cartões voltaram para onde estavam; os pedidos continuam em "Finalizar em massa" para tentar de novo.', true);
+    });
   }
 
   /* ---------- Eventos ---------- */
