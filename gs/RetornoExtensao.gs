@@ -22,7 +22,8 @@
  * Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
  *
  * Mercado Livre (dez/2026, vista MELI): RETORNO_EXTENSAO_MELI — arquivo "Retorno_Extensão_Meli" → aba
- * "Retorno_Extensão_Meli" (Pedido_Meli, noPayloadTracking, linkMeli, statusDevolucao, lista, prazo, diasParaVencer).
+ * "Retorno_Extensão_Meli" (Pedido_Meli, noPayloadTracking, linkMeli, statusDevolucao, lista, prazo, diasParaVencer; Pedido
+ * pelo cruzamento manual com o Anymarket).
  * Menu "Importar Retorno_Extensão (Meli)" e cadeia.
  */
 
@@ -65,7 +66,8 @@ const RETORNO_EXTENSAO_AMAZON = {
 };
 
 // Mercado Livre (dez/2026, vista MELI): JSON da extensão de devoluções do Mercado Livre (origem "meli-devolucoes").
-// Só as colunas usadas pela vista MELI (dez/2026, pedido do usuário). Não são gravados: pedidoKabum, andamento,
+// Só as colunas usadas pela vista MELI (dez/2026, pedido do usuário). A coluna "Pedido" vem do cruzamento manual com o
+// Anymarket (CruzamentoShopee.gs, Pedido_Meli × parceiro_pedido), mantida pelo Pedido_Meli. Não são gravados: pedidoKabum, andamento,
 // quemResponde, vencimento, alerta, motivo, produto, idReclamacao, chegouNoCD, codigoPostagem, statusRastreio,
 // dataRastreio, previsaoEntrega, time, resultado, resultadoRobo, porque, primeiroEnvio, ultimoEnvio, enviadoPor (e-mail
 // de quem enviou), origem e o campo "pedido" (= Pedido_Meli). prazo e diasParaVencer como texto ("23/12/2026": o Sheets
@@ -75,6 +77,7 @@ const RETORNO_EXTENSAO_MELI = {
   pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', // suposta igual à da Shopee/Amazon: trocar se o arquivo estiver em outra
   arquivo: ['Retorno_Extensão_Meli', 'Retorno_Extensao_Meli'],
   aba: 'Retorno_Extensão_Meli',
+  cruzamentoPedido: 'meli', // cruzamento do "Pedido" com o Anymarket (CruzamentoShopee.gs)
   colunas: [
     { campo: 'Pedido_Meli', titulo: 'Pedido_Meli' },             // sem o campo no registro, usa a chave do objeto "pedidos"
     { campo: 'noPayloadTracking', titulo: 'noPayloadTracking' }, // "Encontrado" / "Não encontrado" no Payload_Tracking

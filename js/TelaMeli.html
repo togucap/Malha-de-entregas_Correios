@@ -4,12 +4,12 @@
  * informações do Mercado Livre. Dados de js/DadosPainel (telaMeli: Painel_JSON seção retornoMeli + base; regras de
  * gs/Meli, em config.meli).
  * - Pendente de atendimento: cartões da aba Retorno_Extensão_Meli com noPayloadTracking "Não encontrado" (título
- *   Pedido_Meli; Pedido e tracking da linha da base com Pedido_Parceiro = Pedido_Meli), do que vence antes para o que
- *   vence depois (diasParaVencer). Tick no canto do cartão (DadosPainel.acaoAtendimento(…, 'meli') → aba
+ *   Pedido_Meli; Pedido da aba (cruzamento com o Anymarket) ou da base; tracking da linha da base com Pedido_Parceiro =
+ *   Pedido_Meli ou, sem ela, Pedido = Pedido), do que vence antes para o que vence depois (diasParaVencer). Tick no canto do cartão (DadosPainel.acaoAtendimento(…, 'meli') → aba
  *   Atendimento_Meli); switches "Finalizados atendimento" (statusDevolucao em REGRA_PENDENTE_MELI.finalizadosAtendimento;
  *   lista vazia = nenhum) e "Finalizados do Pendente".
  * - Em transporte, Entregue e Finalizados: cartões da aba base com Parceiro_Nome = MERCADO_LIVRE (regra da Amazon).
- *   Cartão com linha na Retorno_Extensão_Meli (Pedido_Parceiro = Pedido_Meli) mostra os dados do Mercado Livre em todas
+ *   Cartão com linha na Retorno_Extensão_Meli (Pedido_Parceiro = Pedido_Meli ou Pedido = Pedido) mostra os dados do Mercado Livre em todas
  *   as colunas.
  * - Dados do Mercado Livre no cartão (dez/2026, só as colunas usadas): statusDevolucao (2 linhas), dias para vencer
  *   (diasParaVencer, chip: vencido/hoje vermelho, 1–2 dias laranja; dica com o prazo) e lista; na janela também o prazo.

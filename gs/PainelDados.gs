@@ -39,7 +39,7 @@ const PAINEL_DADOS = {
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
   COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao', 'observacaoStatus'],
   // Retorno_Extensão_Meli (dez/2026; vista MELI): Pedido = pedidoKabum do arquivo
-  COLUNAS_RETORNO_MELI: ['Pedido_Meli', 'noPayloadTracking', 'linkMeli', 'statusDevolucao', 'lista', 'prazo', 'diasParaVencer'],
+  COLUNAS_RETORNO_MELI: ['Pedido_Meli', 'Pedido', 'noPayloadTracking', 'linkMeli', 'statusDevolucao', 'lista', 'prazo', 'diasParaVencer'],
   // aba Base_Transportadora (coletas das transportadoras; gs/Transportadora): cartões dos kanbans dos marketplaces
   COLUNAS_TRANSPORTADORA: ['Pedido', 'Parceiro', 'parceiro_pedido', 'Transportadora', 'NF Coleta', 'Data Solicitada', 'Previsão de coleta', 'Data Coleta', 'Status'],
   PEDACO: 45000,              // caracteres por célula (limite do Sheets: 50 mil)

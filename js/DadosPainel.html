@@ -759,7 +759,7 @@
   /*
    * Vista MELI (Mercado Livre, dez/2026; regras de gs/Meli em config.meli). Mesmo formato de telaAmazon(); os dados do
    * Mercado Livre vão em c.ml = { status (statusDevolucao), lista, prazo, dias (diasParaVencer), situacao } (pendente e,
-   * com linha na aba, os cartões da base e das coletas). A aba não tem "Pedido": a ligação é pelo Pedido_Parceiro.
+   * com linha na aba, os cartões da base e das coletas). "Pedido" da aba = cruzamento manual com o Anymarket.
    * Pendente ordenado pelo diasParaVencer (o que vence antes primeiro; sem prazo no fim).
    */
   function telaMeli() {
@@ -872,7 +872,7 @@
               : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
               : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
               : '; regeneração automática: ' + st.formato.msg) + ')']
-          : (secao.existe ? ((d.faltando && d.faltando.retornoMeli) || []).map(function (c) { return 'Retorno_Extensão_Meli: ' + c; }) : []))
+          : (secao.existe ? ((d.faltando && d.faltando.retornoMeli) || []).map(function (c) { return faltandoRetorno('Retorno_Extensão_Meli', c); }) : []))
         .concat(faltandoColetas(d)),
       abaRetorno: faltaServidor || secao.existe,
       coletas: { total: coletas.lista.length, foraDoPendente: comColeta, abaExiste: !!(d.transportadora && d.transportadora.existe) },

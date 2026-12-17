@@ -7,8 +7,9 @@
  * Regras (as da Amazon com as colunas do Mercado Livre, pedido do usuário em dez/2026):
  *   - "Pendente de atendimento": linhas da Retorno_Extensão_Meli cujos campos de REGRA_PENDENTE_MELI.campos batem
  *     (noPayloadTracking = "Não encontrado": o pedido não está no Payload_Tracking). Equivalências com a Amazon:
- *     Pedido_Meli = Pedido_Amazon, linkMeli = linkAmazon, statusDevolucao igual. A aba não tem a coluna "Pedido"
- *     (KaBuM!): o cartão do Pendente pega o Pedido da linha da base com Pedido_Parceiro = Pedido_Meli. Valor de
+ *     Pedido_Meli = Pedido_Amazon, linkMeli = linkAmazon, statusDevolucao igual. O "Pedido" (KaBuM!) da aba vem do
+ *     cruzamento manual com o Anymarket (menu "Cruzar Retorno_Extensão_Meli com Anymarket (Pedido)"); sem ele, o da
+ *     linha da base com Pedido_Parceiro = Pedido_Meli. Valor de
  *     REGRA_PENDENTE_MELI.campoAtendimento em finalizadosAtendimento fica escondido da coluna (switch "Finalizados
  *     atendimento"; lista vazia = nada escondido).
  *   - Aba base com Parceiro_Nome = PARCEIRO_MELI (MERCADO_LIVRE): "Em transporte" (status não finalizador),

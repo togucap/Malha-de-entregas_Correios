@@ -65,6 +65,7 @@ function onOpen() {
     .addItem('Importar coletas das transportadoras (Resumo_Tranportadora)', 'menuImportarTransportadora')
     .addItem('Cruzar Retorno_Extensão_Shopee com Anymarket (Pedido)', 'menuCruzarPedidoShopee')
     .addItem('Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)', 'menuCruzarPedidoAmazon')
+    .addItem('Cruzar Retorno_Extensão_Meli com Anymarket (Pedido)', 'menuCruzarPedidoMeli')
     .addItem('Gerar Payload_Tracking (JSON)', 'menuGerarPayloadTracking')
     .addItem('Gerar JSON do recebimento (hoje)', 'menuGerarJsonRecebimento')
     .addItem('Atualizar triados da Lista MSPC (Pendências)', 'menuAtualizarTriados')
@@ -109,7 +110,7 @@ function menuCancelarContinuacao() {
     encerrarCiclo_();
     encerrarCiclo_(SEGMENTOS_TRACKING.in);
     limparEstadoCruzamentos_();
-    limparCruzamentoShopee_(); // cruzamentos do Pedido (Shopee e Amazon)
+    limparCruzamentoShopee_(); // cruzamentos do Pedido (Shopee, Amazon e Meli)
     cancelarCadeia_();
   } finally {
     lock.releaseLock();

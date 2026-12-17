@@ -1,16 +1,16 @@
 /**
  * Cruzamento manual do "Pedido" das abas de retorno das extensões com o relatório Consolidado_Anymarket_OUT do Drive
- * (o nome do arquivo ficou "CruzamentoShopee" porque começou só com a Shopee; dez/2026: também a Amazon):
+ * (o nome do arquivo ficou "CruzamentoShopee" porque começou só com a Shopee; dez/2026: também a Amazon e a Meli):
  *   - Shopee: aba Retorno_Extensão_Shopee, Pedido_Shopee × parceiro_pedido -> pedido_codigo na coluna "Pedido";
- *   - Amazon: aba Retorno_Extensão_Amazon, Pedido_Amazon × parceiro_pedido -> pedido_codigo na coluna "Pedido".
+ *   - Amazon: aba Retorno_Extensão_Amazon, Pedido_Amazon × parceiro_pedido -> pedido_codigo na coluna "Pedido";
+ *   - Mercado Livre: aba Retorno_Extensão_Meli, Pedido_Meli × parceiro_pedido -> pedido_codigo na coluna "Pedido".
  * A coluna "Pedido" é criada se não existir, como texto. Por enquanto só pelo menu Correios › "Cruzar
- * Retorno_Extensão_Shopee com Anymarket (Pedido)" / "Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)";
- * não faz parte da cadeia.
+ * Retorno_Extensão_<marketplace> com Anymarket (Pedido)"; não faz parte da cadeia.
  *
  * Usa o mesmo motor dos cruzamentos da base (executarEtapaCruzamento_): primeiro valor preenchido do
  * relatório para cada pedido; sem correspondência, a célula fica como estava. O CSV é lido em partes; se o
- * tempo acabar, a posição fica em CRUZ_SHOPEE_ESTADO / CRUZ_AMAZON_ESTADO e o gatilho de uso único
- * continuarCruzamentoShopee / continuarCruzamentoAmazon segue em ~1 min (com gatilho de segurança, como nos demais).
+ * tempo acabar, a posição fica em CRUZ_SHOPEE_ESTADO / CRUZ_AMAZON_ESTADO / CRUZ_MELI_ESTADO e o gatilho de uso único
+ * continuarCruzamentoShopee / continuarCruzamentoAmazon / continuarCruzamentoMeli segue em ~1 min (com gatilho de segurança, como nos demais).
  * A importação da aba de retorno e "Cancelar continuação automática" cancelam uma rodada em andamento.
  */
 
@@ -36,25 +36,41 @@ const CRUZAMENTO_AMAZON = {
   colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
 };
 
+const CRUZAMENTO_MELI = {
+  id: 'pedidoMeli', // CRUZ_BITS_pedidoMeli_*
+  rotulo: 'Pedido Mercado Livre',
+  pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe',
+  arquivo: 'Consolidado_Anymarket_OUT',
+  aba: '',
+  chaveBase: 'Pedido_Meli',
+  chaveRelatorio: 'parceiro_pedido',
+  colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
+};
+
 // marketplace -> cruzamento, estado e gatilho de continuação (a config da aba é escolhida em retornoDoCruzamento_)
 const CRUZ_PEDIDO = {
   shopee: { nome: 'Shopee', cruzamento: CRUZAMENTO_SHOPEE, estadoProp: 'CRUZ_SHOPEE_ESTADO', funcao: 'continuarCruzamentoShopee' },
-  amazon: { nome: 'Amazon', cruzamento: CRUZAMENTO_AMAZON, estadoProp: 'CRUZ_AMAZON_ESTADO', funcao: 'continuarCruzamentoAmazon' }
+  amazon: { nome: 'Amazon', cruzamento: CRUZAMENTO_AMAZON, estadoProp: 'CRUZ_AMAZON_ESTADO', funcao: 'continuarCruzamentoAmazon' },
+  meli: { nome: 'Mercado Livre', cruzamento: CRUZAMENTO_MELI, estadoProp: 'CRUZ_MELI_ESTADO', funcao: 'continuarCruzamentoMeli' }
 };
 
 function menuCruzarPedidoShopee() { menuCruzarPedido_('shopee'); }
 function menuCruzarPedidoAmazon() { menuCruzarPedido_('amazon'); }
+function menuCruzarPedidoMeli() { menuCruzarPedido_('meli'); }
 
 // Para o editor
 function cruzarPedidoShopee() { return iniciarCruzamentoPedido_('shopee'); }
 function cruzarPedidoAmazon() { return iniciarCruzamentoPedido_('amazon'); }
+function cruzarPedidoMeli() { return iniciarCruzamentoPedido_('meli'); }
 
 // Gatilhos de uso único (continuação ou segurança)
 function continuarCruzamentoShopee(e) { continuarCruzamentoPedido_('shopee', e); }
 function continuarCruzamentoAmazon(e) { continuarCruzamentoPedido_('amazon', e); }
+function continuarCruzamentoMeli(e) { continuarCruzamentoPedido_('meli', e); }
 
 // Aba de retorno do marketplace (config de RetornoExtensao.gs; lida aqui dentro, nunca no nível superior)
 function retornoDoCruzamento_(mk) {
+  if (mk === 'meli') return RETORNO_EXTENSAO_MELI;
   return mk === 'amazon' ? RETORNO_EXTENSAO_AMAZON : RETORNO_EXTENSAO;
 }
 
@@ -155,7 +171,7 @@ function limparCruzamentoPedido_(mk) {
   removerGatilhos_(m.funcao);
 }
 
-// "Cancelar continuação automática": os dois marketplaces
+// "Cancelar continuação automática": todos os marketplaces
 function limparCruzamentoShopee_() {
   Object.keys(CRUZ_PEDIDO).forEach(limparCruzamentoPedido_);
 }

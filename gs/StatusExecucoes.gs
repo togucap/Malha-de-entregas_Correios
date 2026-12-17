@@ -239,6 +239,7 @@ const ROTULOS_GATILHOS = {
   importarRetornoExtensaoMeli: 'Importação do Retorno_Extensão_Meli',
   continuarCruzamentoShopee: 'Continuação do cruzamento Pedido (Shopee) (uso único)',
   continuarCruzamentoAmazon: 'Continuação do cruzamento Pedido (Amazon) (uso único)',
+  continuarCruzamentoMeli: 'Continuação do cruzamento Pedido (Mercado Livre) (uso único)',
   manterPainelDados: 'Manutenção dos dados do painel (a cada 30 min)'
 };
 
