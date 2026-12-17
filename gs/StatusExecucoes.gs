@@ -236,6 +236,7 @@ const ROTULOS_GATILHOS = {
   gerarPayloadTracking: 'Geração do Payload_Tracking',
   importarRetornoExtensao: 'Importação do Retorno_Extensão_Shopee',
   importarRetornoExtensaoAmazon: 'Importação do Retorno_Extensão_Amazon',
+  importarRetornoExtensaoMeli: 'Importação do Retorno_Extensão_Meli',
   continuarCruzamentoShopee: 'Continuação do cruzamento Pedido (Shopee) (uso único)',
   continuarCruzamentoAmazon: 'Continuação do cruzamento Pedido (Amazon) (uso único)',
   manterPainelDados: 'Manutenção dos dados do painel (a cada 30 min)'

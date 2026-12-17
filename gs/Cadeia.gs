@@ -1,5 +1,5 @@
 /**
- * Cadeia de atualização (ordem de dez/2026): importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon e a
+ * Cadeia de atualização (ordem de dez/2026): importa os protocolos (e as abas Retorno_Extensão_Shopee/Amazon/Meli e a
  * Base_Correios, do Consolidado_Correios) e, em seguida, dispara sozinha
  *   1) relatórios antes do tracking (Anymarket OUT: Parceiro_Nome e Pedido_Parceiro; Ordem de serviço × Base_Correios:
  *      Nome do produto e Número do Pedido) -> 2) tracking ->
@@ -67,9 +67,12 @@ function executarCadeiaCompleta(e) {
     gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg });
     return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia parou (relatórios e tracking não foram iniciados).';
   }
-  // abas Retorno_Extensão_Shopee e Retorno_Extensão_Amazon (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
+  // abas Retorno_Extensão_Shopee, _Amazon e _Meli (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
   const ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
   const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
+  // Mercado Livre (dez/2026): script RetornoExtensao antigo (sem RETORNO_EXTENSAO_MELI) = alerta, a cadeia segue
+  const retMeli = typeof RETORNO_EXTENSAO_MELI !== 'undefined' ? importarRetornoExtensao_(RETORNO_EXTENSAO_MELI)
+    : { ok: false, msg: 'Retorno_Extensão_Meli não atualizada: script RetornoExtensao antigo no projeto.' };
   // aba Base_Correios (Consolidado_Correios): antes dos relatórios, que a cruzam com a Ordem de serviço; erro vira alerta
   const correios = typeof importarBaseCorreios_ === 'function' ? importarBaseCorreios_('cadeia')
     : { ok: false, msg: 'Base_Correios não atualizada: script BaseCorreios ausente no projeto.' };
@@ -77,9 +80,9 @@ function executarCadeiaCompleta(e) {
   const transp = typeof importarTransportadora_ === 'function' ? importarTransportadora_({ forcar: false, origem: 'cadeia' })
     : { ok: true, msg: '' };
   gravarStatus_('cadeia', { mensagem: 'Importação: ' + correios.msg });
-  const alertas = [ret, retAmazon, correios, transp].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
+  const alertas = [ret, retAmazon, retMeli, correios, transp].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
-  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + correios.msg + (transp.msg ? ' ' + transp.msg : '') +
+  return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + retMeli.msg + ' ' + correios.msg + (transp.msg ? ' ' + transp.msg : '') +
     ' Em seguida, sozinho: Anymarket e Ordem de serviço × Base_Correios → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking → limpeza das colunas vazias (acompanhe no painel, vista Cruzamentos).';
 }
 

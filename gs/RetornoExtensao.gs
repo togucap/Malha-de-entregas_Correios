@@ -20,6 +20,10 @@
  * "Retorno_Extensão_Amazon" (com ou sem acento/".json") → aba "Retorno_Extensão_Amazon" com Pedido_Amazon,
  * noPayloadTracking, linkAmazon, statusDevolucao e observacaoStatus (+ "Pedido", do cruzamento manual com o Anymarket).
  * Menu "Importar Retorno_Extensão (Amazon)" e cadeia.
+ *
+ * Mercado Livre (dez/2026, vista MELI): RETORNO_EXTENSAO_MELI — arquivo "Retorno_Extensão_Meli" → aba
+ * "Retorno_Extensão_Meli" (Pedido_Meli, Pedido = pedidoKabum do arquivo, noPayloadTracking, linkMeli, statusDevolucao,
+ * andamento, lista, prazo/vencimento, alerta, motivo, produto…). Menu "Importar Retorno_Extensão (Meli)" e cadeia.
  */
 
 const RETORNO_EXTENSAO = {
@@ -59,6 +63,54 @@ const RETORNO_EXTENSAO_AMAZON = {
     { campo: 'observacaoStatus', titulo: 'observacaoStatus' }     // dez/2026: entra no fim da aba que já existia
   ]
 };
+
+// Mercado Livre (dez/2026, vista MELI): JSON da extensão de devoluções do Mercado Livre (origem "meli-devolucoes").
+// O "Pedido" (KaBuM!) vem no próprio arquivo (pedidoKabum): sem cruzamento com o Anymarket. Não são gravados
+// primeiroEnvio, ultimoEnvio, enviadoPor (e-mail de quem enviou), origem nem o campo "pedido" (= Pedido_Meli).
+// Datas como texto ("23/12/2026"), para o Sheets não trocar dia e mês.
+const RETORNO_EXTENSAO_MELI = {
+  nome: 'Retorno_Extensão_Meli',
+  pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', // suposta igual à da Shopee/Amazon: trocar se o arquivo estiver em outra
+  arquivo: ['Retorno_Extensão_Meli', 'Retorno_Extensao_Meli'],
+  aba: 'Retorno_Extensão_Meli',
+  colunas: [
+    { campo: 'Pedido_Meli', titulo: 'Pedido_Meli' },             // sem o campo no registro, usa a chave do objeto "pedidos"
+    { campo: 'pedidoKabum', titulo: 'Pedido', texto: true },     // pedido KaBuM! (como a coluna Pedido das outras abas)
+    { campo: 'noPayloadTracking', titulo: 'noPayloadTracking' }, // "Encontrado" / "Não encontrado" no Payload_Tracking
+    { campo: 'linkMeli', titulo: 'linkMeli' },                   // mediação/reclamação no Mercado Livre
+    { campo: 'statusDevolucao', titulo: 'statusDevolucao' },
+    { campo: 'andamento', titulo: 'andamento' },
+    { campo: 'lista', titulo: 'lista' },
+    { campo: 'quemResponde', titulo: 'quemResponde' },
+    { campo: 'prazo', titulo: 'prazo', texto: true },
+    { campo: 'diasParaVencer', titulo: 'diasParaVencer', texto: true },
+    { campo: 'vencimento', titulo: 'vencimento' },
+    { campo: 'alerta', titulo: 'alerta' },
+    { campo: 'motivo', titulo: 'motivo' },
+    { campo: 'produto', titulo: 'produto' },
+    { campo: 'idReclamacao', titulo: 'idReclamacao' },
+    { campo: 'chegouNoCD', titulo: 'chegouNoCD' },
+    { campo: 'codigoPostagem', titulo: 'codigoPostagem', texto: true },
+    { campo: 'statusRastreio', titulo: 'statusRastreio' },
+    { campo: 'dataRastreio', titulo: 'dataRastreio', texto: true },
+    { campo: 'previsaoEntrega', titulo: 'previsaoEntrega', texto: true },
+    { campo: 'time', titulo: 'time' },
+    { campo: 'resultado', titulo: 'resultado' },
+    { campo: 'resultadoRobo', titulo: 'resultadoRobo' },
+    { campo: 'porque', titulo: 'porque' }
+  ]
+};
+
+function menuImportarRetornoExtensaoMeli() {
+  const ss = SpreadsheetApp.getActive();
+  const r = importarRetornoExtensao_(RETORNO_EXTENSAO_MELI);
+  ss.toast(r.msg, r.ok ? 'Correios' : 'Correios – erro', 30);
+}
+
+// Para acionador ou editor
+function importarRetornoExtensaoMeli() {
+  return importarRetornoExtensao_(RETORNO_EXTENSAO_MELI).msg;
+}
 
 function menuImportarRetornoExtensaoAmazon() {
   const ss = SpreadsheetApp.getActive();

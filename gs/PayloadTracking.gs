@@ -28,7 +28,7 @@
  *   1. junto do pedido da base com o mesmo Pedido_Parceiro (= parceiro_pedido da coleta) ou, sem ele, com o mesmo
  *      Pedido (Kabum) — o status continua o do tracking (fonte "tracking");
  *   2. sem linha na base: pedido próprio (fonte "transportadora") pela chave parceiro_pedido ou, vazia, pelo pedido do
- *      marketplace da aba de retorno com o mesmo Pedido (Retorno_Extensão_Shopee/Amazon, coluna Pedido do cruzamento
+ *      marketplace da aba de retorno com o mesmo Pedido (Retorno_Extensão_Shopee/Amazon/Meli, coluna Pedido do cruzamento
  *      com o Anymarket): status = Status da coleta, dataOcorrencia = Data Coleta (sem ela, Data Solicitada),
  *      parceiro = Parceiro da coleta em maiúsculas ("Amazon" → "AMAZON"; sem ele, o da aba de retorno),
  *      PedidoKabum = Pedido, assistencia "Não", demais "";
@@ -241,6 +241,7 @@ function pedidosRetornoPayload_() {
   const fontes = [];
   if (typeof RETORNO_EXTENSAO !== 'undefined') fontes.push({ cfg: RETORNO_EXTENSAO, parceiro: 'SHOPEE' });
   if (typeof RETORNO_EXTENSAO_AMAZON !== 'undefined') fontes.push({ cfg: RETORNO_EXTENSAO_AMAZON, parceiro: 'AMAZON' });
+  if (typeof RETORNO_EXTENSAO_MELI !== 'undefined') fontes.push({ cfg: RETORNO_EXTENSAO_MELI, parceiro: 'MERCADO_LIVRE' });
   fontes.forEach(function (f) {
     try {
       const aba = obterAbaRetornoExtensao_(true, f.cfg);

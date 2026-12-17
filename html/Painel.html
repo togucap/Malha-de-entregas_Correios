@@ -17,6 +17,7 @@
   <?!= include('EstiloAgencia'); ?>
   <?!= include('EstiloShopee'); ?>
   <?!= include('EstiloAmazon'); ?>
+  <?!= include('EstiloMeli'); ?>
   <?!= include('EstiloDevolucoes'); ?>
   <?!= include('EstiloRecebimento'); ?>
   <?!= include('EstiloPendencias'); ?>
@@ -48,6 +49,10 @@
       <button class="nav-item" data-vista="amazon" data-titulo="Amazon" data-subtitulo="Pedidos Amazon: retornos (aba Retorno_Extensão_Amazon) e envios (Base_Dados)">
         <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
         <span class="nav-texto">Amazon</span>
+      </button>
+      <button class="nav-item" data-vista="meli" data-titulo="MELI" data-subtitulo="Pedidos Mercado Livre: devoluções (aba Retorno_Extensão_Meli) e envios (Base_Dados)">
+        <svg class="icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12.5 10.5 10a2 2 0 0 1 2.8 0l3.2 3.2"/><path d="m3 11 4.5-4.5a2 2 0 0 1 2.5-.3L12 7.5l2-1.3a2 2 0 0 1 2.5.3L21 11"/><path d="m7 15 2 2M10 14l3 3M13 13l3 3"/><path d="M3 11l4 4M21 11l-4.5 4.5a2 2 0 0 1-2.8 0"/></svg>
+        <span class="nav-texto">MELI</span>
       </button>
     </nav>
 
@@ -106,6 +111,8 @@
 
     <?!= include('VistaAmazon'); ?>
 
+    <?!= include('VistaMeli'); ?>
+
     <?!= include('VistaPendencias'); ?>
 
     <?!= include('VistaDevolucoes'); ?>
@@ -129,6 +136,7 @@
   <?!= include('TelaCruzamentos'); ?>
   <?!= include('TelaShopee'); ?>
   <?!= include('TelaAmazon'); ?>
+  <?!= include('TelaMeli'); ?>
   <?!= include('TelaDevolucoes'); ?>
   <?!= include('TelaRecebimento'); ?>
   <?!= include('TelaPendencias'); ?>

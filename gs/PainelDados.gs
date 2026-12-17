@@ -5,13 +5,13 @@
  *                                     A2… = o JSON das telas, comprimido (gzip) em base64, em pedaços
  *                                     ("P" + até 45 mil caracteres; o "P" evita que o Sheets leia "=…" como fórmula).
  *   Registro_Alteracoes (aba oculta)  uma linha por alteração depois do JSON: nº, quando, conjunto (base|retorno|manual|atendimento|
- *                                     retornoAmazon|atendimentoAmazon), ação (gravar|remover), chave (Protocolo / Pedido_Shopee /
- *                                     Pedido_Amazon), dados (registro
+ *                                     retornoAmazon|atendimentoAmazon|retornoMeli|atendimentoMeli|conferido), ação (gravar|remover),
+ *                                     chave (Protocolo / Pedido_Shopee / Pedido_Amazon / Pedido_Meli), dados (registro
  *                                     completo da linha, em JSON), origem (tracking|edicao).
  *
  * Quem grava:
  * - lote do tracking e edição manual (onEdit) -> Registro_Alteracoes (chega aos painéis em até 30 s);
- * - importação de protocolos, Retorno_Extensão_Shopee/Amazon, cruzamentos e fim de cada execução do tracking ->
+ * - importação de protocolos, Retorno_Extensão_Shopee/Amazon/Meli, cruzamentos e fim de cada execução do tracking ->
  *   regerarPainelDados_ (lê a base uma vez, grava o JSON novo e limpa o registro já incluído);
  * - acionador manterPainelDados (a cada 30 min): regera se houver alterações pendentes.
  * Quem lê: painelDadosSincronizar (navegador, a cada 30 s; js/DadosPainel). A versão do JSON e o último nº do
@@ -20,7 +20,8 @@
  * Conteúdo do JSON: linhas da aba base com Parceiro_Nome (as colunas da tela Acompanhamento - OUT, já em texto;
  * Assistencia_Tecnica como Sim/Não), menos os finalizados com Data Ocorrencia de mais de 25 dias (contados em
  * totais), exceto Shopee ainda sem "Sim" na Entrada_Lista (pendência do operacional); e as abas Retorno_Extensão_Shopee
- * (antes Retorno_Extensão) e Retorno_Extensão_Amazon (seção "retornoAmazon", dez/2026: mesmo JSON, mesma sincronização).
+ * (antes Retorno_Extensão), Retorno_Extensão_Amazon (seção "retornoAmazon", dez/2026: mesmo JSON, mesma sincronização) e
+ * Retorno_Extensão_Meli (seção "retornoMeli", vista MELI, dez/2026).
  * As regras de tela (status finais, colunas do quadro Shopee...) vão em config; a tela aplica.
  * Travas: quem regera ou grava a base segura a trava do script (minutos); gravar no registro e nas abas
  * das ações manuais usa a trava curta do documento (comTravaRegistro_), para o painel funcionar durante
@@ -37,6 +38,10 @@ const PAINEL_DADOS = {
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
   COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao', 'observacaoStatus'],
+  // Retorno_Extensão_Meli (dez/2026; vista MELI): Pedido = pedidoKabum do arquivo
+  COLUNAS_RETORNO_MELI: ['Pedido_Meli', 'Pedido', 'noPayloadTracking', 'linkMeli', 'statusDevolucao', 'andamento', 'lista',
+    'quemResponde', 'prazo', 'diasParaVencer', 'vencimento', 'alerta', 'motivo', 'produto', 'idReclamacao', 'chegouNoCD',
+    'codigoPostagem', 'statusRastreio', 'dataRastreio', 'previsaoEntrega', 'time', 'resultado', 'resultadoRobo', 'porque'],
   // aba Base_Transportadora (coletas das transportadoras; gs/Transportadora): cartões dos kanbans dos marketplaces
   COLUNAS_TRANSPORTADORA: ['Pedido', 'Parceiro', 'parceiro_pedido', 'Transportadora', 'NF Coleta', 'Data Solicitada', 'Previsão de coleta', 'Data Coleta', 'Status'],
   PEDACO: 45000,              // caracteres por célula (limite do Sheets: 50 mil)
@@ -53,9 +58,9 @@ const PAINEL_DADOS = {
   FORMATO: 1,
   // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
   // 5 = config.entrega: expirado/cancelado direto para Finalizados; 6 = conferido, marca da coluna Em transporte; 7 = config.amazon.finalizaEntregue, entregue da Amazon só finaliza com assistência;
-  // 8 = seção transportadora, coletas das transportadoras nos kanbans). O navegador (js/DadosPainel, CODIGO_DADOS) pede
+  // 8 = seção transportadora, coletas das transportadoras nos kanbans; 9 = vista MELI, seções retornoMeli/atendimentoMeli). O navegador (js/DadosPainel, CODIGO_DADOS) pede
   // painelDadosAtualizarFormato quando recebe dados de um código menor (gerados por um PainelDados antigo)
-  CODIGO: 8
+  CODIGO: 9
 };
 
 /* ---------- Chamadas do painel (google.script.run) ---------- */
@@ -118,14 +123,17 @@ function painelDadosAtualizarFormato() {
 function diagnosticarPainel() {
   const linhas = [];
   [['script Amazon (KANBAN_AMAZON)', typeof KANBAN_AMAZON], ['script RetornoExtensao (RETORNO_EXTENSAO_AMAZON)', typeof RETORNO_EXTENSAO_AMAZON],
-    ['script EstadoManual (ATENDIMENTO_AMAZON)', typeof ATENDIMENTO_AMAZON]].forEach(function (p) {
+    ['script EstadoManual (ATENDIMENTO_AMAZON)', typeof ATENDIMENTO_AMAZON], ['script Meli (KANBAN_MELI)', typeof KANBAN_MELI],
+    ['script RetornoExtensao (RETORNO_EXTENSAO_MELI)', typeof RETORNO_EXTENSAO_MELI], ['script EstadoManual (ATENDIMENTO_MELI)', typeof ATENDIMENTO_MELI]].forEach(function (p) {
     linhas.push(p[0] + ': ' + (p[1] === 'undefined' ? 'FALTANDO ou versão antiga' : 'ok'));
   });
   const abaAmazon = typeof RETORNO_EXTENSAO_AMAZON === 'undefined' ? null : obterAbaRetornoExtensao_(true, RETORNO_EXTENSAO_AMAZON);
   linhas.push('aba Retorno_Extensão_Amazon: ' + (abaAmazon ? Math.max(0, abaAmazon.getLastRow() - 1) + ' linha(s)' : 'não existe (rode "Importar Retorno_Extensão (Amazon)")'));
+  const abaMeli = typeof RETORNO_EXTENSAO_MELI === 'undefined' ? null : obterAbaRetornoExtensao_(true, RETORNO_EXTENSAO_MELI);
+  linhas.push('aba Retorno_Extensão_Meli: ' + (abaMeli ? Math.max(0, abaMeli.getLastRow() - 1) + ' linha(s)' : 'não existe (rode "Importar Retorno_Extensão (Meli)")'));
   try {
     const meta = JSON.parse(String(obterAbaPainel_(PAINEL_DADOS.ABA_JSON, null).getRange(1, 1).getValue() || '{}'));
-    linhas.push('Painel_JSON atual: gerado em ' + meta.geradoEm + ', código ' + (meta.codigo || 'antigo') + (meta.erroAmazon ? ', erro Amazon: ' + meta.erroAmazon : ''));
+    linhas.push('Painel_JSON atual: gerado em ' + meta.geradoEm + ', código ' + (meta.codigo || 'antigo') + (meta.erroAmazon ? ', erro Amazon: ' + meta.erroAmazon : '') + (meta.erroMeli ? ', erro MELI: ' + meta.erroMeli : ''));
   } catch (e) {
     linhas.push('Painel_JSON atual: ilegível (' + mensagemErro_(e) + ')');
   }
@@ -283,6 +291,7 @@ function regerarPainelDados_(motivo) {
     versao: String(Date.now()), geradoEm: dados.geradoEm, ultimoNum: seq, pedacos: pedacos.length, tamanho: b64.length,
     bytesJson: texto.length, linhasBase: dados.base.linhas.length, linhasRetorno: dados.retorno.linhas.length,
     codigo: PAINEL_DADOS.CODIGO, linhasRetornoAmazon: dados.retornoAmazon ? dados.retornoAmazon.linhas.length : 0, erroAmazon: dados.erroAmazon || '',
+    linhasRetornoMeli: dados.retornoMeli ? dados.retornoMeli.linhas.length : 0, erroMeli: dados.erroMeli || '',
     linhasTransportadora: dados.transportadora.linhas.length, motivo: motivo || ''
   };
 
@@ -307,6 +316,7 @@ function regerarPainelDados_(motivo) {
   return 'Painel_JSON regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) da base + ' + meta.linhasRetorno +
     ' da Retorno_Extensão_Shopee + ' + meta.linhasRetornoAmazon +
     ' da Retorno_Extensão_Amazon' + (dados.erroAmazon ? ' (vista Amazon sem dados: ' + dados.erroAmazon + ')' : '') +
+    ' + ' + meta.linhasRetornoMeli + ' da Retorno_Extensão_Meli' + (dados.erroMeli ? ' (vista MELI sem dados: ' + dados.erroMeli + ')' : '') +
     ' + ' + meta.linhasTransportadora + ' da Base_Transportadora' + (dados.erroTransportadora ? ' (' + dados.erroTransportadora + ')' : '') +
     ', ' + Math.round(b64.length / 1024) + ' KB em ' + pedacos.length + ' célula(s), ' +
     dados.totais.finalizadosFora + ' finalizado(s) antigo(s) só no total, em ' + ((Date.now() - inicio) / 1000).toFixed(1) + ' s.';
@@ -342,6 +352,7 @@ function montarJsonPainel_() {
   const retorno = secaoRetornoPainel_(RETORNO_EXTENSAO, PAINEL_DADOS.COLUNAS_RETORNO, fuso);
   // Amazon: problema aqui (ex.: script Amazon/EstadoManual/RetornoExtensao faltando ou antigo) não derruba o painel inteiro
   const amazon = secaoAmazonPainel_(fuso);
+  const meli = secaoMeliPainel_(fuso); // vista MELI (dez/2026): mesma proteção
   const transportadora = secaoTransportadoraPainel_(fuso);
 
   return {
@@ -357,17 +368,21 @@ function montarJsonPainel_() {
       kanban: KANBAN_SHOPEE,
       pendente: REGRA_PENDENTE_SHOPEE,
       parceiroShopee: PARCEIRO_SHOPEE,
-      amazon: amazon.config // vista Amazon (gs/Amazon); null se a seção falhou
+      amazon: amazon.config, // vista Amazon (gs/Amazon); null se a seção falhou
+      meli: meli.config      // vista MELI (gs/Meli); null se a seção falhou
     },
     base: { colunas: COLUNAS_ACOMPANHAMENTO_OUT, chave: 'Protocolo', linhas: linhas },
     retorno: retorno.secao,
     retornoAmazon: amazon.retorno,
     erroAmazon: amazon.erro,    // '' ou o motivo de a vista Amazon estar sem dados (a tela mostra)
+    retornoMeli: meli.retorno,
+    erroMeli: meli.erro,
     transportadora: transportadora.secao, // aba Base_Transportadora inteira (coletas; chave Pedido)
     erroTransportadora: transportadora.erro,
     manual: manual,             // { PROTOCOLO: { situacao, por, em } } (gs/EstadoManual)
     atendimento: atendimento,   // { PEDIDO_SHOPEE: { situacao, comentario, por, em } } (tick do Pendente; gs/EstadoManual)
     atendimentoAmazon: amazon.atendimento, // { PEDIDO_AMAZON: { situacao, comentario, por, em } } (tick do Pendente da Amazon)
+    atendimentoMeli: meli.atendimento,     // { PEDIDO_MELI: { … } } (tick do Pendente do Mercado Livre)
     conferido: conferido,       // { PROTOCOLO: { situacao, por, em } } (marca "Conferido" da coluna Em transporte)
     duplicidades: duplicidades, // { PROTOCOLO: outro protocolo do mesmo Pedido já resolvido }
     totais: { finalizadosFora: fora, finalizadosForaPorParceiro: foraPorParceiro },
@@ -375,6 +390,7 @@ function montarJsonPainel_() {
       base: COLUNAS_ACOMPANHAMENTO_OUT.filter(function (_, k) { return ctx.pos[k] < 0; }),
       retorno: retorno.faltando,
       retornoAmazon: amazon.faltando,
+      retornoMeli: meli.faltando,
       transportadora: transportadora.faltando
     }
   };
@@ -607,20 +623,43 @@ function secaoRetornoPainel_(cfg, colunas, fuso) {
 
 // Seção da vista Amazon: { config, retorno, atendimento, faltando, erro }. Em erro, devolve tudo vazio e o motivo
 function secaoAmazonPainel_(fuso) {
+  return secaoMarketplacePainel_('Amazon', function () {
+    const faltam = [['Amazon', typeof KANBAN_AMAZON], ['RetornoExtensao', typeof RETORNO_EXTENSAO_AMAZON], ['EstadoManual', typeof ATENDIMENTO_AMAZON]];
+    return { faltam: faltam, montar: function () {
+      return { atendimento: ATENDIMENTO_AMAZON, retorno: RETORNO_EXTENSAO_AMAZON, colunas: PAINEL_DADOS.COLUNAS_RETORNO_AMAZON,
+        config: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON,
+          finalizaEntregue: typeof ENTREGUE_FINALIZA_AMAZON === 'undefined' ? 'lista' : ENTREGUE_FINALIZA_AMAZON } };
+    } };
+  }, fuso);
+}
+
+// Seção da vista MELI (Mercado Livre, dez/2026): mesmo formato da Amazon
+function secaoMeliPainel_(fuso) {
+  return secaoMarketplacePainel_('MELI', function () {
+    const faltam = [['Meli', typeof KANBAN_MELI], ['RetornoExtensao', typeof RETORNO_EXTENSAO_MELI], ['EstadoManual', typeof ATENDIMENTO_MELI]];
+    return { faltam: faltam, montar: function () {
+      return { atendimento: ATENDIMENTO_MELI, retorno: RETORNO_EXTENSAO_MELI, colunas: PAINEL_DADOS.COLUNAS_RETORNO_MELI,
+        config: { kanban: KANBAN_MELI, pendente: REGRA_PENDENTE_MELI, parceiro: PARCEIRO_MELI, finalizaEntregue: ENTREGUE_FINALIZA_MELI } };
+    } };
+  }, fuso);
+}
+
+// definicao() -> { faltam: [[script, typeof]], montar() -> { atendimento, retorno, colunas, config } }; as constantes de
+// outros arquivos só são lidas aqui dentro (nunca no nível superior). Erro (script ausente/antigo…) não derruba o painel.
+function secaoMarketplacePainel_(nome, definicao, fuso) {
   try {
-    const faltam = [['Amazon', typeof KANBAN_AMAZON], ['RetornoExtensao', typeof RETORNO_EXTENSAO_AMAZON], ['EstadoManual', typeof ATENDIMENTO_AMAZON]]
-      .filter(function (p) { return p[1] === 'undefined'; }).map(function (p) { return p[0]; });
+    const def = definicao();
+    const faltam = def.faltam.filter(function (p) { return p[1] === 'undefined'; }).map(function (p) { return p[0]; });
     if (faltam.length) throw new Error('script(s) ' + faltam.join(', ') + ' ausente(s) ou de versão antiga no projeto');
+    const m = def.montar();
     const atendimento = {};
-    const mapa = lerAtendimentoMarketplace_(ATENDIMENTO_AMAZON).mapa;
+    const mapa = lerAtendimentoMarketplace_(m.atendimento).mapa;
     Object.keys(mapa).forEach(function (k) { atendimento[k] = publicoAtendimento_(mapa[k]); });
-    const ret = secaoRetornoPainel_(RETORNO_EXTENSAO_AMAZON, PAINEL_DADOS.COLUNAS_RETORNO_AMAZON, fuso);
-    return { config: { kanban: KANBAN_AMAZON, pendente: REGRA_PENDENTE_AMAZON, parceiro: PARCEIRO_AMAZON,
-        finalizaEntregue: typeof ENTREGUE_FINALIZA_AMAZON === 'undefined' ? 'lista' : ENTREGUE_FINALIZA_AMAZON },
-      retorno: ret.secao, atendimento: atendimento, faltando: ret.faltando, erro: '' };
+    const ret = secaoRetornoPainel_(m.retorno, m.colunas, fuso);
+    return { config: m.config, retorno: ret.secao, atendimento: atendimento, faltando: ret.faltando, erro: '' };
   } catch (e) {
     const erro = mensagemErro_(e);
-    console.warn('Painel_JSON: vista Amazon sem dados: ' + erro);
+    console.warn('Painel_JSON: vista ' + nome + ' sem dados: ' + erro);
     return { config: null, retorno: null, atendimento: {}, faltando: [], erro: erro };
   }
 }
@@ -657,6 +696,7 @@ function secaoTransportadoraPainel_(fuso) {
 function retornoDaAbaPainel_(nomeNormalizado) {
   if (ehAbaRetorno_(RETORNO_EXTENSAO, nomeNormalizado)) return { conjunto: 'retorno', colunas: PAINEL_DADOS.COLUNAS_RETORNO };
   if (typeof RETORNO_EXTENSAO_AMAZON !== 'undefined' && ehAbaRetorno_(RETORNO_EXTENSAO_AMAZON, nomeNormalizado)) return { conjunto: 'retornoAmazon', colunas: PAINEL_DADOS.COLUNAS_RETORNO_AMAZON };
+  if (typeof RETORNO_EXTENSAO_MELI !== 'undefined' && ehAbaRetorno_(RETORNO_EXTENSAO_MELI, nomeNormalizado)) return { conjunto: 'retornoMeli', colunas: PAINEL_DADOS.COLUNAS_RETORNO_MELI };
   return null;
 }
 

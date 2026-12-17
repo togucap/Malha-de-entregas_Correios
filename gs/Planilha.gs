@@ -61,6 +61,7 @@ function onOpen() {
     .addItem('Cruzar com relatórios do Drive', 'menuCruzarRelatorios')
     .addItem('Importar Retorno_Extensão (Shopee)', 'menuImportarRetornoExtensao')
     .addItem('Importar Retorno_Extensão (Amazon)', 'menuImportarRetornoExtensaoAmazon')
+    .addItem('Importar Retorno_Extensão (Meli)', 'menuImportarRetornoExtensaoMeli')
     .addItem('Importar coletas das transportadoras (Resumo_Tranportadora)', 'menuImportarTransportadora')
     .addItem('Cruzar Retorno_Extensão_Shopee com Anymarket (Pedido)', 'menuCruzarPedidoShopee')
     .addItem('Cruzar Retorno_Extensão_Amazon com Anymarket (Pedido)', 'menuCruzarPedidoAmazon')

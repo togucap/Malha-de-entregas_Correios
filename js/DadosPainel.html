@@ -13,6 +13,8 @@
  *   "atendimento"); o cartão vai para Finalizados (doPendente). acaoAtendimento(pedidoShopee, acao, comentario).
  * - Amazon (dez/2026): seção retornoAmazon (aba Retorno_Extensão_Amazon, chave Pedido_Amazon) e atendimentoAmazon
  *   (conjuntos "retornoAmazon" / "atendimentoAmazon"); telaAmazon() no mesmo formato de telaShopee().
+ * - MELI / Mercado Livre (dez/2026): seção retornoMeli (aba Retorno_Extensão_Meli, chave Pedido_Meli) e atendimentoMeli
+ *   (conjuntos "retornoMeli" / "atendimentoMeli"); telaMeli() no mesmo formato de telaAmazon() (+ c.ml).
  * - Coletas das transportadoras (dez/2026): seção transportadora (aba Base_Transportadora, gs/Transportadora; sem
  *   registro: muda só com o JSON novo). Cada coleta do marketplace vira cartão "Em transporte" (Status de entrega:
  *   "Entregue"), ou vai junto do cartão da base do mesmo pedido (c.coleta); tira do Pendente o pedido da aba de retorno.
@@ -23,10 +25,10 @@
  */
 (function () {
   var INTERVALO = 30000;
-  var CODIGO_DADOS = 8; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
+  var CODIGO_DADOS = 9; // = PAINEL_DADOS.CODIGO (gs/PainelDados): dados com código menor pedem regeneração uma vez
   var LOCAL = 'malha-painel-dados';
   var st = { versao: '', ultimoNum: 0, dados: null, base: null, retorno: null, manual: null, atendimento: null,
-    retornoAmazon: null, atendimentoAmazon: null, conferido: null, b64: '', alteracoes: [], repetir: false,
+    retornoAmazon: null, atendimentoAmazon: null, retornoMeli: null, atendimentoMeli: null, conferido: null, b64: '', alteracoes: [], repetir: false,
     conferidoEm: null, carregando: false, erro: '', pronto: false };
   var ouvintes = [];
 
@@ -53,7 +55,7 @@
     var d = new Date(), p = function (n) { return ('0' + n).slice(-2); };
     return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
-  // itens: [{ mapa: 'manual'|'atendimento'|'atendimentoAmazon'|'conferido', chave, valor (null = remover) }]
+  // itens: [{ mapa: 'manual'|'atendimento'|'atendimentoAmazon'|'atendimentoMeli'|'conferido', chave, valor (null = remover) }]
   function aplicarOtimista(itens) {
     var antes = itens.filter(function (o) { return st[o.mapa]; }).map(function (o) {
       var m = st[o.mapa];
@@ -73,6 +75,12 @@
       }
     };
   }
+  // tick do Pendente por marketplace: mapa local (conjunto do registro) e função do servidor (gs/EstadoManual)
+  var ATENDIMENTO = {
+    shopee: { mapa: 'atendimento', funcao: 'painelAtendimentoShopee' },
+    amazon: { mapa: 'atendimentoAmazon', funcao: 'painelAtendimentoAmazon' },
+    meli: { mapa: 'atendimentoMeli', funcao: 'painelAtendimentoMeli' }
+  };
   function marcaLocal(situacao, comentario) {
     var v = { situacao: situacao, por: 'você (salvando…)', em: agoraTexto(), salvando: true };
     if (comentario != null) v.comentario = String(comentario).replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -92,7 +100,8 @@
   function aplicar(alteracoes) {
     (alteracoes || []).forEach(function (a) {
       var mapas = { base: st.base, retorno: st.retorno, manual: st.manual, atendimento: st.atendimento,
-        retornoAmazon: st.retornoAmazon, atendimentoAmazon: st.atendimentoAmazon, conferido: st.conferido };
+        retornoAmazon: st.retornoAmazon, atendimentoAmazon: st.atendimentoAmazon, retornoMeli: st.retornoMeli, atendimentoMeli: st.atendimentoMeli,
+        conferido: st.conferido };
       var num = a[0], mapa = mapas[a[1]];
       if (num <= st.ultimoNum || !mapa) return;
       if (a[2] === 'remover') mapa.delete(a[3]);
@@ -112,6 +121,9 @@
     // Amazon: JSON gerado por um PainelDados antigo não tem as seções (a tela avisa)
     st.retornoAmazon = indexar(st.dados.retornoAmazon);
     st.atendimentoAmazon = new Map(Object.keys(st.dados.atendimentoAmazon || {}).map(function (k) { return [k, st.dados.atendimentoAmazon[k]]; }));
+    // MELI (dez/2026): idem
+    st.retornoMeli = indexar(st.dados.retornoMeli);
+    st.atendimentoMeli = new Map(Object.keys(st.dados.atendimentoMeli || {}).map(function (k) { return [k, st.dados.atendimentoMeli[k]]; }));
     st.conferido = new Map(Object.keys(st.dados.conferido || {}).map(function (k) { return [k, st.dados.conferido[k]]; }));
     st.versao = versao;
     st.ultimoNum = ultimoNum;
@@ -467,9 +479,10 @@
         var c = l.slice(); c.splice(pos, 0, col.porLinha[k] ? col.porLinha[k].transportadora : ''); return c;
       });
       coletas = col.porLinha.map(function (c) { return c ? resumoColeta(c) : null; });
-      var amazon = d.config.amazon || {};
+      var amazon = d.config.amazon || {}, meli = d.config.meli || {};
       var retornos = [pedidosRetornoTela(st.retorno, d.retorno, 'Pedido_Shopee', d.config.parceiroShopee),
-        pedidosRetornoTela(st.retornoAmazon, d.retornoAmazon, 'Pedido_Amazon', amazon.parceiro)];
+        pedidosRetornoTela(st.retornoAmazon, d.retornoAmazon, 'Pedido_Amazon', amazon.parceiro),
+        pedidosRetornoTela(st.retornoMeli, d.retornoMeli, 'Pedido_Meli', meli.parceiro)];
       col.soColeta.forEach(function (c) {
         var valores = { 'Pedido': c.pedido, 'Pedido_Parceiro': c.pedidoParceiro, 'Parceiro_Nome': parceiroColetaTela(c, retornos),
           'Status tracking': c.status, 'Data Ocorrencia': c.dataColeta || c.dataSolicitada };
@@ -743,6 +756,136 @@
     };
   }
 
+  /*
+   * Vista MELI (Mercado Livre, dez/2026; regras de gs/Meli em config.meli). Mesmo formato de telaAmazon(); os dados do
+   * Mercado Livre vão em c.ml = { status (statusDevolucao), andamento, lista, quemResponde, prazo, dias, vencimento,
+   * alerta, motivo, produto, reclamacao, chegouNoCD, codigoPostagem, statusRastreio, dataRastreio, previsaoEntrega,
+   * time, resultado, resultadoRobo, porque, situacao } (pendente e, com linha na aba, os cartões da base e das coletas).
+   * Pendente ordenado pelo diasParaVencer (o que vence antes primeiro; sem prazo no fim).
+   */
+  function telaMeli() {
+    var d = st.dados, cfgGeral = d.config, cfg = cfgGeral.meli || null;
+    var secao = d.retornoMeli || { existe: false, colunas: [], linhas: [] };
+    var faltaServidor = !cfg || !d.retornoMeli;
+    var ib = {}; d.base.colunas.forEach(function (c, i) { ib[c] = i; });
+    var ir = {}; secao.colunas.forEach(function (c, i) { ir[c] = i; });
+    var v = function (l, idx, nome) { var i = idx[nome]; return i == null ? '' : (l[i] == null ? '' : String(l[i])); };
+    var kanban = cfg ? cfg.kanban : cfgGeral.kanban;
+    var nomeParceiro = cfg ? cfg.parceiro : 'MERCADO_LIVRE', parceiro = normParceiro(nomeParceiro);
+
+    var base = Array.from(st.base.values()).map(function (l) {
+      return {
+        protocolo: v(l, ib, 'Protocolo'), pedido: v(l, ib, 'Pedido'), autorizacao: v(l, ib, 'Autorização Postagem'),
+        convertido: v(l, ib, 'Código convertido'), status: v(l, ib, 'Status tracking'), dataOcorrencia: v(l, ib, 'Data Ocorrencia'),
+        cidade: v(l, ib, 'cidade ultima interação'), previsao: v(l, ib, 'Data Prevista Entrega'), parceiro: v(l, ib, 'Parceiro_Nome'),
+        entradaLista: v(l, ib, 'Entrada_Lista'), assistencia: v(l, ib, 'Assistencia_Tecnica'), pedidoParceiro: v(l, ib, 'Pedido_Parceiro')
+      };
+    });
+    var tracking = function (l) {
+      return l ? { status: l.status, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao,
+        codigo: l.convertido || l.autorizacao, autorizacao: l.autorizacao, protocolo: l.protocolo, pedido: l.pedido } : null;
+    };
+    var porParceiro = {}, porPedido = {};
+    base.forEach(function (l) {
+      l.ordem = ms(l.dataOcorrencia);
+      [[porParceiro, l.pedidoParceiro], [porPedido, l.pedido]].forEach(function (p) {
+        var k = chave(p[1]);
+        if (k && (!p[0][k] || l.ordem >= p[0][k].ordem)) p[0][k] = l;
+      });
+    });
+
+    var cartoes = [], foraDoQuadro = 0;
+    var regra = (cfg && cfg.pendente) || { campos: {}, finalizadosAtendimento: [] };
+    var exigidos = Object.keys(regra.campos || {});
+    var campoAtendimento = regra.campoAtendimento || 'statusDevolucao';
+    var encerrados = {};
+    (regra.finalizadosAtendimento || []).forEach(function (s) { encerrados[norm(s)] = true; });
+    var retPorMeli = {}, retPorPedido = {}, rets = [];
+    Array.from(st.retornoMeli ? st.retornoMeli.values() : []).forEach(function (r) {
+      var ml = { status: v(r, ir, 'statusDevolucao'), andamento: v(r, ir, 'andamento'), lista: v(r, ir, 'lista'), quemResponde: v(r, ir, 'quemResponde'),
+        prazo: v(r, ir, 'prazo'), dias: v(r, ir, 'diasParaVencer'), vencimento: v(r, ir, 'vencimento'), alerta: v(r, ir, 'alerta'),
+        motivo: v(r, ir, 'motivo'), produto: v(r, ir, 'produto'), reclamacao: v(r, ir, 'idReclamacao'), chegouNoCD: v(r, ir, 'chegouNoCD'),
+        codigoPostagem: v(r, ir, 'codigoPostagem'), statusRastreio: v(r, ir, 'statusRastreio'), dataRastreio: v(r, ir, 'dataRastreio'),
+        previsaoEntrega: v(r, ir, 'previsaoEntrega'), time: v(r, ir, 'time'), resultado: v(r, ir, 'resultado'),
+        resultadoRobo: v(r, ir, 'resultadoRobo'), porque: v(r, ir, 'porque'), situacao: v(r, ir, 'noPayloadTracking') };
+      var l = { meli: v(r, ir, 'Pedido_Meli'), pedido: v(r, ir, 'Pedido'), link: v(r, ir, 'linkMeli'), ml: ml,
+        encerrado: !!encerrados[norm(v(r, ir, campoAtendimento))] };
+      if (!l.meli) return;
+      if (!retPorMeli[chave(l.meli)]) retPorMeli[chave(l.meli)] = l;
+      if (l.pedido && !retPorPedido[chave(l.pedido)]) retPorPedido[chave(l.pedido)] = l;
+      rets.push([r, l]);
+    });
+    // o que vence antes primeiro (diasParaVencer); sem número no fim, na ordem da aba
+    var dias = function (l) { var n = parseFloat(String(l.ml.dias).replace(',', '.')); return isNaN(n) ? Infinity : n; };
+    rets.forEach(function (p, i) { p.push(i); });
+    rets.sort(function (a, b) { return (dias(a[1]) - dias(b[1])) || (a[2] - b[2]); });
+    var coletas = coletasDoMarketplace(nomeParceiro, retPorMeli, retPorPedido, porPedido), comColeta = 0;
+    rets.forEach(function (par) {
+      var r = par[0], l = par[1];
+      var naRegra = exigidos.length > 0 && exigidos.every(function (c) { return norm(v(r, ir, c)) === norm(regra.campos[c]); });
+      if (!naRegra) { foraDoQuadro++; return; }
+      var b = porParceiro[chave(l.meli)] || porPedido[chave(l.pedido)] || null;
+      var atendimento = st.atendimentoMeli ? st.atendimentoMeli.get(chave(l.meli)) || null : null;
+      if (!atendimento && coletaDe(coletas, l.meli, l.pedido)) { comColeta++; return; }
+      cartoes.push({ coluna: atendimento ? 'finalizados' : 'pendente', tipo: 'retorno', atendimentoManual: atendimento, titulo: l.meli,
+        pedido: l.pedido || (b ? b.pedido : ''), pedidoParceiro: l.meli, situacao: l.ml.situacao, link: l.link, ml: l.ml,
+        tracking: tracking(b), atendido: l.encerrado });
+    });
+
+    base.forEach(function (l) {
+      if (normParceiro(l.parceiro) !== parceiro) return;
+      var manual = manualDe(l.protocolo);
+      var coluna = colunaBase(l, manual, cfg ? cfg.finalizaEntregue : '');
+      var cartao = { coluna: coluna, tipo: 'base', titulo: l.pedidoParceiro || l.pedido, pedido: l.pedido, pedidoParceiro: l.pedidoParceiro, status: l.status,
+        manual: manual, duplicidade: duplicidadeDe(l.protocolo),
+        assistencia: l.assistencia || 'Não', entradaLista: l.entradaLista, protocolo: l.protocolo, autorizacao: l.autorizacao,
+        codigo: l.convertido || l.autorizacao, dataOcorrencia: l.dataOcorrencia, cidade: l.cidade, previsao: l.previsao };
+      // linha da Retorno_Extensão_Meli do cartão (Pedido_Parceiro = Pedido_Meli ou, sem ela, Pedido = Pedido): link e dados do
+      // Mercado Livre em todas as colunas
+      var ret = retPorMeli[chave(l.pedidoParceiro)] || retPorPedido[chave(l.pedido)] || null;
+      if (ret) { if (ret.link) cartao.link = ret.link; cartao.ml = ret.ml; }
+      if (coluna === 'transporte') cartao.conferido = conferidoDe(l.protocolo);
+      var col = coletaDe(coletas, l.pedidoParceiro, l.pedido);
+      if (col) { col.usada = true; cartao.coleta = resumoColeta(col); cartao.transportadora = col.transportadora; }
+      cartoes.push(cartao);
+    });
+    coletas.lista.forEach(function (c) {
+      if (c.usada) return;
+      var cartao = cartaoColeta(c);
+      var ret = retPorMeli[chave(c.pedidoParceiro)] || retPorPedido[chave(c.pedido)] || null;
+      if (ret) { if (ret.link) cartao.link = ret.link; cartao.ml = ret.ml; }
+      cartoes.push(cartao);
+    });
+
+    var foraMeli = 0;
+    Object.keys(d.totais.finalizadosForaPorParceiro || {}).forEach(function (p) {
+      if (normParceiro(p) === parceiro) foraMeli += d.totais.finalizadosForaPorParceiro[p];
+    });
+
+    return {
+      colunas: kanban.map(function (c) {
+        return { id: c.id, titulo: c.titulo, definida: c.definida, totalFora: c.id === 'finalizados' ? foraMeli : 0 };
+      }),
+      cartoes: cartoes,
+      foraDoQuadro: foraDoQuadro,
+      faltando: d.faltando.base.map(function (c) { return 'Base_Dados: ' + c; })
+        .concat(d.erroMeli
+          ? ['Retorno_Extensão_Meli (dados de ' + d.geradoEm + ' sem o Mercado Livre: ' + d.erroMeli + '; corrija e rode "Regerar dados do painel")']
+          : faltaServidor
+          ? ['Retorno_Extensão_Meli (os dados do painel, gerados em ' + d.geradoEm + ', são de uma versão antiga' +
+            (!st.formato ? (st.erro ? '; ' + st.erro : '; buscando os dados novos no servidor…')
+              : st.formato.estado === 'pedindo' ? '; regerando automaticamente…'
+              : st.formato.estado === 'erro' ? '; a regeneração automática falhou: ' + st.formato.msg
+              : '; regeneração automática: ' + st.formato.msg) + ')']
+          : (secao.existe ? ((d.faltando && d.faltando.retornoMeli) || []).map(function (c) { return 'Retorno_Extensão_Meli: ' + c; }) : []))
+        .concat(faltandoColetas(d)),
+      abaRetorno: faltaServidor || secao.existe,
+      coletas: { total: coletas.lista.length, foraDoPendente: comColeta, abaExiste: !!(d.transportadora && d.transportadora.existe) },
+      atualizadoEm: d.geradoEm,
+      diasFinalizados: d.diasFinalizados
+    };
+  }
+
   /* ---------- Ciclo ---------- */
 
   function horaConferida() {
@@ -787,19 +930,19 @@
       });
     },
     // tick do Pendente: acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora e confere com o servidor
-    // marketplace: 'shopee' (padrão) ou 'amazon'
+    // marketplace: 'shopee' (padrão), 'amazon' ou 'meli'
     acaoAtendimento: function (pedido, acao, comentario, marketplace) {
-      var amazon = marketplace === 'amazon';
+      var mk = ATENDIMENTO[marketplace] || ATENDIMENTO.shopee;
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
-        var nomeMapa = amazon ? 'atendimentoAmazon' : 'atendimento', atual = st[nomeMapa] ? st[nomeMapa].get(chave(pedido)) : null;
+        var nomeMapa = mk.mapa, atual = st[nomeMapa] ? st[nomeMapa].get(chave(pedido)) : null;
         var local = aplicarOtimista([{ mapa: nomeMapa, chave: chave(pedido),
           valor: acao === 'finalizar' ? (atual || marcaLocal('Atendimento finalizado', comentario || '')) : null }]);
         var executar = google.script.run.withSuccessHandler(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
-          var mapa = amazon ? st.atendimentoAmazon : st.atendimento;
+          var mapa = st[nomeMapa];
           if (mapa) {
             if (r.atendimento) mapa.set(chave(pedido), r.atendimento); else mapa.delete(chave(pedido));
           }
@@ -807,15 +950,14 @@
           sincronizar();
           ok(r.msg);
         }).withFailureHandler(function (e) { local.desfazer(); erro(e); });
-        if (amazon) executar.painelAtendimentoAmazon(pedido, acao, comentario || '');
-        else executar.painelAtendimentoShopee(pedido, acao, comentario || '');
+        executar[mk.funcao](pedido, acao, comentario || '');
       });
     },
-    // finalização em massa: { marketplace ('shopee'|'amazon'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }
+    // finalização em massa: { marketplace ('shopee'|'amazon'|'meli'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }
     finalizarEmMassa: function (pedido) {
       return new Promise(function (ok, erro) {
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
-        var nomeMapa = pedido.marketplace === 'amazon' ? 'atendimentoAmazon' : 'atendimento', itens = [];
+        var nomeMapa = (ATENDIMENTO[pedido.marketplace] || ATENDIMENTO.shopee).mapa, itens = [];
         (pedido.pedidosRetorno || pedido.pedidosShopee || []).forEach(function (p) {
           var k = chave(p);
           if (k && !(st[nomeMapa] && st[nomeMapa].has(k))) itens.push({ mapa: nomeMapa, chave: k, valor: marcaLocal('Atendimento finalizado', pedido.comentario || '') });
@@ -829,7 +971,7 @@
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
-          var mapa = pedido.marketplace === 'amazon' ? st.atendimentoAmazon : st.atendimento;
+          var mapa = st[nomeMapa];
           Object.keys(r.atendimento || {}).forEach(function (k) { if (mapa) mapa.set(k, r.atendimento[k]); });
           Object.keys(r.manual || {}).forEach(function (k) { if (st.manual) st.manual.set(k, r.manual[k]); });
           avisar('dados');
@@ -861,7 +1003,8 @@
     },
     telaAcompanhamento: telaAcompanhamento,
     telaShopee: telaShopee,
-    telaAmazon: telaAmazon
+    telaAmazon: telaAmazon,
+    telaMeli: telaMeli
   };
 
   // começa logo ao abrir o painel (qualquer vista): cópia local na hora + conferência; depois a cada 30 s

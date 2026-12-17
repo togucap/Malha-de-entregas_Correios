@@ -24,7 +24,8 @@
  * cartão volta para o Pendente. Chega aos outros painéis pelo Registro_Alteracoes (conjunto "atendimento").
  *
  * Atendimento Amazon (dez/2026): o mesmo, pelo Pedido_Amazon da aba Retorno_Extensão_Amazon, na aba oculta
- * Atendimento_Amazon (conjunto "atendimentoAmazon"); painelAtendimentoAmazon. Os dois usam atendimentoMarketplace_.
+ * Atendimento_Amazon (conjunto "atendimentoAmazon"); painelAtendimentoAmazon. Mercado Livre (dez/2026): Pedido_Meli,
+ * aba oculta Atendimento_Meli (conjunto "atendimentoMeli"); painelAtendimentoMeli. Os três usam atendimentoMarketplace_.
  *
  * Conferido (dez/2026): marca dos cartões da coluna "Em transporte" dos kanbans (Shopee, Amazon e os próximos),
  * pelo Protocolo, com a data em que foi conferido:
@@ -70,12 +71,26 @@ const ATENDIMENTO_AMAZON = {
   ACAO_MASSA: 'Finalizar atendimento (Amazon, em massa)'
 };
 
+// Mercado Livre (dez/2026, vista MELI): o mesmo tick, pelo Pedido_Meli da aba Retorno_Extensão_Meli
+const ATENDIMENTO_MELI = {
+  MARKETPLACE: 'meli',
+  NOME: 'Mercado Livre',
+  ABA: 'Atendimento_Meli',
+  CABECALHO: ['Pedido_Meli', 'Situação', 'Comentário', 'Por', 'Em'],
+  CHAVE: 'Pedido_Meli',
+  CONJUNTO: 'atendimentoMeli',
+  FINALIZADO: 'Atendimento finalizado',
+  MAX_COMENTARIO: 500,
+  ACOES: { finalizar: 'Finalizar atendimento (Mercado Livre)', desfazer: 'Desfazer finalização do atendimento (Mercado Livre)' },
+  ACAO_MASSA: 'Finalizar atendimento (Mercado Livre, em massa)'
+};
+
 function atendimentoDoMarketplace_(marketplace) {
-  return marketplace === 'amazon' ? ATENDIMENTO_AMAZON : ATENDIMENTO_SHOPEE;
+  return marketplace === 'amazon' ? ATENDIMENTO_AMAZON : marketplace === 'meli' ? ATENDIMENTO_MELI : ATENDIMENTO_SHOPEE;
 }
 
 function retornoDoAtendimento_(cfg) {
-  return cfg.MARKETPLACE === 'amazon' ? RETORNO_EXTENSAO_AMAZON : RETORNO_EXTENSAO;
+  return cfg.MARKETPLACE === 'amazon' ? RETORNO_EXTENSAO_AMAZON : cfg.MARKETPLACE === 'meli' ? RETORNO_EXTENSAO_MELI : RETORNO_EXTENSAO;
 }
 
 /**
@@ -178,8 +193,8 @@ function registrarEventos_(eventos) {
 const FINALIZACAO_MASSA = { MAX: 1000, ACAO_BASE: 'Forçar finalizado (em massa)' };
 
 /**
- * Chamada pelo painel com JSON { marketplace ('shopee' | 'amazon'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }:
- *   pedidosRetorno = cartões do "Pendente de atendimento" (atendimento finalizado, aba Atendimento_Shopee/_Amazon);
+ * Chamada pelo painel com JSON { marketplace ('shopee' | 'amazon' | 'meli'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }:
+ *   pedidosRetorno = cartões do "Pendente de atendimento" (atendimento finalizado, aba Atendimento_Shopee/_Amazon/_Meli);
  *   protocolos    = cartões de "Em transporte" (finalizado manualmente, aba Estado_Manual; sai do tracking).
  * Uma trava, leituras e gravações em bloco. Devolve JSON { ok, msg, atendimento: {PEDIDO: reg}, manual: {PROT: reg},
  * jaEstavam, naoEncontrados }. Comentário opcional vai para a aba Eventos (e para o atendimento do Pendente).
@@ -304,6 +319,10 @@ function painelAtendimentoShopee(pedidoShopee, acao, comentario) {
 
 function painelAtendimentoAmazon(pedidoAmazon, acao, comentario) {
   return atendimentoMarketplace_(ATENDIMENTO_AMAZON, pedidoAmazon, acao, comentario);
+}
+
+function painelAtendimentoMeli(pedidoMeli, acao, comentario) {
+  return atendimentoMarketplace_(ATENDIMENTO_MELI, pedidoMeli, acao, comentario);
 }
 
 function atendimentoMarketplace_(cfg, pedido, acao, comentario) {
