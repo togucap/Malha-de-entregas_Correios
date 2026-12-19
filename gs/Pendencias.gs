@@ -560,7 +560,8 @@ function gravarTriadosLocais_(registros) {
     return [valor(r, 'numPedido'), valor(r, 'protocoloRastreio'), valor(r, 'etiquetaProduto'), valor(r, 'dataEntradaRma'), valor(r, 'cdDestino')];
   }).filter(function (l) { return l[0] || l[1]; });
   const chave = function (l) { return [l[0], l[1], l[2]].map(normalizarCodigoRecebimento_).join('|'); };
-  return comTravaRegistro_(15000, function () {
+  // processo de fundo: cede a vez às ações das pessoas (ocupada → erro, conferido de novo na próxima vez; dez/2026)
+  return comTravaRegistro_(5000, function () {
     const aba = obterAbaPainel_(T.ABA_LOCAL, T.CABECALHO);
     const ultima = aba.getLastRow();
     const vistos = {};
@@ -574,7 +575,7 @@ function gravarTriadosLocais_(registros) {
       }));
     }
     return { novos: novas.length, total: Math.max(0, ultima - 1) + novas.length };
-  });
+  }, 'Triados (Pendências)');
 }
 
 // { porPedido: { PEDIDO: { em, cd } }, porObjeto: { RASTREIO: … }, porChave: { 'PEDIDO|RASTREIO': … }, registros } da aba Triados_MSPC
@@ -679,7 +680,7 @@ function painelPendenciaManual(entrada) {
       ? n + ' código(s) removido(s) da pendência em ' + quando + '.'
       : n ? 'Remoção desfeita: ' + n + ' código(s) de volta às pendências.' : 'Nada a desfazer (o código já estava nas pendências).';
     return JSON.stringify(resultado);
-  });
+  }, acao === 'remover' ? 'Remover da pendência' : 'Desfazer remoção da pendência');
 }
 
 function publicoManualPendencia_(m) {

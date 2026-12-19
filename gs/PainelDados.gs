@@ -38,7 +38,7 @@ const PAINEL_DADOS = {
   COLUNAS_RETORNO: ['Pedido_Shopee', 'Pedido', 'situacao', 'prazo', 'origem', 'statusSolicitacao', 'contestacao', 'link', 'DataProtocoloAbertura'],
   // Retorno_Extensão_Amazon (dez/2026; vista Amazon): a primeira coluna é a chave; Pedido vem do cruzamento com o Anymarket
   COLUNAS_RETORNO_AMAZON: ['Pedido_Amazon', 'Pedido', 'noPayloadTracking', 'linkAmazon', 'statusDevolucao', 'observacaoStatus'],
-  // Retorno_Extensão_Meli (dez/2026; vista MELI): Pedido = pedidoKabum do arquivo
+  // Retorno_Extensão_Meli (dez/2026; vista MELI): Pedido vem do cruzamento com o Anymarket
   COLUNAS_RETORNO_MELI: ['Pedido_Meli', 'Pedido', 'noPayloadTracking', 'linkMeli', 'statusDevolucao', 'lista', 'prazo', 'diasParaVencer'],
   // aba Base_Transportadora (coletas das transportadoras; gs/Transportadora): cartões dos kanbans dos marketplaces
   COLUNAS_TRANSPORTADORA: ['Pedido', 'Parceiro', 'parceiro_pedido', 'Transportadora', 'NF Coleta', 'Data Solicitada', 'Previsão de coleta', 'Data Coleta', 'Status'],
@@ -88,11 +88,11 @@ function sincronizarPainel_(versaoCliente, ultimoNumCliente) {
     const snap = lerJsonPainel_(versao);
     return JSON.stringify({
       tipo: 'completo', versao: snap.meta.versao, ultimoNum: seq, meta: snap.meta, dados: snap.dados,
-      alteracoes: lerAlteracoesPainel_(snap.meta.ultimoNum)
+      alteracoes: lerAlteracoesRapido_(snap.meta.ultimoNum, seq)
     });
   }
   if (Number(ultimoNumCliente || 0) < seq) {
-    return JSON.stringify({ tipo: 'alteracoes', versao: versao, ultimoNum: seq, alteracoes: lerAlteracoesPainel_(Number(ultimoNumCliente || 0)) });
+    return JSON.stringify({ tipo: 'alteracoes', versao: versao, ultimoNum: seq, alteracoes: lerAlteracoesRapido_(Number(ultimoNumCliente || 0), seq) });
   }
   return JSON.stringify({ tipo: 'nada', versao: versao, ultimoNum: seq });
 }
@@ -300,11 +300,12 @@ function regerarPainelDados_(motivo) {
   aba.getRange(1, 1, bloco.length, 1).setValues(bloco);
   if (aba.getLastRow() > bloco.length) aba.getRange(bloco.length + 1, 1, aba.getLastRow() - bloco.length, 1).clearContent();
 
-  // tira do registro o que já entrou (falhar aqui não atrapalha: o navegador só aplica nº acima do JSON)
+  // tira do registro o que já entrou (falhar aqui não atrapalha: o navegador só aplica nº acima do JSON).
+  // Cede a vez (dez/2026): trava ocupada por uma ação do painel → fica para a próxima regeneração
   try {
-    comTravaRegistro_(20000, function () { limparRegistroPainel_(seq); });
+    comTravaRegistro_(TRAVA_REGISTRO.ESPERA_FUNDO_MS, function () { limparRegistroPainel_(seq); }, 'Limpeza do registro (regeneração do painel)');
   } catch (e) {
-    console.warn('Registro_Alteracoes não limpo: ' + mensagemErro_(e));
+    console.warn('Registro_Alteracoes não limpo (fica para a próxima regeneração): ' + mensagemErro_(e));
   }
   guardarJsonNoCache_(meta, pedacos);
   props.setProperties({ [PAINEL_DADOS.VERSAO_PROP]: meta.versao, [PAINEL_DADOS.INCLUIDO_PROP]: String(seq), [PAINEL_DADOS.DURACAO_PROP]: String(Date.now() - inicio) });
@@ -808,7 +809,9 @@ function registrarLinhasBaseSeguro_(aba, primeira, qtd, origem, segmento) {
   if (seg === 'in' && !painelInAtivo_()) return;
   try {
     if (!ctxRegistroTracking_[seg]) ctxRegistroTracking_[seg] = contextoBasePainel_(aba, seg);
-    comTravaRegistro_(10000, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false, ctxRegistroTracking_[seg]); });
+    // cede a vez (dez/2026): trava ocupada por uma ação do painel → pendente (a regeneração no fim da execução resolve)
+    comTravaRegistro_(TRAVA_REGISTRO.ESPERA_TRACKING_MS, function () { registrarLinhasBase_(aba, primeira, qtd, origem, false, ctxRegistroTracking_[seg]); },
+      'Registro do tracking ' + seg.toUpperCase());
   } catch (e) {
     console.warn('Registro de alterações (' + seg + ') não gravado: ' + mensagemErro_(e));
     marcarPainelPendente_(seg === 'in' ? PAINEL_IN : PAINEL_DADOS);
@@ -831,11 +834,13 @@ function registrarAlteracoes_(entradas, origem, dados) {
   });
   const aba = obterAbaPainel_(cfg.ABA_REGISTRO, cfg.CABECALHO_REGISTRO);
   const inicio = aba.getLastRow() + 1;
-  garantirLinhas_(aba, inicio + linhas.length - 1);
+  garantirLinhasFolga_(aba, inicio + linhas.length - 1);
   aba.getRange(inicio, 1, linhas.length, linhas[0].length).setValues(linhas);
   props.setProperty(cfg.SEQ_PROP, String(seq));
+  const gravadas = linhas.map(function (l) { return [l[0], l[2], l[3], l[4], l[5]]; }); // formato de lerAlteracoesPainel_
+  guardarRegistroNoCache_(cfg, gravadas, linhas[0][0] - 1, seq); // a conferência de 30 s lê daqui (sem ler a aba)
   if (cfg === PAINEL_DADOS) espelharNoPainelIn_(entradas, origem);
-  return linhas.map(function (l) { return [l[0], l[2], l[3], l[4], l[5]]; }); // formato de lerAlteracoesPainel_
+  return gravadas;
 }
 
 // Ações por protocolo (finalizado manualmente, conferido) valem também para as telas do IN (Devoluções, dez/2026):
@@ -865,16 +870,117 @@ function lerAlteracoesPainel_(desde, dados) {
     .map(function (r) { return [Number(r[0]), String(r[2]), String(r[3]), String(r[4]), String(r[5] || '')]; });
 }
 
-// Depois de regerar: tira do registro o que já está no JSON (nº <= ate)
+// Depois de regerar: tira do registro o que já está no JSON (nº <= ate). Dez/2026: lê só a coluna do nº; as linhas são
+// acrescentadas em ordem (sempre com a trava), então as que saem são as do começo: apaga o bloco do começo de uma vez
+// (tudo = só limpa o conteúdo). Fora de ordem (não deveria acontecer) → o jeito antigo (lê tudo e regrava o que fica).
 function limparRegistroPainel_(ate, dados) {
   const cfg = dados || PAINEL_DADOS;
   const aba = obterAbaPainel_(cfg.ABA_REGISTRO, cfg.CABECALHO_REGISTRO);
   const total = aba.getLastRow() - 1;
-  if (total <= 0) return;
-  const largura = cfg.CABECALHO_REGISTRO.length;
-  const ficam = aba.getRange(2, 1, total, largura).getValues().filter(function (r) { return Number(r[0]) > ate; });
-  aba.getRange(2, 1, total, largura).clearContent();
-  if (ficam.length) aba.getRange(2, 1, ficam.length, largura).setValues(ficam);
+  if (total > 0) {
+    const largura = cfg.CABECALHO_REGISTRO.length;
+    const nums = aba.getRange(2, 1, total, 1).getValues().map(function (r) { return Number(r[0]); });
+    let saem = 0;
+    while (saem < total && nums[saem] <= ate) saem++;
+    const emOrdem = nums.slice(saem).every(function (n) { return !(n <= ate); });
+    if (!emOrdem) {
+      const ficam = aba.getRange(2, 1, total, largura).getValues().filter(function (r) { return Number(r[0]) > ate; });
+      aba.getRange(2, 1, total, largura).clearContent();
+      if (ficam.length) aba.getRange(2, 1, ficam.length, largura).setValues(ficam);
+    } else if (saem === total) {
+      aba.getRange(2, 1, total, largura).clearContent();
+    } else if (saem > 0) {
+      aba.deleteRows(2, saem);
+    }
+  }
+  podarRegistroNoCache_(cfg, ate);
+}
+
+/* ---------- Registro no cache (dez/2026): a conferência de 30 s de cada painel não lê a aba ---------- */
+
+/*
+ * Cada gravação no registro (sempre com a trava do registro) também vai para o CacheService: um bloco por gravação
+ * (chave <prefixo>_<1º nº>, até ~90 mil caracteres) e uma meta { base, ate, blocos: [[chave, de, ate], …] } que garante
+ * que o cache tem TODAS as alterações com nº em (base, ate]. A conferência (lerAlteracoesRapido_) usa o cache se
+ * ele cobre o pedido (desde >= base e ate >= o último nº das propriedades) e todos os blocos ainda existem; senão lê a
+ * aba como antes. Gravação que achou a meta fora de sequência (cache perdido/expirado) recomeça a meta a partir dela.
+ */
+const REGISTRO_CACHE = { PREFIXO: 'REGC_', TTL_S: 6 * 60 * 60, MAX_BLOCO: 90000, MAX_BLOCOS: 300 };
+
+function chaveCacheRegistro_(cfg) { return REGISTRO_CACHE.PREFIXO + cfg.SEQ_PROP; }
+
+function lerMetaRegistroCache_(cache, km) {
+  try { return JSON.parse(cache.get(km) || 'null'); } catch (e) { return null; }
+}
+
+// entradas: [[nº, conjunto, ação, chave, dados], …] em ordem; seqAntes = último nº antes delas; seqDepois = último delas
+function guardarRegistroNoCache_(cfg, entradas, seqAntes, seqDepois) {
+  const km = chaveCacheRegistro_(cfg);
+  let cache = null;
+  try {
+    cache = CacheService.getScriptCache();
+    let meta = lerMetaRegistroCache_(cache, km);
+    if (!meta || Number(meta.ate) !== seqAntes || !Array.isArray(meta.blocos)) meta = { base: seqAntes, ate: seqAntes, blocos: [] };
+    const valores = {};
+    let atual = [], tam = 2;
+    const fechar = function () {
+      if (!atual.length) return;
+      const k = km + '_' + atual[0][0];
+      valores[k] = JSON.stringify(atual);
+      meta.blocos.push([k, atual[0][0], atual[atual.length - 1][0]]);
+      atual = []; tam = 2;
+    };
+    entradas.forEach(function (e) {
+      const t = JSON.stringify(e).length + 1;
+      if (atual.length && tam + t > REGISTRO_CACHE.MAX_BLOCO) fechar();
+      atual.push(e); tam += t;
+    });
+    fechar();
+    meta.ate = seqDepois;
+    while (meta.blocos.length > REGISTRO_CACHE.MAX_BLOCOS) meta.base = meta.blocos.shift()[2];
+    cache.putAll(valores, REGISTRO_CACHE.TTL_S);
+    cache.put(km, JSON.stringify(meta), REGISTRO_CACHE.TTL_S); // por último
+  } catch (e) {
+    console.warn('Registro no cache não atualizado (' + cfg.ABA_REGISTRO + '): ' + mensagemErro_(e));
+    try { if (cache) cache.remove(km); } catch (x) { /* a leitura cai na aba: ate < último nº */ }
+  }
+}
+
+// depois de regerar (com a trava): blocos já dentro do JSON saem da meta
+function podarRegistroNoCache_(cfg, ate) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const km = chaveCacheRegistro_(cfg);
+    const meta = lerMetaRegistroCache_(cache, km);
+    if (!meta || !Array.isArray(meta.blocos) || ate <= Number(meta.base) || ate > Number(meta.ate)) return;
+    const saem = meta.blocos.filter(function (b) { return b[2] <= ate; });
+    if (!saem.length) return;
+    meta.blocos = meta.blocos.filter(function (b) { return b[2] > ate; });
+    meta.base = saem[saem.length - 1][2];
+    cache.put(km, JSON.stringify(meta), REGISTRO_CACHE.TTL_S);
+    cache.removeAll(saem.map(function (b) { return b[0]; }));
+  } catch (e) { /* a meta continua válida (só maior) */ }
+}
+
+// alterações com nº > desde: do cache quando ele cobre tudo; senão da aba (lerAlteracoesPainel_)
+function lerAlteracoesRapido_(desde, seqAtual, dados) {
+  const cfg = dados || PAINEL_DADOS;
+  try {
+    const cache = CacheService.getScriptCache();
+    const meta = lerMetaRegistroCache_(cache, chaveCacheRegistro_(cfg));
+    if (meta && Array.isArray(meta.blocos) && Number(meta.ate) >= seqAtual && desde >= Number(meta.base)) {
+      const chaves = meta.blocos.filter(function (b) { return b[2] > desde; }).map(function (b) { return b[0]; });
+      const partes = chaves.length ? cache.getAll(chaves) : {};
+      if (chaves.every(function (k) { return partes[k] != null; })) {
+        const out = [];
+        chaves.forEach(function (k) { JSON.parse(partes[k]).forEach(function (e) { if (e[0] > desde) out.push(e); }); });
+        return out;
+      }
+    }
+  } catch (e) {
+    console.warn('Registro no cache ilegível (' + cfg.ABA_REGISTRO + '): ' + mensagemErro_(e));
+  }
+  return lerAlteracoesPainel_(desde, cfg);
 }
 
 /**
@@ -882,16 +988,55 @@ function limparRegistroPainel_(ate, dados) {
  * trava do script, que o tracking/cruzamentos/importação seguram por minutos. Assim uma ação no painel
  * (ex.: forçar finalizado) funciona durante a atualização: as duas só disputam o instante de gravar no
  * registro. Quem segura a trava do script também pode pegar esta (ordem fixa: script -> documento).
+ *
+ * Dez/2026 (erro "Outra alteração está sendo salva agora" frequente): dentro da trava só se grava; as leituras
+ * grandes (base, abas de retorno) são feitas antes, fora dela. rotulo = quem segura (ex.: "Forçar finalizado"):
+ * vai para o CacheService enquanto a trava estiver com ele, e quem não conseguir a trava recebe na mensagem
+ * "(ocupada por <rotulo> há N s)". Espera ou posse acima de TRAVA_REGISTRO.AVISO_MS vão para o registro de execuções.
+ * Processos de fundo (registro do tracking, limpeza do registro) usam ESPERA_FUNDO_MS: cedem a vez às pessoas.
  */
 const MSG_REGISTRO_OCUPADO = 'Outra alteração está sendo salva agora. Tente de novo em instantes.';
-function comTravaRegistro_(esperaMs, fn) {
+const TRAVA_REGISTRO = { DONO_CACHE: 'TRAVA_REGISTRO_DONO', AVISO_MS: 3000, ESPERA_FUNDO_MS: 2000, ESPERA_TRACKING_MS: 5000 };
+function comTravaRegistro_(esperaMs, fn, rotulo) {
+  const nome = String(rotulo || 'outro processo');
   const lock = LockService.getDocumentLock() || LockService.getScriptLock(); // documento: script ligado à planilha
-  if (!lock.tryLock(esperaMs)) throw new Error(MSG_REGISTRO_OCUPADO);
+  const t0 = Date.now();
+  if (!lock.tryLock(esperaMs)) {
+    const dono = donoTravaRegistro_();
+    console.warn('Trava do registro: ' + nome + ' desistiu depois de ' + segundosTrava_(Date.now() - t0) + (dono ? ' (ocupada por ' + dono + ')' : '') + '.');
+    throw new Error(dono ? MSG_REGISTRO_OCUPADO.replace('agora.', 'agora (ocupada por ' + dono + ').') : MSG_REGISTRO_OCUPADO);
+  }
+  const espera = Date.now() - t0, t1 = Date.now();
+  marcarDonoTravaRegistro_(nome, t1);
   try {
     return fn();
   } finally {
+    const segurou = Date.now() - t1;
+    limparDonoTravaRegistro_();
     lock.releaseLock();
+    if (espera > TRAVA_REGISTRO.AVISO_MS || segurou > TRAVA_REGISTRO.AVISO_MS) {
+      console.warn('Trava do registro: ' + nome + ' esperou ' + segundosTrava_(espera) + ' e segurou ' + segundosTrava_(segurou) + '.');
+    }
   }
+}
+
+function segundosTrava_(ms) { return (ms / 1000).toFixed(1).replace('.', ',') + ' s'; }
+
+function marcarDonoTravaRegistro_(nome, desde) {
+  try { CacheService.getScriptCache().put(TRAVA_REGISTRO.DONO_CACHE, JSON.stringify({ nome: nome, desde: desde }), 600); } catch (e) { /* só diagnóstico */ }
+}
+
+function limparDonoTravaRegistro_() {
+  try { CacheService.getScriptCache().remove(TRAVA_REGISTRO.DONO_CACHE); } catch (e) { /* expira sozinho */ }
+}
+
+// "Forçar finalizado, há 40 s" (ou '' sem informação)
+function donoTravaRegistro_() {
+  try {
+    const d = JSON.parse(CacheService.getScriptCache().get(TRAVA_REGISTRO.DONO_CACHE) || 'null');
+    if (!d || !d.nome) return '';
+    return d.nome + ', há ' + Math.max(0, Math.round((Date.now() - Number(d.desde || Date.now())) / 1000)) + ' s';
+  } catch (e) { return ''; }
 }
 
 function marcarPainelPendente_(dados) {
@@ -932,7 +1077,7 @@ function onEdit(e) {
           registrarLinhasBase_(aba, primeira, qtd, 'edicao', true);
           if (comIn) registrarLinhasBase_(aba, primeira, qtd, 'edicao', true, null, 'in');
         } else registrarLinhasRetorno_(aba, primeira, qtd, 'edicao', retorno);
-      });
+      }, 'Edição na planilha');
     } catch (erro) {
       pendente(); // gatilho simples: nunca interrompe a edição
     }
@@ -1020,6 +1165,14 @@ function garantirColunasAba_(aba, ultimaColuna) {
 function garantirLinhas_(aba, ultimaLinha) {
   const faltam = ultimaLinha - aba.getMaxRows();
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), faltam);
+}
+
+// Abas que só recebem linhas no fim, dentro da trava do registro (registro, Eventos, Estado_Manual, atendimentos):
+// insere com folga (500 linhas vazias) para quase nunca inserir linhas com a trava na mão (dez/2026)
+const FOLGA_LINHAS = 500;
+function garantirLinhasFolga_(aba, ultimaLinha) {
+  const faltam = ultimaLinha - aba.getMaxRows();
+  if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), Math.max(faltam, FOLGA_LINHAS));
 }
 
 // dados: PAINEL_DADOS (padrão, manterPainelDados) ou PAINEL_IN (manterPainelIn)

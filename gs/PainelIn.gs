@@ -61,11 +61,11 @@ function painelInSincronizar(versaoCliente, ultimoNumCliente) {
       const snap = lerJsonPainel_(versao, PAINEL_IN);
       return JSON.stringify({
         tipo: 'completo', versao: snap.meta.versao, ultimoNum: seq, meta: snap.meta, dados: snap.dados,
-        alteracoes: lerAlteracoesPainel_(snap.meta.ultimoNum, PAINEL_IN)
+        alteracoes: lerAlteracoesRapido_(snap.meta.ultimoNum, seq, PAINEL_IN)
       });
     }
     if (Number(ultimoNumCliente || 0) < seq) {
-      return JSON.stringify({ tipo: 'alteracoes', versao: versao, ultimoNum: seq, alteracoes: lerAlteracoesPainel_(Number(ultimoNumCliente || 0), PAINEL_IN) });
+      return JSON.stringify({ tipo: 'alteracoes', versao: versao, ultimoNum: seq, alteracoes: lerAlteracoesRapido_(Number(ultimoNumCliente || 0), seq, PAINEL_IN) });
     }
     return JSON.stringify({ tipo: 'nada', versao: versao, ultimoNum: seq });
   });
@@ -185,9 +185,10 @@ function regerarPainelIn_(motivo) {
   if (aba.getLastRow() > bloco.length) aba.getRange(bloco.length + 1, 1, aba.getLastRow() - bloco.length, 1).clearContent();
 
   try {
-    comTravaRegistro_(20000, function () { limparRegistroPainel_(seq, PAINEL_IN); });
+    // cede a vez às ações do painel (dez/2026): ocupada → fica para a próxima regeneração
+    comTravaRegistro_(TRAVA_REGISTRO.ESPERA_FUNDO_MS, function () { limparRegistroPainel_(seq, PAINEL_IN); }, 'Limpeza do registro do IN (regeneração do painel IN)');
   } catch (e) {
-    console.warn('Registro_Alteracoes_IN não limpo: ' + mensagemErro_(e));
+    console.warn('Registro_Alteracoes_IN não limpo (fica para a próxima regeneração): ' + mensagemErro_(e));
   }
   guardarJsonNoCache_(meta, pedacos, PAINEL_IN);
   props.setProperties({ [PAINEL_IN.VERSAO_PROP]: meta.versao, [PAINEL_IN.INCLUIDO_PROP]: String(seq), [PAINEL_IN.DURACAO_PROP]: String(Date.now() - inicio) });

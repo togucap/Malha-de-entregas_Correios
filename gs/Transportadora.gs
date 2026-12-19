@@ -30,6 +30,7 @@ const TRANSPORTADORA = {
   // campo do JSON = título da coluna na aba (campo achado sem acento/maiúsculas)
   colunas: ['Pedido', 'Parceiro', 'parceiro_pedido', 'Transportadora', 'NF Coleta', 'Data Solicitada', 'Previsão de coleta', 'Data Coleta', 'Status'],
   VERSAO_PROP: 'TRANSP_VERSAO',  // A1 da origem na última importação
+  GRAVANDO_CACHE: 'TRANSP_GRAVANDO', // importação gravando a aba agora (dez/2026; no lugar da trava do registro)
   ULTIMA_PROP: 'TRANSP_ULTIMA'   // { em, versao, total, msg } da última conferência (diagnóstico)
 };
 
@@ -46,6 +47,22 @@ function importarTransportadora() {
   return importarTransportadora_({ forcar: true, origem: 'editor' }).msg;
 }
 
+// Dez/2026 (erro "Outra alteração está sendo salva agora" nas ações do painel): a gravação da aba não usa mais a
+// trava do registro (segurava a trava das pessoas por segundos). Só esta importação escreve na aba; duas ao mesmo tempo
+// (manutenção + menu) são evitadas por uma marca no CacheService (5 min): a segunda desiste e a versão não é anotada,
+// então a próxima conferência importa de novo.
+function comMarcaTransportadora_(fn) {
+  const cache = CacheService.getScriptCache();
+  const outra = cache.get(TRANSPORTADORA.GRAVANDO_CACHE);
+  if (outra) throw new Error('outra importação das coletas está gravando a aba agora (desde ' + outra + '); tente de novo em instantes');
+  cache.put(TRANSPORTADORA.GRAVANDO_CACHE, Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'HH:mm:ss'), 300);
+  try {
+    return fn();
+  } finally {
+    cache.remove(TRANSPORTADORA.GRAVANDO_CACHE);
+  }
+}
+
 // Manutenção (manterPainelDados): só importa se a versão da origem mudou
 function manterTransportadora_() {
   const r = importarTransportadora_({ forcar: false, origem: 'manutenção' });
@@ -55,8 +72,8 @@ function manterTransportadora_() {
 
 /**
  * opc: { forcar, origem, semPainel }. Devolve { ok, msg, importou }; erro não lança (a aba fica como estava).
- * Grava só a aba Base_Transportadora (ninguém mais escreve nela): usa a trava curta do documento, não a do script,
- * para funcionar com o tracking rodando. O Painel_JSON é regerado se a trava do script vier em até 5 s; senão fica
+ * Grava só a aba Base_Transportadora (ninguém mais escreve nela): sem a trava do script (funciona com o tracking
+ * rodando) e, desde dez/2026, sem a trava do registro (comMarcaTransportadora_: não prende as ações do painel). O Painel_JSON é regerado se a trava do script vier em até 5 s; senão fica
  * pendente (fim da execução do tracking ou a manutenção regeram).
  */
 function importarTransportadora_(opc) {
@@ -73,7 +90,7 @@ function importarTransportadora_(opc) {
       r = { ok: true, importou: false, msg: nome + ': sem mudança na origem (versão ' + textoMetaTransportadora_(meta) + ').' };
     } else {
       const lidos = lerPayloadTransportadora_(origem.aba);
-      const gravado = comTravaRegistro_(30000, function () { return gravarAbaTransportadora_(lidos.registros, meta); });
+      const gravado = comMarcaTransportadora_(function () { return gravarAbaTransportadora_(lidos.registros, meta); });
       props.setProperty(TRANSPORTADORA.VERSAO_PROP, versao);
       const avisos = [];
       if (meta && meta.total != null && Number(meta.total) !== lidos.registros.length) {

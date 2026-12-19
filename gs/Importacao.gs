@@ -193,6 +193,7 @@ function importar_() {
 
   // as linhas mudaram de posição: a atualização de status em andamento recomeça do início da planilha
   apagarCursoresTracking_(); // OUT e IN (gs/Planilha)
+  if (typeof esquecerProtocolosCache_ === 'function') esquecerProtocolosCache_(); // lista das ações do painel (gs/EstadoManual)
 
   console.log(resumo);
   return resumo + ' Cópia anterior na aba oculta "' + aba.getName() + '_backup".';

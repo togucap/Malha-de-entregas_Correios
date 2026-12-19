@@ -387,7 +387,11 @@
     $('pendManualErro').hidden = true;
     var entrada = { acao: manual.acao, comentario: $('pendManualComentario').value,
       itens: [{ codigo: val(l, 'codigo'), pedido: val(l, 'pedido') }] };
-    google.script.run.withSuccessHandler(function (texto) {
+    // pela fila de gravação (js/FilaGravacao: novas tentativas com a planilha ocupada); sem ela, direto
+    var enviar = window.FilaGravacao ? FilaGravacao.chamar('painelPendenciaManual', [JSON.stringify(entrada)]) : new Promise(function (sim, nao) {
+      google.script.run.withSuccessHandler(sim).withFailureHandler(nao).painelPendenciaManual(JSON.stringify(entrada));
+    });
+    enviar.then(function (texto) {
       manual.enviando = false;
       var r;
       try { r = JSON.parse(texto); } catch (e) { erroManual('Resposta inválida do servidor.'); return; }
@@ -409,13 +413,13 @@
       manual.espera = setTimeout(function () { a.hidden = true; }, 10000);
       aplicar(true);
       carregar(false);
-    }).withFailureHandler(function (e) {
+    }, function (e) {
       manual.enviando = false;
       var msg = e && e.message ? e.message : String(e);
       erroManual(/painelPendenciaManual/.test(msg)
         ? 'O servidor não tem a remoção manual (copie o gs/Pendencias.gs novo e reimplante o App da Web).'
         : 'Não foi possível salvar: ' + msg);
-    }).painelPendenciaManual(JSON.stringify(entrada));
+    });
   }
 
   function erroManual(texto) {

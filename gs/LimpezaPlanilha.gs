@@ -39,11 +39,14 @@ function limparColunasVazias_(origem) {
     if (!doc.tryLock(LIMPEZA_PLANILHA.ESPERA_TRAVA_DOC_MS)) {
       return { ok: false, msg: 'Limpeza de colunas não feita: outra alteração estava sendo salva na planilha; tente de novo.' };
     }
+    // quem pedir a trava do registro enquanto isso vê "ocupada por Limpeza de colunas vazias" (gs/PainelDados)
+    if (typeof marcarDonoTravaRegistro_ === 'function') marcarDonoTravaRegistro_('Limpeza de colunas vazias', Date.now());
     try {
       const msg = excluirColunasVazias_(obterAba_().getParent());
       console.log('Limpeza (' + origem + '): ' + msg);
       return { ok: msg.indexOf('Erro em') < 0, msg: msg };
     } finally {
+      if (typeof limparDonoTravaRegistro_ === 'function') limparDonoTravaRegistro_();
       doc.releaseLock();
     }
   } catch (e) {

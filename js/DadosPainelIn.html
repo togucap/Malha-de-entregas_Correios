@@ -375,7 +375,12 @@
     return new Promise(function (ok, erro) {
       if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
       var local = aplicarOtimista(otimista);
-      var exec = google.script.run.withSuccessHandler(function (texto) {
+      // pela fila de gravação (js/FilaGravacao), compartilhada com o OUT; sem ela, chamada direta como antes
+      var enviar = window.FilaGravacao ? FilaGravacao.chamar(funcao, args) : new Promise(function (sim, nao) {
+        var exec = google.script.run.withSuccessHandler(sim).withFailureHandler(nao);
+        exec[funcao].apply(exec, args);
+      });
+      enviar.then(function (texto) {
         var r;
         try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
         local.concluir();
@@ -383,8 +388,7 @@
         avisar('dados');
         sincronizar();
         ok(r);
-      }).withFailureHandler(function (e) { local.desfazer(); erro(e); });
-      exec[funcao].apply(exec, args);
+      }, function (e) { local.desfazer(); erro(e); });
     });
   }
 

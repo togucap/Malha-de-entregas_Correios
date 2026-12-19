@@ -137,7 +137,7 @@ function painelRecebimentoRegistrar(lista) {
   return comTravaRegistro_(20000, function () {
     anexarRecebimento_(obterAbaRecebimento_(ss), linhas);
     return JSON.stringify({ ok: true, ids: itens.map(function (b) { return b.id; }) });
-  });
+  }, 'Gravação das bipagens (Recebimento)');
 }
 
 /**
@@ -181,7 +181,7 @@ function painelRecebimentoBipar(codigo, foraDoIndice) {
       ok: true, codigo: lido, encontrado: !!p, itens: itens, repetido: anterior,
       registro: registroRecebimentoParaTela_(linha, fuso), faltando: achados.faltando
     });
-  });
+  }, 'Bipagem conferida na planilha (Recebimento)');
 }
 
 // Bipagens de um dia ('dd/MM/yyyy'; vazio = hoje), mais recente primeiro

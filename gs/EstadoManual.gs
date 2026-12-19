@@ -12,6 +12,8 @@
  *     com a marca "Finalizado manualmente"; o corte de 25 dias do painel conta da data da ação.
  * Trava: só a curta do registro (comTravaRegistro_), então funciona com a atualização de status rodando;
  * o tracking lê o Estado_Manual no início de cada execução (forçado no meio vale da execução seguinte).
+ * Dez/2026: dentro da trava só se grava (e se relê a aba pequena da própria ação); a conferência do protocolo na
+ * base (protocolosParaAcao_, com a lista no cache) e do pedido na aba de retorno é feita antes, fora da trava.
  * Quem fez: e-mail da conta Google de quem usa o painel (Session.getActiveUser). Ele só vem quando o painel
  * roda com a conta de quem acessa (menu Correios › Abrir painel, ou App da Web implantado como "Usuário que
  * acessa o app da Web"); senão fica "(não identificado)".
@@ -102,14 +104,15 @@ function painelAcaoManual(protocolo, acao) {
   if (!chave) throw new Error('Protocolo não informado.');
   if (!ESTADO_MANUAL.ACOES[acao]) throw new Error('Ação desconhecida: ' + acao);
   const usuario = usuarioAtual_();
+  // fora da trava (dez/2026): o protocolo precisa estar na base para finalizar; desfazer vale mesmo se ele saiu
+  const aba = obterAba_();
+  const fuso = aba.getParent().getSpreadsheetTimeZone();
+  const naBase = protocolosParaAcao_(fuso, acao === 'finalizar' ? [chave] : []);
+  if (acao === 'finalizar' && !(chave in naBase)) throw new Error('Protocolo ' + chave + ' não encontrado na ' + aba.getName() + '.');
+  const linha = { pedido: naBase[chave] || '' };
 
   // trava curta do registro (não a do script): funciona durante o tracking, os cruzamentos e a importação
   return comTravaRegistro_(15000, function () {
-    const aba = obterAba_();
-    const fuso = aba.getParent().getSpreadsheetTimeZone();
-    const linha = localizarProtocoloBase_(aba, chave, fuso);
-    if (!linha) throw new Error('Protocolo ' + chave + ' não encontrado na ' + aba.getName() + '.');
-
     const estado = lerEstadoManual_();
     const atual = estado.mapa[chave];
     const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
@@ -118,7 +121,7 @@ function painelAcaoManual(protocolo, acao) {
       if (atual) return JSON.stringify({ ok: true, msg: 'Já estava finalizado manualmente (' + atual.por + ', ' + atual.em + ').', manual: publicoManual_(atual) });
       const abaEstado = estado.aba;
       const nova = abaEstado.getLastRow() + 1;
-      garantirLinhas_(abaEstado, nova);
+      garantirLinhasFolga_(abaEstado, nova);
       abaEstado.getRange(nova, 1, 1, 4).setValues([[chave, ESTADO_MANUAL.FINALIZADO, usuario, quando]]); // aba em texto puro
       const manual = { situacao: ESTADO_MANUAL.FINALIZADO, por: usuario, em: quando };
       registrarEvento_(chave, linha.pedido, ESTADO_MANUAL.ACOES.finalizar, usuario, 'painel');
@@ -131,7 +134,7 @@ function painelAcaoManual(protocolo, acao) {
     registrarEvento_(chave, linha.pedido, ESTADO_MANUAL.ACOES.desfazer, usuario, 'painel');
     registrarAlteracoes_([['manual', 'remover', chave, null]], 'painel');
     return JSON.stringify({ ok: true, msg: 'Finalização manual desfeita: o protocolo ' + chave + ' volta para o tracking.', manual: null });
-  });
+  }, ESTADO_MANUAL.ACOES[acao]);
 }
 
 /**
@@ -181,7 +184,7 @@ function registrarEventos_(eventos) {
   const titulo = aba.getRange(1, cab.length); // aba criada antes da coluna Comentário: completa o cabeçalho
   if (!titulo.getValue()) titulo.setValue(cab[cab.length - 1]).setFontWeight('bold');
   const inicio = aba.getLastRow() + 1;
-  garantirLinhas_(aba, inicio + eventos.length - 1);
+  garantirLinhasFolga_(aba, inicio + eventos.length - 1);
   const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm:ss');
   aba.getRange(inicio, 1, eventos.length, cab.length).setValues(eventos.map(function (e) {
     return [quando, e[0] || '', e[1] || '', e[2], e[3], e[4] || '', e[5] || ''];
@@ -213,16 +216,17 @@ function painelFinalizarEmMassa(entrada) {
   if (pedidos.length + protocolos.length > FINALIZACAO_MASSA.MAX) throw new Error('Máximo de ' + FINALIZACAO_MASSA.MAX + ' itens por vez.');
   const comentario = String(dados.comentario == null ? '' : dados.comentario).replace(/\s+/g, ' ').trim().slice(0, atend.MAX_COMENTARIO);
   const usuario = usuarioAtual_();
+  // leituras grandes fora da trava (dez/2026): aba de retorno do marketplace e protocolos da base
+  const fuso = obterAba_().getParent().getSpreadsheetTimeZone();
+  const naRetorno = pedidos.length ? pedidosDaRetornoExtensao_(atend) : {};
+  const naBase = protocolos.length ? protocolosParaAcao_(fuso, protocolos) : {};
 
   return comTravaRegistro_(30000, function () {
-    const ss = obterAba_().getParent();
-    const fuso = ss.getSpreadsheetTimeZone();
     const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
     const alteracoes = [], eventos = [], resultado = { atendimento: {}, manual: {}, jaEstavam: [], naoEncontrados: [] };
 
     // Pendente de atendimento: pedido precisa estar na aba de retorno do marketplace
     if (pedidos.length) {
-      const naRetorno = pedidosDaRetornoExtensao_(atend);
       const est = lerAtendimentoMarketplace_(atend);
       const linhas = [];
       pedidos.forEach(function (k) {
@@ -236,14 +240,13 @@ function painelFinalizarEmMassa(entrada) {
       });
       if (linhas.length) {
         const ini = est.aba.getLastRow() + 1;
-        garantirLinhas_(est.aba, ini + linhas.length - 1);
+        garantirLinhasFolga_(est.aba, ini + linhas.length - 1);
         est.aba.getRange(ini, 1, linhas.length, 5).setValues(linhas);
       }
     }
 
     // Em transporte: protocolo precisa estar na base
     if (protocolos.length) {
-      const naBase = protocolosDaBase_(fuso);
       const est = lerEstadoManual_();
       const linhas = [];
       protocolos.forEach(function (k) {
@@ -257,7 +260,7 @@ function painelFinalizarEmMassa(entrada) {
       });
       if (linhas.length) {
         const ini = est.aba.getLastRow() + 1;
-        garantirLinhas_(est.aba, ini + linhas.length - 1);
+        garantirLinhasFolga_(est.aba, ini + linhas.length - 1);
         est.aba.getRange(ini, 1, linhas.length, 4).setValues(linhas);
       }
     }
@@ -270,7 +273,7 @@ function painelFinalizarEmMassa(entrada) {
       (resultado.jaEstavam.length ? ' ' + resultado.jaEstavam.length + ' já estavam finalizados.' : '') +
       (resultado.naoEncontrados.length ? ' ' + resultado.naoEncontrados.length + ' não encontrados na planilha.' : '');
     return JSON.stringify(resultado);
-  });
+  }, 'Finalizar em massa');
 }
 
 // { PEDIDO: true } da aba de retorno do marketplace (padrão: Retorno_Extensão da Shopee)
@@ -289,7 +292,7 @@ function pedidosDaRetornoExtensao_(atendimento) {
   return mapa;
 }
 
-// { PROTOCOLO: pedido } da aba base
+// { PROTOCOLO: pedido } da aba base (lê a coluna Protocolo inteira: nunca dentro da trava do registro)
 function protocolosDaBase_(fuso) {
   const mapa = {};
   const aba = obterAba_();
@@ -305,6 +308,71 @@ function protocolosDaBase_(fuso) {
     if (k && !(k in mapa)) mapa[k] = ped ? valorParaTela_(ped[i][0], fuso, false) : '';
   });
   return mapa;
+}
+
+/*
+ * Protocolos da base para as ações do painel (dez/2026): a lista { PROTOCOLO: pedido } fica no CacheService
+ * (gzip/base64 em pedaços), para cada ação não ler a coluna Protocolo inteira da Base_Dados (~71 mil linhas).
+ * Protocolo pedido que não está na lista → relê a coluna (fora da trava) e guarda de novo, a menos que a lista
+ * tenha menos de RELER_MS (aí ele não está mesmo). Protocolo que saiu da base pode continuar na lista até 6 h:
+ * a ação grava a marca dele, que não tem efeito (nenhuma linha usa). A importação de protocolos apaga a lista.
+ */
+const PROTOCOLOS_CACHE = { CHAVE: 'PROTOCOLOS_BASE', TTL_S: 6 * 60 * 60, PEDACO: 90000, RELER_MS: 2 * 60 * 1000 };
+
+// exigidos: protocolos que a ação precisa conferir ([] = qualquer lista serve)
+function protocolosParaAcao_(fuso, exigidos) {
+  const guardada = lerProtocolosCache_();
+  if (guardada && ((exigidos || []).every(function (k) { return k in guardada.mapa; }) || Date.now() - guardada.em < PROTOCOLOS_CACHE.RELER_MS)) {
+    return guardada.mapa;
+  }
+  const mapa = protocolosDaBase_(fuso);
+  guardarProtocolosCache_(mapa);
+  return mapa;
+}
+
+function lerProtocolosCache_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    const meta = JSON.parse(cache.get(PROTOCOLOS_CACHE.CHAVE) || 'null');
+    if (!meta || !meta.pedacos) return null;
+    const chaves = [];
+    for (let i = 0; i < meta.pedacos; i++) chaves.push(PROTOCOLOS_CACHE.CHAVE + '_' + meta.em + '_' + i);
+    const partes = cache.getAll(chaves);
+    if (!chaves.every(function (k) { return partes[k] != null; })) return null;
+    const texto = Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(chaves.map(function (k) { return partes[k]; }).join('')), 'application/x-gzip')).getDataAsString();
+    const mapa = {};
+    texto.split('\n').forEach(function (l) {
+      if (!l) return;
+      const t = l.indexOf('\t');
+      if (t > 0) mapa[l.slice(0, t)] = l.slice(t + 1);
+    });
+    return { em: Number(meta.em), mapa: mapa };
+  } catch (e) {
+    console.warn('Lista de protocolos do cache ilegível: ' + mensagemErro_(e));
+    return null;
+  }
+}
+
+function guardarProtocolosCache_(mapa) {
+  try {
+    const limpo = function (v) { return String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' '); };
+    const texto = Object.keys(mapa).map(function (k) { return limpo(k) + '\t' + limpo(mapa[k]); }).join('\n');
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(texto, 'text/plain')).getBytes());
+    const em = Date.now();
+    const valores = {};
+    let n = 0;
+    for (let i = 0; i < b64.length; i += PROTOCOLOS_CACHE.PEDACO) valores[PROTOCOLOS_CACHE.CHAVE + '_' + em + '_' + (n++)] = b64.slice(i, i + PROTOCOLOS_CACHE.PEDACO);
+    const cache = CacheService.getScriptCache();
+    cache.putAll(valores, PROTOCOLOS_CACHE.TTL_S);
+    cache.put(PROTOCOLOS_CACHE.CHAVE, JSON.stringify({ em: em, pedacos: n }), PROTOCOLOS_CACHE.TTL_S); // por último
+  } catch (e) {
+    console.warn('Lista de protocolos não guardada no cache: ' + mensagemErro_(e));
+  }
+}
+
+// a base mudou de protocolos (importação): a próxima ação relê a coluna
+function esquecerProtocolosCache_() {
+  try { CacheService.getScriptCache().remove(PROTOCOLOS_CACHE.CHAVE); } catch (e) { /* expira em 6 h */ }
 }
 
 /* ---------- Atendimento Shopee / Amazon (tick do cartão "Pendente de atendimento") ---------- */
@@ -331,6 +399,8 @@ function atendimentoMarketplace_(cfg, pedido, acao, comentario) {
   if (!cfg.ACOES[acao]) throw new Error('Ação desconhecida: ' + acao);
   const texto = String(comentario == null ? '' : comentario).replace(/\s+/g, ' ').trim().slice(0, cfg.MAX_COMENTARIO);
   const usuario = usuarioAtual_();
+  // fora da trava (dez/2026): o pedido precisa estar na aba de retorno do marketplace para finalizar
+  if (acao === 'finalizar' && !pedidosDaRetornoExtensao_(cfg)[chave]) throw new Error('Pedido ' + chave + ' não encontrado na aba ' + retornoDoAtendimento_(cfg).aba + '.');
 
   // trava curta do registro (não a do script): funciona com o tracking ou a importação rodando
   return comTravaRegistro_(15000, function () {
@@ -340,10 +410,9 @@ function atendimentoMarketplace_(cfg, pedido, acao, comentario) {
 
     if (acao === 'finalizar') {
       if (atual) return JSON.stringify({ ok: true, msg: 'O atendimento já estava finalizado (' + atual.por + ', ' + atual.em + ').', atendimento: publicoAtendimento_(atual) });
-      if (!pedidosDaRetornoExtensao_(cfg)[chave]) throw new Error('Pedido ' + chave + ' não encontrado na aba ' + retornoDoAtendimento_(cfg).aba + '.');
       const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
       const nova = estado.aba.getLastRow() + 1;
-      garantirLinhas_(estado.aba, nova);
+      garantirLinhasFolga_(estado.aba, nova);
       estado.aba.getRange(nova, 1, 1, 5).setValues([[chave, cfg.FINALIZADO, texto, usuario, quando]]); // aba em texto puro
       const registro = { situacao: cfg.FINALIZADO, comentario: texto, por: usuario, em: quando };
       registrarEvento_('', chave, cfg.ACOES.finalizar, usuario, 'painel', texto);
@@ -356,7 +425,7 @@ function atendimentoMarketplace_(cfg, pedido, acao, comentario) {
     registrarEvento_('', chave, cfg.ACOES.desfazer, usuario, 'painel', atual.comentario);
     registrarAlteracoes_([[cfg.CONJUNTO, 'remover', chave, null]], 'painel');
     return JSON.stringify({ ok: true, msg: 'Finalização desfeita: o pedido ' + chave + ' volta para Pendente de atendimento.', atendimento: null });
-  });
+  }, cfg.ACOES[acao]);
 }
 
 // { aba, mapa: { PEDIDO_SHOPEE: { situacao, comentario, por, em, linha } } }
@@ -411,11 +480,12 @@ function painelConferir(entrada) {
   if (!protocolos.length) throw new Error('Nenhum protocolo selecionado.');
   if (protocolos.length > CONFERIDO.MAX) throw new Error('Máximo de ' + CONFERIDO.MAX + ' protocolos por vez.');
   const usuario = usuarioAtual_();
+  // fora da trava (dez/2026): protocolos da base (lista do cache); "remover" não precisa conferir
+  const fuso = obterAba_().getParent().getSpreadsheetTimeZone();
+  const naBase = protocolosParaAcao_(fuso, acao === 'conferir' ? protocolos : []);
 
   return comTravaRegistro_(30000, function () {
-    const fuso = obterAba_().getParent().getSpreadsheetTimeZone();
     const quando = Utilities.formatDate(new Date(), fuso, 'dd/MM/yyyy HH:mm');
-    const naBase = protocolosDaBase_(fuso);
     const est = lerConferidos_();
     const alteracoes = [], eventos = [], resultado = { conferido: {}, removidos: [], naoEncontrados: [] };
     protocolos.forEach(function (k) {
@@ -443,7 +513,7 @@ function painelConferir(entrada) {
       : 'Conferido removido de ' + n + ' protocolo(s).') +
       (resultado.naoEncontrados.length ? ' ' + resultado.naoEncontrados.length + ' não encontrado(s) na planilha.' : '');
     return JSON.stringify(resultado);
-  });
+  }, CONFERIDO.ACOES[acao]);
 }
 
 // { aba, mapa: { PROTOCOLO: { situacao, por, em (texto dd/MM/yyyy HH:mm) } } }
@@ -472,21 +542,6 @@ function gravarConferidos_(aba, mapa) {
     aba.getRange(2, 1, linhas.length, 4).setValues(linhas); // aba em texto puro
   }
   if (antes > linhas.length) aba.getRange(linhas.length + 2, 1, antes - linhas.length, 4).clearContent();
-}
-
-// Linha da base com o protocolo: { linha, pedido } ou null
-function localizarProtocoloBase_(aba, chave, fuso) {
-  const colProt = indiceColuna_(aba, CONFIG.PLANILHA.COL_PROTOCOLO);
-  if (!colProt) throw new Error('Coluna "' + CONFIG.PLANILHA.COL_PROTOCOLO + '" não encontrada na ' + aba.getName() + '.');
-  const total = aba.getLastRow() - 1;
-  if (total <= 0) return null;
-  const protocolos = aba.getRange(2, colProt, total, 1).getValues();
-  for (let i = 0; i < total; i++) {
-    if (chavePainel_(protocolos[i][0], fuso) !== chave) continue;
-    const colPedido = indiceColuna_(aba, 'Pedido');
-    return { linha: i + 2, pedido: colPedido ? valorParaTela_(aba.getRange(i + 2, colPedido).getValue(), fuso, false) : '' };
-  }
-  return null;
 }
 
 function usuarioAtual_() {

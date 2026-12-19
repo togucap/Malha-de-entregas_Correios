@@ -81,6 +81,15 @@
     amazon: { mapa: 'atendimentoAmazon', funcao: 'painelAtendimentoAmazon' },
     meli: { mapa: 'atendimentoMeli', funcao: 'painelAtendimentoMeli' }
   };
+  // gravação das ações: pela fila (js/FilaGravacao: uma por vez, novas tentativas com a planilha ocupada); sem o
+  // script da fila no projeto, chamada direta como antes
+  function gravarNoServidor(funcao, args) {
+    if (window.FilaGravacao) return FilaGravacao.chamar(funcao, args);
+    return new Promise(function (ok, erro) {
+      var exec = google.script.run.withSuccessHandler(ok).withFailureHandler(erro);
+      exec[funcao].apply(exec, args);
+    });
+  }
   function marcaLocal(situacao, comentario) {
     var v = { situacao: situacao, por: 'você (salvando…)', em: agoraTexto(), salvando: true };
     if (comentario != null) v.comentario = String(comentario).replace(/\s+/g, ' ').trim().slice(0, 500);
@@ -911,7 +920,7 @@
         if (!temServidor()) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
         var local = aplicarOtimista([{ mapa: 'manual', chave: chave(protocolo),
           valor: acao === 'finalizar' ? (manualDe(protocolo) || marcaLocal('Finalizado manualmente')) : null }]);
-        google.script.run.withSuccessHandler(function (texto) {
+        gravarNoServidor('painelAcaoManual', [protocolo, acao]).then(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
@@ -921,7 +930,7 @@
           avisar('dados');
           sincronizar();
           ok(r.msg);
-        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelAcaoManual(protocolo, acao);
+        }, function (e) { local.desfazer(); erro(e); });
       });
     },
     // tick do Pendente: acao = 'finalizar' | 'desfazer'. Promise<mensagem>. Mostra na hora e confere com o servidor
@@ -933,7 +942,7 @@
         var nomeMapa = mk.mapa, atual = st[nomeMapa] ? st[nomeMapa].get(chave(pedido)) : null;
         var local = aplicarOtimista([{ mapa: nomeMapa, chave: chave(pedido),
           valor: acao === 'finalizar' ? (atual || marcaLocal('Atendimento finalizado', comentario || '')) : null }]);
-        var executar = google.script.run.withSuccessHandler(function (texto) {
+        gravarNoServidor(mk.funcao, [pedido, acao, comentario || '']).then(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
@@ -944,8 +953,7 @@
           avisar('dados');
           sincronizar();
           ok(r.msg);
-        }).withFailureHandler(function (e) { local.desfazer(); erro(e); });
-        executar[mk.funcao](pedido, acao, comentario || '');
+        }, function (e) { local.desfazer(); erro(e); });
       });
     },
     // finalização em massa: { marketplace ('shopee'|'amazon'|'meli'), pedidosRetorno (ou pedidosShopee): [...], protocolos: [...], comentario }
@@ -962,7 +970,7 @@
           if (k && !manualDe(k)) itens.push({ mapa: 'manual', chave: k, valor: marcaLocal('Finalizado manualmente') });
         });
         var local = aplicarOtimista(itens);
-        google.script.run.withSuccessHandler(function (texto) {
+        gravarNoServidor('painelFinalizarEmMassa', [JSON.stringify(pedido)]).then(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
@@ -972,7 +980,7 @@
           avisar('dados');
           sincronizar();
           ok(r);
-        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelFinalizarEmMassa(JSON.stringify(pedido));
+        }, function (e) { local.desfazer(); erro(e); });
       });
     },
     // conferido (coluna Em transporte): acao = 'conferir' | 'remover'. Promise<resposta>. Mostra na hora e confere com o servidor
@@ -982,7 +990,7 @@
         var local = aplicarOtimista((protocolos || []).map(function (p) {
           return { mapa: 'conferido', chave: chave(p), valor: acao === 'conferir' ? marcaLocal('Conferido') : null };
         }));
-        google.script.run.withSuccessHandler(function (texto) {
+        gravarNoServidor('painelConferir', [JSON.stringify({ protocolos: protocolos, acao: acao })]).then(function (texto) {
           var r;
           try { r = JSON.parse(texto); } catch (e) { local.desfazer(); erro(e); return; }
           local.concluir();
@@ -993,7 +1001,7 @@
           avisar('dados');
           sincronizar();
           ok(r);
-        }).withFailureHandler(function (e) { local.desfazer(); erro(e); }).painelConferir(JSON.stringify({ protocolos: protocolos, acao: acao }));
+        }, function (e) { local.desfazer(); erro(e); });
       });
     },
     telaAcompanhamento: telaAcompanhamento,

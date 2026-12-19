@@ -1,0 +1,178 @@
+<style>
+/* Aviso da fila de gravação (js/FilaGravacao): canto inferior direito, só enquanto há alteração sendo salva */
+.fila-gravacao {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  max-width: min(440px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--brand-accent);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.fila-gravacao.aguardando { border-left-color: var(--violet); }
+.fila-gravacao-ponto {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--brand-accent);
+  animation: fila-gravacao-pulso 1.2s ease-in-out infinite;
+}
+.fila-gravacao.aguardando .fila-gravacao-ponto { background: var(--violet); }
+.fila-gravacao-titulo { font-weight: 600; }
+.fila-gravacao-detalhe { color: var(--text-support); }
+@keyframes fila-gravacao-pulso { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .fila-gravacao-ponto { animation: none; } }
+@media (max-width: 600px) { .fila-gravacao { left: 16px; right: 16px; bottom: 12px; max-width: none; } }
+</style>
+<script>
+/*
+ * Fila de gravação das ações do painel (dez/2026; erro "Outra alteração está sendo salva agora" frequente com
+ * várias pessoas, os painéis, o tracking e os cruzamentos rodando ao mesmo tempo).
+ *
+ * FilaGravacao.chamar(funcao, args) → Promise<resposta>: chama google.script.run[funcao](...args) e
+ *   - uma ação de cada vez por navegador (clicar em 5 cartões seguidos não abre 5 execuções disputando a trava);
+ *   - trava do registro ocupada (a mensagem do servidor começa com "Outra alteração está sendo salva agora", o que
+ *     garante que nada foi gravado) → nova tentativa sozinha em 5 s, 15 s e 30 s; só depois a Promise falha;
+ *   - sem resposta em 90 s, a fila segue com a próxima (a demorada continua valendo quando responder);
+ *   - aviso no canto da tela enquanto houver gravação ("Salvando…" / "Planilha ocupada: nova tentativa em N s");
+ *   - sair da página com gravação pendente pede confirmação.
+ * A tela continua mostrando a ação na hora (camada otimista de js/DadosPainel e js/DadosPainelIn) durante as tentativas.
+ */
+(function () {
+  var ESPERAS = [5000, 15000, 30000];
+  var DEMORA = 90000;
+  var OCUPADO = /Outra alteração está sendo salva agora/i;
+  var fila = [], ativa = null, pendentes = 0, el = null, relogio = null;
+
+  function msgDe(e) { return e && e.message ? e.message : String(e == null ? '' : e); }
+  function ocupado(e) { return OCUPADO.test(msgDe(e)); }
+
+  function chamar(funcao, args) {
+    return new Promise(function (ok, erro) {
+      if (!(window.google && google.script && google.script.run)) { erro(new Error('Abra o painel pelo Apps Script.')); return; }
+      fila.push({ funcao: funcao, args: args || [], ok: ok, erro: erro, tentativas: 0, estado: 'fila' });
+      pendentes++;
+      desenhar();
+      proxima();
+    });
+  }
+
+  function proxima() {
+    if (ativa || !fila.length) return;
+    ativa = fila.shift();
+    tentar(ativa);
+  }
+
+  function soltar(t) {
+    if (t.solta) return;
+    t.solta = true;
+    if (ativa === t) ativa = null;
+    proxima();
+  }
+
+  function terminar(t) {
+    if (t.terminada) return;
+    t.terminada = true;
+    pendentes = Math.max(0, pendentes - 1);
+    soltar(t);
+    desenhar();
+  }
+
+  function tentar(t) {
+    t.estado = 'salvando';
+    desenhar();
+    var respondeu = false;
+    var vigia = setTimeout(function () {
+      if (respondeu) return;
+      t.demorando = true; // a fila segue; esta continua esperando a resposta
+      soltar(t);
+      desenhar();
+    }, DEMORA);
+    try {
+      var exec = google.script.run.withSuccessHandler(function (r) {
+        respondeu = true; clearTimeout(vigia);
+        terminar(t);
+        t.ok(r);
+      }).withFailureHandler(function (e) {
+        respondeu = true; clearTimeout(vigia);
+        if (ocupado(e) && !t.solta && t.tentativas < ESPERAS.length) {
+          var espera = ESPERAS[t.tentativas++];
+          t.estado = 'aguardando';
+          t.motivo = (msgDe(e).match(/\(ocupada por (.*)\)\. Tente/) || [])[1] || '';
+          t.proximaEm = Date.now() + espera;
+          desenhar();
+          setTimeout(function () { tentar(t); }, espera);
+          return;
+        }
+        terminar(t);
+        t.erro(ocupado(e) && t.tentativas ? new Error(msgDe(e) + ' (tentei de novo ' + t.tentativas + ' vez(es) sem conseguir)') : e);
+      });
+      exec[t.funcao].apply(exec, t.args);
+    } catch (e) { // função ausente no servidor que atende o painel
+      respondeu = true; clearTimeout(vigia);
+      terminar(t);
+      t.erro(e);
+    }
+  }
+
+  /* ---------- Aviso no canto da tela ---------- */
+
+  function texto() {
+    var t = ativa;
+    var resto = pendentes - (t && !t.terminada ? 1 : 0);
+    var mais = resto > 0 ? ' · mais ' + resto + ' na fila' : '';
+    if (t && t.estado === 'aguardando') {
+      var s = Math.max(0, Math.ceil((t.proximaEm - Date.now()) / 1000));
+      return { classe: 'aguardando', titulo: 'Planilha ocupada: nova tentativa em ' + s + ' s (' + t.tentativas + 'ª de ' + ESPERAS.length + ')',
+        detalhe: (t.motivo ? 'Ocupada por ' + t.motivo + '. ' : '') + 'A alteração já aparece na tela e será salva sozinha' + mais + '.' };
+    }
+    var demorando = (t && t.demorando) || (!t && !fila.length); // só restam chamadas sem resposta há mais de 90 s
+    return { classe: '', titulo: pendentes === 1 ? 'Salvando alteração…' : 'Salvando ' + pendentes + ' alterações…',
+      detalhe: demorando ? 'O servidor está demorando para responder; a alteração continua sendo salva.' : 'Não feche a página até terminar' + mais + '.' };
+  }
+
+  function desenhar() {
+    if (!document.body) return;
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'fila-gravacao';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+      el.innerHTML = '<span class="fila-gravacao-ponto" aria-hidden="true"></span><div><div class="fila-gravacao-titulo"></div><div class="fila-gravacao-detalhe"></div></div>';
+      document.body.appendChild(el);
+    }
+    el.hidden = pendentes === 0;
+    clearInterval(relogio);
+    if (!pendentes) return;
+    var x = texto();
+    el.className = 'fila-gravacao' + (x.classe ? ' ' + x.classe : '');
+    el.querySelector('.fila-gravacao-titulo').textContent = x.titulo;
+    el.querySelector('.fila-gravacao-detalhe').textContent = x.detalhe;
+    if (ativa && ativa.estado === 'aguardando') relogio = setInterval(desenhar, 1000);
+  }
+
+  window.addEventListener('beforeunload', function (e) {
+    if (!pendentes) return;
+    e.preventDefault();
+    e.returnValue = 'Há alterações sendo salvas. Sair agora pode perdê-las.';
+    return e.returnValue;
+  });
+
+  window.FilaGravacao = {
+    chamar: chamar,
+    pendentes: function () { return pendentes; }
+  };
+})();
+</script>
