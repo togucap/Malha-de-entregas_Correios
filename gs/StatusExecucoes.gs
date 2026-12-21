@@ -79,6 +79,133 @@ function mensagemErro_(e) {
   return String(e && e.message ? e.message : e);
 }
 
+/* ---------- Vigia dos gatilhos de uso único (dez/2026) ---------- */
+
+/**
+ * O Google às vezes atrasa (1 a 20 min, visto em 21/12/2026) ou perde os gatilhos de uso único que o script cria para
+ * "continuar daqui a ~1 min" (continuações do tracking, dos relatórios e da cadeia, pedidos do painel). Perdido, o
+ * gatilho continua listado no projeto e o processo parece "na fila" para sempre. O vigia roda no começo de cada
+ * manutenção (manterPainelDados, a cada 10 min):
+ *   1) gatilho na agenda (GATILHOS_AGENDA, gs/Planilha) atrasado mais que ATRASO_MIN: apaga e executa a função agora;
+ *   2) tracking OUT/IN ou relatórios ativos, sem sinal há SEM_SINAL_MIN e sem nenhum gatilho na fila, com o ponto de
+ *      retomada salvo (cursor / estado da rodada): executa a continuação agora.
+ * Um processo por vez (a execução da manutenção fica com ele). As funções retomadas fazem o mesmo que o gatilho
+ * faria: pegam a trava do script e, ocupada, se reagendam. O resultado fica em VIGIA_ULTIMA (painel de execuções).
+ */
+const VIGIA = {
+  ATRASO_MIN: 10,
+  AVISO_MIN: 3,       // o painel avisa o atraso a partir disso
+  SEM_SINAL_MIN: 15,
+  PROP_ULTIMA: 'VIGIA_ULTIMA',       // { em, msg } da última retomada
+  PROP_CONFERIDO: 'VIGIA_CONFERIDO'  // ms da última conferência
+};
+
+// Funções que o vigia pode executar no lugar de um gatilho perdido (resolvidas na hora: arquivo ausente = null)
+function funcoesVigiadas_() {
+  return {
+    continuarAtualizacao: typeof continuarAtualizacao === 'function' ? continuarAtualizacao : null,
+    continuarAtualizacaoIn: typeof continuarAtualizacaoIn === 'function' ? continuarAtualizacaoIn : null,
+    continuarCruzamentos: typeof continuarCruzamentos === 'function' ? continuarCruzamentos : null,
+    continuarCadeia: typeof continuarCadeia === 'function' ? continuarCadeia : null,
+    painelIniciarCadeia: typeof painelIniciarCadeia === 'function' ? painelIniciarCadeia : null,
+    painelIniciarTracking: typeof painelIniciarTracking === 'function' ? painelIniciarTracking : null,
+    painelIniciarTrackingIn: typeof painelIniciarTrackingIn === 'function' ? painelIniciarTrackingIn : null,
+    painelIniciarCruzamentos: typeof painelIniciarCruzamentos === 'function' ? painelIniciarCruzamentos : null,
+    regerarPainelAgendado: typeof regerarPainelAgendado === 'function' ? regerarPainelAgendado : null,
+    continuarCruzamentoShopee: typeof continuarCruzamentoShopee === 'function' ? continuarCruzamentoShopee : null,
+    continuarCruzamentoAmazon: typeof continuarCruzamentoAmazon === 'function' ? continuarCruzamentoAmazon : null,
+    continuarCruzamentoMeli: typeof continuarCruzamentoMeli === 'function' ? continuarCruzamentoMeli : null
+  };
+}
+
+function horaCurta_(ms) {
+  return Utilities.formatDate(new Date(ms), Session.getScriptTimeZone(), 'HH:mm');
+}
+
+/** Devolve null (nada a fazer) ou { retomou: função, msg }. */
+function vigiarProcessos_() {
+  const agora = Date.now();
+  const props = PropertiesService.getScriptProperties();
+  try { props.setProperty(VIGIA.PROP_CONFERIDO, String(agora)); } catch (e) { /* só informativo */ }
+  const funcoes = funcoesVigiadas_();
+  const nomes = nomesGatilhos_();
+  const agenda = lerAgendaGatilhos_();
+
+  // gatilho que saiu da fila sem passar por removerGatilhos_ (ex.: apagado à mão, de outra conta): sai da agenda
+  Object.keys(agenda).forEach(function (f) { if (nomes.indexOf(f) < 0) marcarAgendaGatilho_(f, null); });
+
+  // 1) gatilho de uso único atrasado demais: o mais antigo primeiro
+  const atrasados = Object.keys(agenda)
+    .filter(function (f) { return funcoes[f] && nomes.indexOf(f) >= 0 && agora - agenda[f] > VIGIA.ATRASO_MIN * 60000; })
+    .sort(function (a, b) { return agenda[a] - agenda[b]; });
+  if (atrasados.length) {
+    const f = atrasados[0];
+    removerGatilhos_(f);
+    return executarPeloVigia_(f, funcoes[f], (ROTULOS_GATILHOS[f] || f) + ': o gatilho previsto para ' + horaCurta_(agenda[f]) +
+      ' não foi executado pelo Google em ' + Math.round((agora - agenda[f]) / 60000) + ' min; executado pelo vigia às ' + horaCurta_(agora) + '.');
+  }
+
+  // 2) processo ativo sem sinal e sem gatilho na fila, com ponto de retomada salvo
+  const candidatos = [
+    { processo: 'tracking', funcao: 'continuarAtualizacao', salvo: SEGMENTOS_TRACKING.out.cursor },
+    { processo: 'trackingIn', funcao: 'continuarAtualizacaoIn', salvo: SEGMENTOS_TRACKING.in.cursor },
+    { processo: 'cruzamentos', funcao: 'continuarCruzamentos', salvo: CRUZ_ESTADO_PROP }
+  ];
+  for (let i = 0; i < candidatos.length; i++) {
+    const c = candidatos[i];
+    const s = lerStatus_(c.processo);
+    if (ESTADOS_ATIVOS.indexOf(s.estado) < 0 || !funcoes[c.funcao]) continue;
+    if (agora - Number(s.atualizadoEm || 0) < VIGIA.SEM_SINAL_MIN * 60000) continue;
+    const naFila = (GATILHOS_DO_PROCESSO[c.processo] || []).some(function (f) { return nomes.indexOf(f) >= 0; });
+    if (naFila || !props.getProperty(c.salvo)) continue;
+    return executarPeloVigia_(c.funcao, funcoes[c.funcao], (ROTULOS_GATILHOS[c.funcao] || c.funcao) + ': sem sinal desde ' +
+      horaCurta_(s.atualizadoEm) + ' e nenhuma continuação na fila; retomado pelo vigia às ' + horaCurta_(agora) + '.');
+  }
+  return null;
+}
+
+function executarPeloVigia_(nome, fn, msg) {
+  const registrar = function (texto) {
+    try { PropertiesService.getScriptProperties().setProperty(VIGIA.PROP_ULTIMA, JSON.stringify({ em: Date.now(), msg: texto.slice(0, 1000) })); }
+    catch (e) { /* só informativo */ }
+  };
+  console.warn('Vigia: ' + msg);
+  registrar(msg); // antes de executar: se a execução cair, o painel ainda mostra a retomada
+  try {
+    fn();
+  } catch (e) {
+    registrar(msg + ' Erro: ' + mensagemErro_(e));
+    console.warn('Vigia (' + nome + '): ' + mensagemErro_(e));
+  }
+  return { retomou: nome, msg: msg };
+}
+
+// Painel de execuções: gatilhos atrasados (agenda) e a última ação do vigia
+function lerVigia_(nomes, fuso) {
+  const props = PropertiesService.getScriptProperties();
+  const agora = Date.now();
+  const agenda = lerAgendaGatilhos_();
+  const texto = function (ms) { return Utilities.formatDate(new Date(ms), fuso, 'HH:mm'); };
+  const atrasos = Object.keys(agenda)
+    .filter(function (f) { return agora - agenda[f] >= VIGIA.AVISO_MIN * 60000; })
+    .sort(function (a, b) { return agenda[a] - agenda[b]; })
+    .map(function (f) {
+      return { funcao: f, rotulo: ROTULOS_GATILHOS[f] || f, previstaTexto: texto(agenda[f]), minutos: Math.round((agora - agenda[f]) / 60000),
+        naLista: nomes.indexOf(f) >= 0 };
+    });
+  let ultima = null;
+  try { ultima = JSON.parse(props.getProperty(VIGIA.PROP_ULTIMA) || 'null'); } catch (e) { ultima = null; }
+  const conferido = Number(props.getProperty(VIGIA.PROP_CONFERIDO) || 0);
+  return {
+    atrasos: atrasos,
+    atrasoMin: VIGIA.ATRASO_MIN,
+    intervaloMin: typeof MANUTENCAO !== 'undefined' ? MANUTENCAO.MIN : 10,
+    conferido: conferido || null,
+    conferidoTexto: conferido ? Utilities.formatDate(new Date(conferido), fuso, 'dd/MM HH:mm') : '',
+    ultima: ultima && ultima.em ? { msg: ultima.msg, emTexto: Utilities.formatDate(new Date(ultima.em), fuso, 'dd/MM HH:mm') } : null
+  };
+}
+
 /* ---------- Tracking (chamadas por atualizar_, em Planilha.gs) ---------- */
 
 let statusTrackingExec_ = null; // estado desta execução: { processo, ciclo, base (feitas do ciclo no início), ultimaGravacao }
@@ -209,11 +336,25 @@ function statusExecucoes() {
     s.mensagem = 'Sem sinal desde ' + texto(s.atualizadoEm) + ' e nenhuma continuação agendada. ' + (s.mensagem || '');
   });
 
+  // gatilhos de uso único atrasados (o Google ainda não executou) e o vigia que os retoma (dez/2026)
+  let vigia = null;
+  try {
+    vigia = lerVigia_(nomes, fuso);
+    vigia.atrasos.forEach(function (a) {
+      PROCESSOS_PAINEL.forEach(function (p) {
+        if ((GATILHOS_DO_PROCESSO[p] || []).indexOf(a.funcao) >= 0 && !processos[p].atraso) processos[p].atraso = a;
+      });
+    });
+  } catch (e) {
+    console.warn('Vigia (painel): ' + mensagemErro_(e));
+  }
+
   return {
     agora: agora,
     agoraTexto: Utilities.formatDate(new Date(agora), fuso, 'dd/MM/yyyy HH:mm:ss'),
     processos: processos,
     acionadores: acionadores,
+    vigia: vigia,
     pendentes: lerPendentesTracking_(), // consultas pendentes na base, OUT e IN (dez/2026)
     emAndamento: PROCESSOS_PAINEL.some(function (p) { return vivos[p]; })
   };
@@ -227,7 +368,8 @@ const ROTULOS_GATILHOS = {
   atualizarTrackingIn: 'Atualização de tracking do IN',
   continuarAtualizacaoIn: 'Continuação do tracking do IN (uso único)',
   painelIniciarTrackingIn: 'Tracking do IN pedido pelo painel (uso único)',
-  manterPainelIn: 'Manutenção dos dados do painel IN (a cada 30 min)',
+  manterPainelIn: 'Manutenção antiga do painel IN (apaga-se sozinha; agora junto com a do painel)',
+  regerarPainelAgendado: 'Regeneração dos dados do painel (uso único)',
   continuarCruzamentos: 'Continuação dos relatórios (uso único)',
   continuarCadeia: 'Próxima etapa da cadeia (uso único)',
   painelIniciarCadeia: 'Cadeia pedida pelo painel (uso único)',
@@ -240,7 +382,7 @@ const ROTULOS_GATILHOS = {
   continuarCruzamentoShopee: 'Continuação do cruzamento Pedido (Shopee) (uso único)',
   continuarCruzamentoAmazon: 'Continuação do cruzamento Pedido (Amazon) (uso único)',
   continuarCruzamentoMeli: 'Continuação do cruzamento Pedido (Mercado Livre) (uso único)',
-  manterPainelDados: 'Manutenção dos dados do painel (a cada 30 min)'
+  manterPainelDados: 'Manutenção do painel + vigia dos processos (a cada 10 min)'
 };
 
 /* ---------- Consultas pendentes na base (dez/2026) ---------- */

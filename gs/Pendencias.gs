@@ -28,7 +28,7 @@
  * protocoloRastreio), sem ela só o Pedido (numPedido); sem Pedido → só o rastreio (protocoloRastreio). Rastreios do
  * código: o próprio código bipado, a Autorização Postagem e o Código convertido (Base_Dados) e o Nº do Objeto
  * (Base_Correios). Triado sai da lista de pendentes (fica na visão "Triados" da tela). Conferido com a tela aberta (no
- * máximo a cada CONFERIR_SEG), na manutenção de 30 min (manterPainelDados), pelo menu e por atualizarTriados().
+ * máximo a cada CONFERIR_SEG), na manutenção do painel (manterPainelDados, a cada 1 h desde dez/2026), pelo menu e por atualizarTriados().
  *
  * Remoção manual (dez/2026): painelPendenciaManual tira um código da pendência (produto enviado por um rastreio e
  * recebido em outro pedido/rastreio, que a triagem não pega) ou desfaz; aba oculta Pendencias_Manual + aba Eventos.
@@ -605,7 +605,7 @@ function estadoTriados_() {
   }
 }
 
-// Manutenção de 30 min (manterPainelDados): confere a origem dos triados
+// Manutenção do painel (manterPainelDados; a cada 1 h desde dez/2026): confere a origem dos triados
 function manterTriados_() {
   sincronizarTriados_(false, 'manutenção');
 }

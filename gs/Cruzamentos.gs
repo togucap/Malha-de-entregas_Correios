@@ -157,7 +157,7 @@ function iniciarCruzamentos_(origem, opcoes) {
  *   - rodada ainda em andamento: não regera (regera no fim da rodada);
  *   - fim da rodada: regera se couber antes de LIMITE_EXECUCAO_MS (pela duração da última regeneração);
  *     sem tempo, agenda uma execução própria em ~1 min (regerarPainelAgendado, gs/PainelDados).
- * A tela IN só é marcada pendente (manterPainelIn regera).
+ * A tela IN só é marcada pendente (a manutenção do manterPainelDados regera em até 10 min).
  */
 function regerarPainelNosCruzamentos_(inicio) {
   marcarPainelInPendente_();

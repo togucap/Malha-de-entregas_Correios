@@ -7,7 +7,7 @@
  * Enquanto ninguém abrir a tela (sem PAINEL_IN_VERSAO), nada é registrado nem regerado (painelInAtivo_).
  * Quem grava: lotes do tracking do IN (registrarLinhasBaseSeguro_ com segmento 'in'), edição manual na base
  * (onEdit, gs/PainelDados), fim de cada execução do tracking do IN (regerarPainelNoTracking_, se couber no tempo),
- * importação/cruzamentos (regerarPainelInSeguro_ junto com o OUT), acionador manterPainelIn (a cada 30 min) e o menu
+ * importação/cruzamentos (marcam pendente), a manutenção do manterPainelDados (a cada 10 min, dez/2026) e o menu
  * Correios › "Regerar dados do painel IN".
  * Mesmas regras do OUT: finalizados (statusFinalizado_) com Data Ocorrencia de mais de 25 dias ficam só no total
  * (por transporte) e na busca "Buscar nos finalizados antigos" (painelBuscarAntigosIn) — exceto os entregues sem "Sim"
@@ -25,8 +25,6 @@ const PAINEL_IN = {
   PENDENTE_PROP: 'PAINEL_IN_PENDENTE',
   DURACAO_PROP: 'PAINEL_IN_DURACAO_MS',
   CACHE: 'PAINEL_IN_',
-  MANUTENCAO: 'manterPainelIn',
-  MANUTENCAO_MIN: 30,
   PEDACO: 45000,
   FORMATO: 1,
   // = CODIGO_DADOS de js/DadosPainelIn (subir os dois quando o conteúdo do JSON mudar); 2 = vista Devoluções, 3 = coluna Finalizados da Devoluções,
@@ -113,18 +111,11 @@ function menuRegerarPainelIn() {
   }
 }
 
-// Acionador a cada 30 min (criado na primeira regeneração do IN): regera só se houver o que incluir
+// Acionador antigo (até dez/2026, a cada 30 min). O IN entrou na manutenção do manterPainelDados (a cada 10 min,
+// gs/PainelDados): este acionador, se ainda existir, se apaga, garante o novo e deixa a manutenção para ele.
 function manterPainelIn() {
-  const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty(PAINEL_IN.VERSAO_PROP)) return;
-  const seq = Number(props.getProperty(PAINEL_IN.SEQ_PROP) || 0);
-  const incluido = Number(props.getProperty(PAINEL_IN.INCLUIDO_PROP) || 0);
-  if (seq <= incluido && !props.getProperty(PAINEL_IN.PENDENTE_PROP)) return;
-  try {
-    console.log(regerarPainelInComTrava_('manutenção', 1000));
-  } catch (e) {
-    console.warn('Manutenção dos dados do painel IN: ' + mensagemErro_(e)); // ocupado: fica para a próxima
-  }
+  try { removerGatilhos_('manterPainelIn'); } catch (e) { /* de outra conta: fica até a próxima regeneração */ }
+  try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador da manutenção: ' + mensagemErro_(e)); }
 }
 
 function regerarPainelInComTrava_(motivo, esperaMs) {
@@ -193,7 +184,7 @@ function regerarPainelIn_(motivo) {
   guardarJsonNoCache_(meta, pedacos, PAINEL_IN);
   props.setProperties({ [PAINEL_IN.VERSAO_PROP]: meta.versao, [PAINEL_IN.INCLUIDO_PROP]: String(seq), [PAINEL_IN.DURACAO_PROP]: String(Date.now() - inicio) });
   props.deleteProperty(PAINEL_IN.PENDENTE_PROP);
-  try { garantirManutencaoPainel_(PAINEL_IN); } catch (e) { console.warn('Acionador manterPainelIn não criado: ' + mensagemErro_(e)); }
+  try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador da manutenção não criado: ' + mensagemErro_(e)); }
 
   return 'Painel_JSON_IN regerado (' + (motivo || '-') + '): ' + meta.linhasBase + ' linha(s) do IN (' +
     dados.totais.entreguesSemLista + ' entregue(s) sem Lista MSPC), ' +

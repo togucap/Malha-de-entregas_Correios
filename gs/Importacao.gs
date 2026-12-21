@@ -189,7 +189,7 @@ function importar_() {
   if (final.length) aba.getRange(cab + 1, 1, final.length, largura).setValues(final);
   if (totalAntes > final.length) aba.getRange(cab + 1 + final.length, 1, totalAntes - final.length, largura).clearContent();
   regerarPainelDadosSeguro_('importação de protocolos');
-  marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelIn) regera em até 30 min
+  marcarPainelInPendente_(); // tela IN: a manutenção (manterPainelDados) regera em até 10 min
 
   // as linhas mudaram de posição: a atualização de status em andamento recomeça do início da planilha
   apagarCursoresTracking_(); // OUT e IN (gs/Planilha)

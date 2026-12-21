@@ -13,7 +13,8 @@
  * - lote do tracking e edição manual (onEdit) -> Registro_Alteracoes (chega aos painéis em até 30 s);
  * - importação de protocolos, Retorno_Extensão_Shopee/Amazon/Meli, cruzamentos e fim de cada execução do tracking ->
  *   regerarPainelDados_ (lê a base uma vez, grava o JSON novo e limpa o registro já incluído);
- * - acionador manterPainelDados (a cada 30 min): regera se houver alterações pendentes.
+ * - acionador manterPainelDados (a cada 10 min, dez/2026): vigia dos processos parados e regeneração quando há pendência,
+ *   registro grande ou JSON com mais de 3 h (MANUTENCAO).
  * Quem lê: painelDadosSincronizar (navegador, a cada 30 s; js/DadosPainel). A versão do JSON e o último nº do
  * registro ficam nas Propriedades do script: a conferência "mudou algo?" não lê a planilha.
  *
@@ -50,8 +51,7 @@ const PAINEL_DADOS = {
   PENDENTE_PROP: 'PAINEL_JSON_PENDENTE',   // mudança que não entrou no registro: regerar na manutenção
   DURACAO_PROP: 'PAINEL_JSON_DURACAO_MS',  // quanto levou a última regeneração (o tracking só regera se couber no tempo)
   CACHE: 'PAINEL_JSON_',                   // prefixo das chaves no CacheService (o IN usa outro: gs/PainelIn)
-  MANUTENCAO: 'manterPainelDados',
-  MANUTENCAO_MIN: 30,
+  MANUTENCAO: 'manterPainelDados', // acionador recorrente (MANUTENCAO.MIN, a cada 10 min desde dez/2026)
   CACHE_TTL_S: 6 * 60 * 60,
   FORMATO: 1,
   // versão do conteúdo do JSON (dez/2026: 2 = com a vista Amazon; 3 = coluna Pedido na Retorno_Extensão_Amazon; 4 = observacaoStatus;
@@ -194,40 +194,106 @@ function menuRegerarPainelDados() {
   }
 }
 
-// Acionador a cada 30 min (criado sozinho na primeira regeneração): regera só se houver o que incluir
+/**
+ * Manutenção (dez/2026): o acionador recorrente de manterPainelDados roda a cada MANUTENCAO.MIN (10) min. Antes eram
+ * dois acionadores de 30 min (manterPainelDados + manterPainelIn), que regeravam o JSON a cada alteração do registro.
+ * - vigia (vigiarProcessos_, gs/StatusExecucoes): primeiro, toda vez; se retomar um processo, esta execução fica com ele;
+ * - índice do Recebimento: no máximo a cada INDICE_MIN; triados e coletas (outras planilhas): a cada ORIGENS_MIN;
+ * - Painel_JSON e Painel_JSON_IN (precisaRegerarPainel_): na hora com pendência (mudança fora do registro); com
+ *   alterações só no registro (os painéis já as recebem em até 30 s), quando passarem de REGISTRO_MAX ou o JSON tiver
+ *   mais de REGERAR_HORAS.
+ */
+const MANUTENCAO = {
+  MIN: 10,
+  PROP_MIN: 'PAINEL_MANUTENCAO_MIN',       // intervalo do acionador criado (troca o de 30 min antigo)
+  PROP_ULTIMAS: 'PAINEL_MANUTENCAO_ULTIMAS', // { tarefa: ms } da última vez que cada tarefa rodou
+  INDICE_MIN: 30,
+  ORIGENS_MIN: 60,
+  REGISTRO_MAX: 2000,
+  REGERAR_HORAS: 3
+};
+
 function manterPainelDados() {
-  // índice do Recebimento (gs/Recebimento) usa esta mesma manutenção (sem acionador próprio)
+  let vigia = null;
   try {
-    if (typeof manterIndiceRecebimento_ === 'function') manterIndiceRecebimento_();
+    if (typeof vigiarProcessos_ === 'function') vigia = vigiarProcessos_();
   } catch (e) {
-    console.warn('Manutenção do índice do recebimento: ' + mensagemErro_(e));
+    console.warn('Vigia: ' + mensagemErro_(e));
   }
-  // coletas das transportadoras (gs/Transportadora): confere a versão da planilha de origem e, se mudou, importa e regera
-  try {
-    if (typeof manterTransportadora_ === 'function') manterTransportadora_();
-  } catch (e) {
-    console.warn('Manutenção da Base_Transportadora: ' + mensagemErro_(e));
-  }
-  // triados da Lista MSPC da vista Pendências (gs/Pendencias): lê as linhas novas do histórico de triagem
-  try {
-    if (typeof manterTriados_ === 'function') manterTriados_();
-  } catch (e) {
-    console.warn('Manutenção dos triados: ' + mensagemErro_(e));
-  }
+  try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador da manutenção: ' + mensagemErro_(e)); }
+  if (vigia && vigia.retomou) return; // esta execução foi usada para retomar o processo parado
+
   const props = PropertiesService.getScriptProperties();
-  const seq = Number(props.getProperty(PAINEL_DADOS.SEQ_PROP) || 0);
-  const incluido = Number(props.getProperty(PAINEL_DADOS.INCLUIDO_PROP) || 0);
-  if (props.getProperty(PAINEL_DADOS.VERSAO_PROP) && seq <= incluido && !props.getProperty(PAINEL_DADOS.PENDENTE_PROP)) return;
-  try {
-    console.log(regerarPainelDadosComTrava_('manutenção', 1000));
-  } catch (e) {
-    console.warn('Manutenção dos dados do painel: ' + mensagemErro_(e)); // ocupado: fica para a próxima
+  let ultimas = {};
+  try { ultimas = JSON.parse(props.getProperty(MANUTENCAO.PROP_ULTIMAS) || '{}') || {}; } catch (e) { ultimas = {}; }
+  const vence = function (tarefa, minutos) {
+    if (Date.now() - Number(ultimas[tarefa] || 0) < minutos * 60000 - 30000) return false;
+    ultimas[tarefa] = Date.now();
+    return true;
+  };
+  const indice = vence('indice', MANUTENCAO.INDICE_MIN);
+  const origens = vence('origens', MANUTENCAO.ORIGENS_MIN);
+  if (indice || origens) {
+    try { props.setProperty(MANUTENCAO.PROP_ULTIMAS, JSON.stringify(ultimas)); } catch (e) { /* roda de novo na próxima */ }
+  }
+  // índice do Recebimento (gs/Recebimento) usa esta mesma manutenção (sem acionador próprio)
+  if (indice) {
+    try {
+      if (typeof manterIndiceRecebimento_ === 'function') manterIndiceRecebimento_();
+    } catch (e) {
+      console.warn('Manutenção do índice do recebimento: ' + mensagemErro_(e));
+    }
+  }
+  if (origens) {
+    // coletas das transportadoras (gs/Transportadora): confere a versão da planilha de origem e, se mudou, importa e regera
+    try {
+      if (typeof manterTransportadora_ === 'function') manterTransportadora_();
+    } catch (e) {
+      console.warn('Manutenção da Base_Transportadora: ' + mensagemErro_(e));
+    }
+    // triados da Lista MSPC da vista Pendências (gs/Pendencias): lê as linhas novas do histórico de triagem
+    // (a própria tela Pendências também confere a cada 2 min enquanto está aberta)
+    try {
+      if (typeof manterTriados_ === 'function') manterTriados_();
+    } catch (e) {
+      console.warn('Manutenção dos triados: ' + mensagemErro_(e));
+    }
+  }
+  if (precisaRegerarPainel_(PAINEL_DADOS)) {
+    try {
+      console.log(regerarPainelDadosComTrava_('manutenção', 1000));
+    } catch (e) {
+      console.warn('Manutenção dos dados do painel: ' + mensagemErro_(e)); // ocupado: fica para a próxima
+    }
+  }
+  // tela IN (gs/PainelIn): mesma manutenção desde dez/2026 (antes acionador próprio manterPainelIn)
+  if (typeof PAINEL_IN !== 'undefined' && typeof regerarPainelInComTrava_ === 'function' && precisaRegerarPainel_(PAINEL_IN)) {
+    try {
+      console.log(regerarPainelInComTrava_('manutenção', 1000));
+    } catch (e) {
+      console.warn('Manutenção dos dados do painel IN: ' + mensagemErro_(e));
+    }
   }
 }
 
 /**
+ * dados: PAINEL_DADOS ou PAINEL_IN. Sem JSON: o OUT gera (primeiro uso); o IN só depois da primeira abertura da tela.
+ * Pendência = mudança que não passou pelo registro (cruzamentos, importação, registro ocupado): regera já.
+ * Só registro fora do JSON: os painéis já aplicam essas alterações; regera quando forem muitas ou o JSON estiver velho.
+ */
+function precisaRegerarPainel_(dados) {
+  const props = PropertiesService.getScriptProperties();
+  const versao = props.getProperty(dados.VERSAO_PROP);
+  if (!versao) return dados === PAINEL_DADOS;
+  if (props.getProperty(dados.PENDENTE_PROP)) return true;
+  const fora = Number(props.getProperty(dados.SEQ_PROP) || 0) - Number(props.getProperty(dados.INCLUIDO_PROP) || 0);
+  if (fora <= 0) return false;
+  return fora >= MANUTENCAO.REGISTRO_MAX || Date.now() - Number(versao) >= MANUTENCAO.REGERAR_HORAS * 3600000;
+}
+
+/**
  * Regeneração numa execução própria (dez/2026): quem não tem tempo para regerar (ex.: fim de uma rodada de
- * cruzamentos) agenda esta função em ~1 min, em vez de esperar a manutenção de 30 min. Trava ocupada (ex.: a
+ * cruzamentos) agenda esta função em ~1 min, em vez de esperar a manutenção. Trava ocupada (ex.: a
  * cadeia seguiu para o tracking): fica pendente e quem estiver com a trava, ou a manutenção, regera.
  * Gatilho próprio: não mexe no acionador recorrente de manterPainelDados.
  */
@@ -262,7 +328,40 @@ function regerarPainelDadosComTrava_(motivo, esperaMs) {
 /* ---------- Regeneração do JSON ---------- */
 
 // Para quem já grava na planilha: falha aqui nunca interrompe quem chamou (fica pendente para a manutenção)
+/**
+ * Regeneração adiada (dez/2026): a etapa de importação da cadeia chama várias importações seguidas (protocolos,
+ * Retorno_Extensão Shopee/Amazon/Meli), e cada uma regerava o Painel_JSON (~1 min cada). Dentro de
+ * comRegeneracaoAdiada_ elas só anotam o motivo (e marcam pendente, para a manutenção regerar se a execução cair);
+ * no fim, uma regeneração só.
+ */
+let regeneracaoAdiada_ = null; // null = regera na hora; lista = motivos anotados
+
+function comRegeneracaoAdiada_(fn) {
+  const anterior = regeneracaoAdiada_;
+  regeneracaoAdiada_ = [];
+  let motivos;
+  try {
+    return fn();
+  } finally {
+    motivos = regeneracaoAdiada_;
+    regeneracaoAdiada_ = anterior;
+    if (motivos.length) {
+      try {
+        console.log(regerarPainelDadosComTrava_(motivos.join(', '), 10000));
+      } catch (e) {
+        console.warn('Painel_JSON não regerado (' + motivos.join(', ') + '): ' + mensagemErro_(e) + ' Fica para a manutenção.');
+        marcarPainelPendente_();
+      }
+    }
+  }
+}
+
 function regerarPainelDadosSeguro_(motivo) {
+  if (regeneracaoAdiada_) {
+    if (regeneracaoAdiada_.indexOf(motivo) < 0) regeneracaoAdiada_.push(motivo);
+    marcarPainelPendente_();
+    return null;
+  }
   try {
     const msg = regerarPainelDados_(motivo);
     console.log(msg);
@@ -1175,9 +1274,23 @@ function garantirLinhasFolga_(aba, ultimaLinha) {
   if (faltam > 0) aba.insertRowsAfter(aba.getMaxRows(), Math.max(faltam, FOLGA_LINHAS));
 }
 
-// dados: PAINEL_DADOS (padrão, manterPainelDados) ou PAINEL_IN (manterPainelIn)
-function garantirManutencaoPainel_(dados) {
-  const cfg = dados || PAINEL_DADOS;
-  const existe = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === cfg.MANUTENCAO; });
-  if (!existe) ScriptApp.newTrigger(cfg.MANUTENCAO).timeBased().everyMinutes(cfg.MANUTENCAO_MIN).create();
+/**
+ * Um só acionador de manutenção (manterPainelDados, a cada MANUTENCAO.MIN min; dez/2026): troca o de 30 min antigo
+ * (intervalo guardado em MANUTENCAO.PROP_MIN) e apaga o manterPainelIn (o IN entrou na mesma manutenção).
+ * Chamado pela própria manutenção e por toda regeneração (OUT e IN). Só enxerga os acionadores da conta que executa.
+ */
+function garantirManutencaoPainel_() {
+  const props = PropertiesService.getScriptProperties();
+  const intervaloAtual = Number(props.getProperty(MANUTENCAO.PROP_MIN) || 0);
+  let existe = false;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    const f = t.getHandlerFunction();
+    if (f === 'manterPainelIn') { ScriptApp.deleteTrigger(t); return; }
+    if (f !== PAINEL_DADOS.MANUTENCAO) return;
+    if (existe || intervaloAtual !== MANUTENCAO.MIN) { ScriptApp.deleteTrigger(t); return; } // intervalo antigo ou repetido
+    existe = true;
+  });
+  if (existe) return;
+  ScriptApp.newTrigger(PAINEL_DADOS.MANUTENCAO).timeBased().everyMinutes(MANUTENCAO.MIN).create();
+  props.setProperty(MANUTENCAO.PROP_MIN, String(MANUTENCAO.MIN));
 }

@@ -62,23 +62,31 @@ function executarCadeiaCompleta(e) {
     mensagem: 'Importando protocolos.'
   });
 
-  const imp = executarImportacao_(origem === 'gatilho' ? 'cadeia (gatilho)' : 'cadeia');
+  // uma regeneração do Painel_JSON no fim da etapa, em vez de uma por importação (dez/2026; gs/PainelDados)
+  const adiar = typeof comRegeneracaoAdiada_ === 'function' ? comRegeneracaoAdiada_ : function (fn) { return fn(); };
+  let imp, ret, retAmazon, retMeli, correios, transp;
+  adiar(function () {
+    imp = executarImportacao_(origem === 'gatilho' ? 'cadeia (gatilho)' : 'cadeia');
+    if (!imp.ok) return;
+    // abas Retorno_Extensão_Shopee, _Amazon e _Meli (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
+    ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
+    retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
+    // Mercado Livre (dez/2026): script RetornoExtensao antigo (sem RETORNO_EXTENSAO_MELI) = alerta, a cadeia segue
+    retMeli = typeof RETORNO_EXTENSAO_MELI !== 'undefined' ? importarRetornoExtensao_(RETORNO_EXTENSAO_MELI)
+      : { ok: false, msg: 'Retorno_Extensão_Meli não atualizada: script RetornoExtensao antigo no projeto.' };
+    // aba Base_Correios (Consolidado_Correios): antes dos relatórios, que a cruzam com a Ordem de serviço; erro vira alerta
+    correios = typeof importarBaseCorreios_ === 'function' ? importarBaseCorreios_('cadeia')
+      : { ok: false, msg: 'Base_Correios não atualizada: script BaseCorreios ausente no projeto.' };
+    // aba Base_Transportadora (coletas das transportadoras, outra planilha): só se a versão da origem mudou; erro vira alerta.
+    // Sem regerar o painel aqui (semPainel): entra na regeneração única do fim da etapa
+    transp = typeof importarTransportadora_ === 'function' ? importarTransportadora_({ forcar: false, origem: 'cadeia', semPainel: true })
+      : { ok: true, msg: '' };
+    if (transp.importou && typeof regerarPainelDadosSeguro_ === 'function') regerarPainelDadosSeguro_('coletas das transportadoras');
+  });
   if (!imp.ok) {
     gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg });
     return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia parou (relatórios e tracking não foram iniciados).';
   }
-  // abas Retorno_Extensão_Shopee, _Amazon e _Meli (JSON das extensões): rápidas; erro vira alerta e a cadeia segue
-  const ret = importarRetornoExtensao_(RETORNO_EXTENSAO);
-  const retAmazon = importarRetornoExtensao_(RETORNO_EXTENSAO_AMAZON);
-  // Mercado Livre (dez/2026): script RetornoExtensao antigo (sem RETORNO_EXTENSAO_MELI) = alerta, a cadeia segue
-  const retMeli = typeof RETORNO_EXTENSAO_MELI !== 'undefined' ? importarRetornoExtensao_(RETORNO_EXTENSAO_MELI)
-    : { ok: false, msg: 'Retorno_Extensão_Meli não atualizada: script RetornoExtensao antigo no projeto.' };
-  // aba Base_Correios (Consolidado_Correios): antes dos relatórios, que a cruzam com a Ordem de serviço; erro vira alerta
-  const correios = typeof importarBaseCorreios_ === 'function' ? importarBaseCorreios_('cadeia')
-    : { ok: false, msg: 'Base_Correios não atualizada: script BaseCorreios ausente no projeto.' };
-  // aba Base_Transportadora (coletas das transportadoras, outra planilha): só se a versão da origem mudou; erro vira alerta
-  const transp = typeof importarTransportadora_ === 'function' ? importarTransportadora_({ forcar: false, origem: 'cadeia' })
-    : { ok: true, msg: '' };
   gravarStatus_('cadeia', { mensagem: 'Importação: ' + correios.msg });
   const alertas = [ret, retAmazon, retMeli, correios, transp].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);

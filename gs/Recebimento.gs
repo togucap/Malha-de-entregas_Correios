@@ -15,7 +15,7 @@
  * depois da geração) é conferido na planilha pelo caminho antigo (painelRecebimentoBipar), que também grava.
  *
  * Índice: regerado quando a base muda (importação, cruzamentos, tracking, edição → marca pendente) por quem estiver
- * com a tela aberta (painelRecebimentoRegerarIndice) ou pela manutenção de 30 min (manterPainelDados), só se a tela
+ * com a tela aberta (painelRecebimentoRegerarIndice) ou pela manutenção do painel (manterPainelDados, a cada 30 min), só se a tela
  * foi usada nas últimas horas (cota de execução).
  *
  * Cada bipagem vira uma linha na aba **Recebimento** (criada sozinha; visível, é o registro do dia):
@@ -251,7 +251,7 @@ function marcarUsoIndiceRecebimento_(props) {
   if (Date.now() - ultimo > 5 * 60000) props.setProperty(RECEBIMENTO_INDICE.USO_PROP, String(Date.now()));
 }
 
-// Chamado pela manutenção do painel (manterPainelDados, a cada 30 min): regera se pendente e a tela foi usada há pouco
+// Chamado pela manutenção do painel (manterPainelDados; no máximo a cada 30 min): regera se pendente e a tela foi usada há pouco
 function manterIndiceRecebimento_() {
   const props = PropertiesService.getScriptProperties();
   const versao = props.getProperty(RECEBIMENTO_INDICE.VERSAO_PROP);

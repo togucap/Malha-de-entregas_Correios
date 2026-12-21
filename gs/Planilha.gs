@@ -388,7 +388,7 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     encerrarCiclo_(seg);
     statusTrackingFim_('ok', msg, feitas, 0, null);
     if (ehIn) { // IN: sem Payload_Tracking (só tem pedidos OUT) e fora da cadeia
-      if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+      regerarPainelNoTracking_(inicio, seg.id, feitas);
       return msg;
     }
     // ciclo completo: atualiza o arquivo Payload_Tracking (falha aqui não desfaz a atualização).
@@ -405,7 +405,7 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     }
     gravarStatus_('tracking', { mensagem: msg, ultimaConclusaoMensagem: msg });
     avancarCadeia_('tracking', alertaJson);
-    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+    regerarPainelNoTracking_(inicio, seg.id, feitas);
     return msg;
   }
 
@@ -438,7 +438,7 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     msg += ' ' + fonte.sujeito + ' recusou as consultas (' + rotulo + '; ' + seguidas + 'ª vez seguida de até ' + maxSobrecargas +
       '); nova tentativa automática em ~' + duracaoTexto_(esperaMs) + ' a partir da linha ' + linha + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
-    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+    fimParcialTracking_();
     return msg;
   }
 
@@ -452,27 +452,39 @@ function atualizar_(reprocessar, automatico, origem, segmento, fonteEscolhida) {
     if (!feitas) props.setProperty(seg.motivo, 'falha de comunicação na linha ' + linha + ' (' + String(texto).slice(0, 300) + ')');
     msg += ' Falha de comunicação na linha ' + linha + ' (' + texto + '); nova tentativa automática em ~' + espera + '.';
     statusTrackingFim_('alerta', msg, feitas, restantes, esperaMs);
-    if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+    fimParcialTracking_();
     return msg;
   }
   msg += ' Tempo limite atingido: a atualização continua sozinha em ~' + espera + ' a partir da linha ' + linha + '.';
   statusTrackingFim_('aguardando', msg, feitas, restantes, esperaMs);
-  if (feitas) regerarPainelNoTracking_(inicio, seg.id);
+  fimParcialTracking_();
   return msg;
 }
 
 /**
- * Painel_JSON no fim de uma execução do tracking, só se couber antes de cfg.LIMITE_EXECUCAO_MS (estimativa pela
- * duração da última regeneração). Sem tempo, fica pendente para o acionador manterPainelDados; as linhas do
- * ciclo já chegaram aos painéis pelo Registro_Alteracoes (registrarLinhasBaseSeguro_ a cada lote).
+ * Fim de uma execução PARCIAL do tracking (o ciclo continua): não regera o Painel_JSON (dez/2026; antes regerava em
+ * toda execução e gastava ~1 min de cada 4,5 min). As linhas já chegaram aos painéis pelo Registro_Alteracoes
+ * (registrarLinhasBaseSeguro_ a cada lote; se o registro estava ocupado, ficou pendente e a manutenção regera).
  */
-function regerarPainelNoTracking_(inicio, segmento) {
+function fimParcialTracking_() {
   // índice do Recebimento (gs/Recebimento): status mudaram (não urgente: a tela regera quando o índice tiver 15 min)
   if (typeof marcarIndiceRecebimentoPendente_ === 'function') marcarIndiceRecebimentoPendente_(false);
+}
+
+/**
+ * Painel_JSON no fim do CICLO do tracking, só se couber antes de cfg.LIMITE_EXECUCAO_MS (estimativa pela duração
+ * da última regeneração) e se houver o que incluir (linhas gravadas nesta execução, registro ainda fora do JSON ou
+ * pendência). Sem tempo, fica pendente para o acionador manterPainelDados.
+ */
+function regerarPainelNoTracking_(inicio, segmento, feitas) {
+  fimParcialTracking_();
   const ehIn = segmento === 'in';
   if (ehIn && !painelInAtivo_()) return; // ninguém abriu a tela IN ainda: nada a manter
   const dados = ehIn ? PAINEL_IN : PAINEL_DADOS;
-  const duracao = Number(PropertiesService.getScriptProperties().getProperty(dados.DURACAO_PROP) || 60000);
+  const props = PropertiesService.getScriptProperties();
+  const foraDoJson = Number(props.getProperty(dados.SEQ_PROP) || 0) > Number(props.getProperty(dados.INCLUIDO_PROP) || 0);
+  if (!feitas && !foraDoJson && !props.getProperty(dados.PENDENTE_PROP)) return;
+  const duracao = Number(props.getProperty(dados.DURACAO_PROP) || 60000);
   if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
     console.log(dados.ABA_JSON + ': sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) + ' s); fica para a manutenção.');
     marcarPainelPendente_(dados);
@@ -494,19 +506,48 @@ function removerContinuacao_(uid, seg) {
   removerGatilhos_((seg || SEGMENTOS_TRACKING.out).continuacao, uid);
 }
 
-// Gatilho de tempo de uso único para `funcao` (substitui o que estiver pendente para ela)
+// Gatilho de tempo de uso único para `funcao` (substitui o que estiver pendente para ela). O horário previsto fica na
+// agenda (GATILHOS_AGENDA, dez/2026): o Google às vezes atrasa ou perde esses gatilhos, e o vigia
+// (vigiarProcessos_, gs/StatusExecucoes) e o painel de execuções usam a agenda para ver o atraso e retomar.
 function agendarGatilho_(funcao, esperaMs) {
   removerGatilhos_(funcao);
   ScriptApp.newTrigger(funcao).timeBased().after(esperaMs).create();
+  marcarAgendaGatilho_(funcao, Date.now() + esperaMs);
 }
 
-// Sem uid, apaga todos os gatilhos de `funcao`; com uid, só o que disparou
+// Sem uid, apaga todos os gatilhos de `funcao`; com uid, só o que disparou. Nos dois casos sai da agenda.
 function removerGatilhos_(funcao, uid) {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() !== funcao) return;
     if (uid && t.getUniqueId() !== uid) return;
     ScriptApp.deleteTrigger(t);
   });
+  marcarAgendaGatilho_(funcao, null);
+}
+
+/* ---------- Agenda dos gatilhos de uso único (dez/2026) ---------- */
+
+const PROP_AGENDA_GATILHOS = 'GATILHOS_AGENDA'; // { funcao: horário previsto em ms }
+
+function lerAgendaGatilhos_() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty(PROP_AGENDA_GATILHOS) || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+// prevista = ms (agendado) ou null (saiu da fila). Falha ao gravar não interrompe quem agenda.
+function marcarAgendaGatilho_(funcao, prevista) {
+  try {
+    const agenda = lerAgendaGatilhos_();
+    if (prevista) agenda[funcao] = prevista;
+    else if (agenda[funcao]) delete agenda[funcao];
+    else return;
+    PropertiesService.getScriptProperties().setProperty(PROP_AGENDA_GATILHOS, JSON.stringify(agenda));
+  } catch (e) {
+    console.warn('Agenda dos gatilhos não gravada (' + funcao + '): ' + mensagemErro_(e));
+  }
 }
 
 // Fim da planilha (ou cancelamento): limpa cursor, modo, contador de falhas e gatilho pendente

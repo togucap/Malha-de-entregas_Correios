@@ -91,8 +91,28 @@
     if (p.trackingIn) desenharTracking(p.trackingIn, 'trackingIn');
     desenharAcionadores(estado.dados.acionadores);
     desenharPendentes(estado.dados.pendentes);
+    desenharAtrasos(estado.dados.vigia);
+    var v = estado.dados.vigia;
     $('painelLido').textContent = 'Status lido em ' + estado.dados.agoraTexto + ' · relê sozinho a cada ' +
-      (estado.dados.emAndamento ? '10 s (há execução em andamento)' : '1 min');
+      (estado.dados.emAndamento ? '10 s (há execução em andamento)' : '1 min') +
+      (v ? ' · Vigia (a cada ' + v.intervaloMin + ' min): ' + (v.conferidoTexto ? 'conferiu em ' + v.conferidoTexto : 'ainda não conferiu') +
+        (v.ultima ? '. Última retomada em ' + v.ultima.emTexto + ': ' + v.ultima.msg : '') : '');
+  }
+
+  // Gatilhos de uso único atrasados: o Google ainda não executou; o vigia da manutenção executa depois de v.atrasoMin
+  function desenharAtrasos(v) {
+    var el = $('avisoAtrasos');
+    var lista = v && v.atrasos ? v.atrasos : [];
+    if (!lista.length) { el.hidden = true; el.textContent = ''; return; }
+    var parado = lista.some(function (a) { return a.minutos >= v.atrasoMin + v.intervaloMin + 5; });
+    el.textContent = lista.map(function (a) {
+      return a.rotulo + ': previsto para ' + a.previstaTexto + ', ainda não executado pelo Google (há ' + a.minutos + ' min).';
+    }).join(' ') + ' ' + (parado
+      ? 'O vigia também não conseguiu retomar: os acionadores do projeto parecem parados pelo Google agora (inclusive a manutenção' +
+        (v.conferidoTexto ? ', que conferiu pela última vez em ' + v.conferidoTexto : '') + '). Costuma voltar sozinho; para não esperar, use o menu Correios.'
+      : 'Normal o Google atrasar alguns minutos. Com mais de ' + v.atrasoMin + ' min de atraso, o vigia (manutenção a cada ' + v.intervaloMin +
+        ' min) executa no lugar do Google.');
+    el.hidden = false;
   }
 
   // luz grande: erro > em andamento > atenção > ok
@@ -119,10 +139,11 @@
     // agência de triagem, equipe, ficha e malotes (js/Agencia)
     if (window.Agencia) Agencia.atualizar(estado.dados);
     chip($('cadeiaChip'), c.estado, c.estado === 'executando' ? 'Em andamento · ' + (NOMES_ETAPA[c.etapa] || c.etapa) : null);
-    $('cadeiaInfo').textContent = c.inicio
+    $('cadeiaInfo').textContent = (c.atraso ? 'Na fila há ' + c.atraso.minutos + ' min (previsto para ' + c.atraso.previstaTexto +
+      '): o Google ainda não executou o acionador. ' : '') + (c.inicio
       ? 'Última cadeia: iniciada em ' + c.inicioTexto + ' ' + origem(c.origem) +
         (c.fim ? ', terminada em ' + c.fimTexto : '') + '. ' + (c.mensagem || '')
-      : 'Nenhuma cadeia executada ainda. Ela começa pelo botão "Executar cadeia completa", pelo menu Correios › "Importar protocolos e atualizar tudo" ou por um acionador de executarCadeiaCompleta.';
+      : 'Nenhuma cadeia executada ainda. Ela começa pelo botão "Executar cadeia completa", pelo menu Correios › "Importar protocolos e atualizar tudo" ou por um acionador de executarCadeiaCompleta.');
   }
 
   // cartão de um processo de tracking: prefixo dos ids = "tracking" (OUT) ou "trackingIn" (IN)

@@ -13,7 +13,7 @@
  * dados do painel (vistas Shopee e Amazon; futuramente Meli): os pedidos ganham cartão em "Em transporte" (ou "Entregue"
  * se o Status for de entrega) — ver js/DadosPainel (coletasDoMarketplace).
  *
- * Entradas: manutenção do painel (manterPainelDados, a cada 30 min: só confere a versão), cadeia (etapa da importação),
+ * Entradas: manutenção do painel (manterPainelDados, a cada 1 h desde dez/2026: só confere a versão), cadeia (etapa da importação),
  * menu Correios › "Importar coletas das transportadoras (Resumo_Tranportadora)" e importarTransportadora() no editor
  * (esses dois importam mesmo com a versão igual).
  * A conta que executa o script precisa de acesso de leitura à planilha de origem.
@@ -339,6 +339,6 @@ function regerarPainelPelaTransportadora_() {
   } catch (e) {
     marcarPainelPendente_();
     return 'Dados do painel: ' + (String(mensagemErro_(e)) === String(MSG_OCUPADO) ? 'outro processo em andamento; ' : mensagemErro_(e) + '; ') +
-      'serão regerados ao fim dele ou na manutenção (até 30 min).';
+      'serão regerados ao fim dele ou na manutenção (até 10 min).';
   }
 }
