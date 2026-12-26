@@ -59,9 +59,18 @@ function executarCadeiaCompleta(e) {
   removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
   gravarStatus_('cadeia', {
     estado: 'executando', etapa: 'importacao', inicio: Date.now(), fim: null, origem: origem, alertas: [], limpeza: null,
-    mensagem: 'Importando protocolos.'
+    tentativasImportacao: 0, mensagem: 'Importando protocolos.'
   });
+  return etapaImportacaoCadeia_(origem);
+}
 
+// Trava ocupada (ex.: tracking do IN ou de um acionador avulso) ou rodada de relatórios avulsa na hora da importação:
+// a cadeia espera e tenta de novo a cada ~1 min, até este limite (dez/2026; antes parava na importação com erro)
+const MAX_ESPERAS_IMPORTACAO_CADEIA = 120;
+
+// Etapa 1 da cadeia: protocolos + abas Retorno_Extensão, Base_Correios e Base_Transportadora (executarCadeiaCompleta e,
+// depois de uma espera pela trava, continuarCadeia)
+function etapaImportacaoCadeia_(origem) {
   // uma regeneração do Painel_JSON no fim da etapa, em vez de uma por importação (dez/2026; gs/PainelDados)
   const adiar = typeof comRegeneracaoAdiada_ === 'function' ? comRegeneracaoAdiada_ : function (fn) { return fn(); };
   let imp, ret, retAmazon, retMeli, correios, transp;
@@ -84,7 +93,16 @@ function executarCadeiaCompleta(e) {
     if (transp.importou && typeof regerarPainelDadosSeguro_ === 'function') regerarPainelDadosSeguro_('coletas das transportadoras');
   });
   if (!imp.ok) {
-    gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg });
+    const ocupada = imp.msg === MSG_OCUPADO || !!PropertiesService.getScriptProperties().getProperty(CRUZ_ESTADO_PROP);
+    const tentativas = Number(lerStatus_('cadeia').tentativasImportacao || 0) + 1;
+    if (ocupada && tentativas <= MAX_ESPERAS_IMPORTACAO_CADEIA) {
+      gravarStatus_('cadeia', { tentativasImportacao: tentativas,
+        mensagem: 'Aguardando outra execução terminar para importar os protocolos (tentativa ' + tentativas + ' de ' + MAX_ESPERAS_IMPORTACAO_CADEIA + '): ' + imp.msg });
+      agendarGatilho_(FUNCAO_CONTINUAR_CADEIA, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
+      return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia tenta de novo em ~1 min.';
+    }
+    gravarStatus_('cadeia', { estado: 'erro', fim: Date.now(), mensagem: 'Parou na importação: ' + imp.msg +
+      (ocupada ? ' (esperou ' + MAX_ESPERAS_IMPORTACAO_CADEIA + ' tentativas)' : '') });
     return 'Importação: ' + comPonto_(imp.msg) + ' A cadeia parou (relatórios e tracking não foram iniciados).';
   }
   gravarStatus_('cadeia', { mensagem: 'Importação: ' + correios.msg });
@@ -127,6 +145,11 @@ function continuarCadeia(e) {
   if (c.estado !== 'executando') return;
 
   let msg;
+  if (c.etapa === 'importacao') {
+    // a importação encontrou a trava ocupada: tenta de novo (etapaImportacaoCadeia_ reagenda sozinha)
+    console.log('Cadeia (importacao): ' + etapaImportacaoCadeia_(c.origem));
+    return;
+  }
   if (c.etapa === 'cruzamentos' || c.etapa === 'cruzamentosFinais') {
     const ids = relatoriosDaEtapa_(c.etapa);
     const depois = {};

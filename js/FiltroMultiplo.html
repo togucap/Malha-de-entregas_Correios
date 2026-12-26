@@ -99,7 +99,8 @@
       notificar(raiz);
     } else if (acao === 'todos') {
       itens(raiz).forEach(function (li) {
-        if (li.style.display !== 'none') li.querySelector('input[type="checkbox"]').checked = true;
+        var c = li.querySelector('input[type="checkbox"]'); // "Sem opções" não tem caixa
+        if (c && li.style.display !== 'none') c.checked = true;
       });
       notificar(raiz);
     } else if (acao === 'limpar') {

@@ -85,20 +85,39 @@ function menuCruzarPedido_(mk) {
 }
 
 function iniciarCruzamentoPedido_(mk) {
+  const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
   try {
     limparCruzamentoPedido_(mk);
     return executarCruzamentoPedido_(mk, { csv: null, semAvanco: 0 });
   } finally {
-    regerarPainelDadosSeguro_('cruzamento do Pedido (' + CRUZ_PEDIDO[mk].nome + ')'); // coluna Pedido da aba de retorno
+    regerarPainelNoCruzamentoPedido_(mk, inicio); // coluna Pedido da aba de retorno
     lock.releaseLock();
   }
+}
+
+/**
+ * Painel_JSON depois do cruzamento do Pedido (dez/2026; antes regerava em toda execução, também nas partes do CSV, e
+ * podia passar do limite de 6 min do Apps Script): só no fim da rodada e se couber no tempo; senão, numa execução
+ * própria (regerarPainelAgendado). Como regerarPainelNosCruzamentos_ (gs/Cruzamentos).
+ */
+function regerarPainelNoCruzamentoPedido_(mk, inicio) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(CRUZ_PEDIDO[mk].estadoProp)) { marcarPainelPendente_(); return; } // continua na próxima execução
+  const duracao = Number(props.getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
+  if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
+    marcarPainelPendente_();
+    agendarRegeneracaoPainel_();
+    return;
+  }
+  regerarPainelDadosSeguro_('cruzamento do Pedido (' + CRUZ_PEDIDO[mk].nome + ')');
 }
 
 function continuarCruzamentoPedido_(mk, e) {
   const m = CRUZ_PEDIDO[mk];
   removerGatilhos_(m.funcao, e && e.triggerUid);
+  const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) { // outra execução em andamento: tenta de novo depois
     agendarGatilho_(m.funcao, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
@@ -108,7 +127,7 @@ function continuarCruzamentoPedido_(mk, e) {
     const texto = PropertiesService.getScriptProperties().getProperty(m.estadoProp);
     if (!texto) return;
     console.log(executarCruzamentoPedido_(mk, JSON.parse(texto)));
-    regerarPainelDadosSeguro_('cruzamento do Pedido (' + m.nome + ')');
+    regerarPainelNoCruzamentoPedido_(mk, inicio);
   } finally {
     lock.releaseLock();
   }

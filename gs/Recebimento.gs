@@ -55,7 +55,8 @@ const RECEBIMENTO = {
   MAX_CODIGO: 60,
   MAX_CANDIDATAS: 50,  // o localizador achou mais que isso (trecho comum): confere a coluna inteira
   BLOCO_LEITURA: 2000, // linhas lidas de cada vez (de baixo para cima) ao procurar as bipagens do dia
-  MAX_LOTE: 200        // bipagens por chamada de painelRecebimentoRegistrar
+  MAX_LOTE: 200,       // bipagens por chamada de painelRecebimentoRegistrar
+  MARCA_GRAVADO_S: 6 * 60 * 60 // bipagem gravada fica marcada no cache (reenvio do mesmo lote não duplica)
 };
 
 // Índice das bases para a conferência no navegador (formato de aba/cache igual ao do Painel_JSON: lerJsonPainel_)
@@ -134,10 +135,25 @@ function painelRecebimentoRegistrar(lista) {
       txt(b.protocolo), txt(b.pedido), txt(b.parceiro), b.encontrado ? (b.prime ? 'Sim' : 'Não') : '', txt(b.status), txt(b.observacao), por,
       txt(b.base), txt(b.classificacao)];
   });
+  // Lote reenviado (dez/2026): o navegador tenta de novo depois de 90 s sem resposta, mas a primeira chamada pode ter
+  // gravado (planilha lenta). Cada bipagem gravada fica marcada no cache por 6 h e não é gravada de novo.
+  const marcas = itens.map(function (b) { return marcaGravacaoRecebimento_(b); });
   return comTravaRegistro_(20000, function () {
-    anexarRecebimento_(obterAbaRecebimento_(ss), linhas);
-    return JSON.stringify({ ok: true, ids: itens.map(function (b) { return b.id; }) });
+    const cache = CacheService.getScriptCache();
+    let ja = {};
+    try { ja = cache.getAll(marcas) || {}; } catch (e) { ja = {}; }
+    const novas = linhas.filter(function (l, i) { return !ja[marcas[i]]; });
+    anexarRecebimento_(obterAbaRecebimento_(ss), novas);
+    const gravadas = {};
+    marcas.forEach(function (m, i) { if (!ja[m]) gravadas[m] = '1'; });
+    try { if (novas.length) cache.putAll(gravadas, RECEBIMENTO.MARCA_GRAVADO_S); } catch (e) { /* sem a marca: só um reenvio poderia duplicar */ }
+    return JSON.stringify({ ok: true, ids: itens.map(function (b) { return b.id; }), repetidas: linhas.length - novas.length });
   }, 'Gravação das bipagens (Recebimento)');
+}
+
+// Identifica uma bipagem do navegador (id da sessão da tela + hora da leitura + código): chave do cache (até 250 caracteres)
+function marcaGravacaoRecebimento_(b) {
+  return ('RECEB_GRAV_' + String(b.ms || '') + '_' + String(b.id || '') + '_' + String(b.codigo || '').replace(/\s+/g, '')).slice(0, 240);
 }
 
 /**
