@@ -497,6 +497,23 @@ Número da autorização → `acompanharPedido` (SOAP) → `numero_etiqueta` →
 4. ~~Consultar os códigos de rastreio na API Rastro.~~ (feito — `Rastro.gs`); ~~integração Jadlog (14)~~ (feito — `Intelipost.gs`).
 5. Agendar atualização periódica (gatilho recorrente em `atualizarAutorizacoes`), respeitando cotas do `UrlFetchApp`.
 
+## Plano de ação guardado: planilhas satélite (NÃO implementado; dez/2026)
+
+Plano discutido com o usuário em 26/12/2026 e guardado como **plano, não como ação imediata**: só implementar quando ele pedir. Página com o fluxograma: https://claude.ai/artifact/1CJfSuAceuyy4xM5hzYFL5 (artifact privado do usuário).
+
+- **Ideia:** planilhas à parte (satélites), cada uma com o próprio projeto e acionador, leem e tratam os relatórios pesados do Drive no seu tempo e gravam um **pacote pronto** (JSON comprimido) no Drive. A central lê o pacote só quando a versão mudou, em vez de converter xlsx e ler o CSV em partes dentro da cadeia.
+- **Regra de separação:** vai para satélite o que só precisa do relatório de origem. Fica na central o que precisa do Protocolo, da autorização ou do `Código convertido`: importação (decidir o que é novo/duplicado), **tracking** (decisão do usuário: não vira satélite), Ordem de Serviço e Lista MSPC aplicadas à `Base_Dados` (pedido + rastreio), painéis, Recebimento, Pendências e ações manuais.
+- **Três satélites:**
+  - **S1 · Protocolos** — `Consolidado_Protocolos` (.xlsx) → `protocolos.json.gz` (colunas normalizadas, valor, produtos, etiqueta).
+  - **S2 · Parceiros** — `Consolidado_Anymarket_OUT` (.csv) → `parceiros.json.gz` (pedido → Parceiro, Pedido_Parceiro + mapa inverso, que deixaria automáticos os cruzamentos do `Pedido` Shopee/Amazon/Meli). Piloto sugerido.
+  - **S3 · Correios e assistência** — `Consolidado_Correios`, Ordem de Serviço (lida 1 vez, não 2) e Lista MSPC → `base_correios.json.gz` (o S3 vira dono da Base_Correios: consolidação, Classificação, OS × Base_Correios; a central guarda um espelho, como a Base_Transportadora), `os.json.gz` (pedido + rastreio → assistência), `mspc.json.gz`.
+  - Sem satélite novo: Retorno_Extensão ×3 (JSON pequeno), coletas (`Resumo_Tranportadora`) e triados (já seguem o modelo, com versão).
+- **Contrato do pacote:** arquivo único sobrescrito (mesmo ID) com `{ formato, satelite, versao, fonte: { arquivo, alteradoEm }, linhas, dados, inverso?, alterados? }`; o satélite grava o conteúdo e **só depois** a versão na descrição do arquivo. A central confere a descrição sem baixar; versão igual e base sem protocolos novos → pula a etapa; só protocolos novos → aplica nas linhas novas/vazias; versão nova → baixa, confere a versão de dentro (diferente = gravação em andamento, usa o anterior), `formato` desconhecido → erro sem gravar, anota a versão aplicada nas Propriedades. Satélite atrasado: a central segue com o último pacote e avisa (sugestão).
+- **Atenção:** na mesma conta, todos os projetos dividem a cota diária (6 h/dia de acionadores, 100 mil UrlFetch); os satélites ganham tempo de relógio, paralelismo e menos disputa pela trava/fila do Sheets, não cota. O tracking continua a etapa mais longa (limite da Intelipost, 300 pedidos/min).
+- **Fases propostas:** 0 medir a duração de cada etapa da cadeia; 1 contrato (`lerSatelite_`) + S2 com a opção `fonte: 'satelite' | 'drive'` (caminho antigo como reserva); 2 S1; 3 S3 (Base_Correios muda de dona, espelho na central); 4 luz por satélite na vista Cruzamentos, `alterados` (incremental) e cruzamentos do `Pedido` automáticos; 5 (opcional) Base_Correios fora da central (Recebimento/Pendências leem o pacote; menos células).
+- **Decisões em aberto (do usuário):** mesma conta ou outra (cota); frequência dos relatórios na origem (acionador de cada satélite); central espera ou segue com satélite atrasado; começar pelo piloto do Anymarket; Base_Correios só espelho (fase 3) ou fora da central (fase 5).
+- Satélites são outros projetos do Apps Script: no repositório, ficariam numa pasta própria (ex.: `satelites/`), com cópia do leitor de relatórios (`Relatorios.gs`) em cada um (biblioteca do Apps Script é mais lenta).
+
 ## Referências
 
 - Manual de integração Correios API: https://www.correios.com.br/atendimento/developers/arquivos/manual-para-integracao-correios-api
