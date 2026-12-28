@@ -361,13 +361,13 @@ function statusExecucoes() {
   };
 }
 
-// Situação dos satélites para o painel (cache de 10 min em gs/Satelites); script Satelites ausente ou erro = null
+// Situação dos satélites para o painel (cache de 10 min em gs/Satelites); Satelites antigo = { ausente }; erro = { erro }
 function lerSatelitesPainel_() {
   try {
-    return typeof situacaoSatelites_ === 'function' ? situacaoSatelites_(false) : null;
+    return typeof situacaoSatelites_ === 'function' ? situacaoSatelites_(false) : { ausente: true };
   } catch (e) {
     console.warn('Satélites (painel): ' + mensagemErro_(e));
-    return null;
+    return { erro: mensagemErro_(e) };
   }
 }
 

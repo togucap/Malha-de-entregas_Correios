@@ -202,8 +202,18 @@
   // satélites (fase 4): uma luz por pacote; servidor antigo (sem satelites) = cartão escondido
   function desenharSatelites(r) {
     var cartao = $('cartaoSatelites');
-    cartao.hidden = !r || !r.lista;
-    if (cartao.hidden) return;
+    if (!cartao) return;   // VistaCruzamentos antiga (sem o cartão)
+    cartao.hidden = false;
+    if (!r || !r.lista) {
+      // servidor sem a situação dos satélites: mostra o motivo em vez de esconder o cartão
+      var motivo = r && r.erro ? 'Erro ao conferir os satélites no servidor: ' + r.erro
+        : r && r.ausente ? 'O script Satelites do servidor é antigo (sem situacaoSatelites_): substitua o Satelites e reimplante o App da Web (Nova versão).'
+        : 'O servidor não mandou a situação dos satélites: substitua os scripts StatusExecucoes e Satelites e reimplante o App da Web (Gerenciar implantações › Editar › Nova versão).';
+      $('listaSatelites').innerHTML = '<li><span class="luz luz-p" data-estado="erro" aria-hidden="true"></span><div class="sat-texto">' +
+        '<div class="sat-nome">Sem dados dos satélites</div><div class="sat-titulo">' + escapar(motivo) + '</div></div></li>';
+      $('satelitesInfo').textContent = '';
+      return;
+    }
     $('listaSatelites').innerHTML = r.lista.map(function (s) {
       var detalhe = [s.pacote, s.relatorio, s.uso, s.usadoPor && s.usadoPor.length ? 'Usado por: ' + s.usadoPor.join(', ') + '.' : ''].filter(Boolean).join(' ');
       return '<li><span class="luz luz-p" data-estado="' + escapar(s.estado) + '" aria-hidden="true"></span><div class="sat-texto">' +
