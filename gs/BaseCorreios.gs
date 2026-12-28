@@ -27,6 +27,7 @@ const BASE_CORREIOS = {
   pasta: '1bm1oo_pf5nuay-DWKm_ZWfyGF7ChnZI2', // ID da pasta (ou do próprio arquivo) no Drive
   arquivo: 'Consolidado_Correios',             // .xlsx; achado com ou sem extensão
   abaRelatorio: '',                            // aba do relatório; vazio = primeira
+  satelite: 'correios', // dez/2026 (fase 3): pacote do satélite no lugar do .xlsx quando estiver em dia (gs/Satelites)
   aba: 'Base_Correios',                        // aba da planilha (criada se faltar)
   chave: 'Nº Autorização',
   colunas: [
@@ -156,7 +157,9 @@ function consolidarBaseCorreios_() {
   const registros = Object.create(null);
   const ordem = [];
   let semChave = 0, repetidos = 0;
-  const rel = percorrerRelatorio_(cfg.pasta, cfg.arquivo, cfg.abaRelatorio, cols.map(function (c) { return c.nome; }), function (v) {
+  // com o satélite em dia, o pacote dele no lugar do .xlsx (mesmas linhas e valores; gs/Satelites)
+  const fonte = { satelite: cfg.satelite, pasta: cfg.pasta, arquivo: cfg.arquivo, aba: cfg.abaRelatorio };
+  const rel = percorrerComSatelite_(fonte, cols.map(function (c) { return c.nome; }), function (v) {
     if (v.every(vazioBaseCorreios_)) return;
     const chave = chaveCruzamento_(valorBaseCorreios_(cols[jChave], v[jChave]));
     if (!chave) { semChave++; return; }
@@ -220,7 +223,8 @@ function consolidarBaseCorreios_() {
     (repetidos ? ', ' + repetidos + ' repetida(s) no relatório' : '') +
     (repetidasNaAba ? ', ' + repetidasNaAba + ' linha(s) repetida(s) na aba (só a primeira é atualizada)' : '') +
     '. Total na aba: ' + linhas.length + '.' +
-    (linhas.length ? ' ' + cls.coluna + ': ' + textoClasses.join(', ') + '.' : '');
+    (linhas.length ? ' ' + cls.coluna + ': ' + textoClasses.join(', ') + '.' : '') +
+    (rel.nota ? ' [' + rel.nota + ']' : '');
   if (!novas && !atualizadas && !classesMudaram) return resumo + ' Nada a alterar.';
 
   // 5) grava: formato das colunas antes (texto "@" antes de gravar, para o Sheets não converter códigos em número)

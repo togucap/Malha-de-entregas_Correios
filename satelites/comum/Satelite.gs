@@ -20,6 +20,11 @@
  * trabalho e a leitura continua na próxima execução (continuarSatelite em ~1 min, ou o próprio acionador de 10 min se o
  * Google atrasar). No fim junta as partes, grava o pacote e manda as partes para a lixeira. Relatório trocado no meio
  * da leitura: recomeça. Um .xlsx não tem partes: é lido inteiro numa execução (como na central).
+ *
+ * Vários pacotes num satélite (dez/2026, fase 3): SATELITE.pacotes = [{ id, nome, origem, colunas, destino, distintas }]
+ * (o resto vem do SATELITE e de SAT_PADRAO). Cada pacote tem o próprio estado (propriedades com "_<id>" no fim) e é
+ * tratado na ordem da lista; numa execução, uma leitura nova só começa se ainda não passou INICIAR_ATE_MS (senão fica
+ * para a continuação). Sem `pacotes`, o SATELITE é o único pacote, com as propriedades de antes (sem sufixo).
  */
 
 // Padrões; o ConfigSatelite de cada satélite define SATELITE (id, nome, origem, colunas, destino e o que mudar daqui)
@@ -28,6 +33,7 @@ const SAT_PADRAO = {
   pastaPartes: '',                 // vazio = cria "<destino.arquivo>_partes" no Meu Drive de quem executa
   TEMPO_LEITURA_MS: 4.5 * 60 * 1000, // leitura do CSV por execução (o Apps Script encerra aos 6 min)
   JUNTAR_ATE_MS: 2.5 * 60 * 1000,    // a junção das partes só começa na mesma execução se a leitura acabou antes disto
+  INICIAR_ATE_MS: 1.5 * 60 * 1000,   // com vários pacotes: leitura nova só começa antes disto (um .xlsx não pausa)
   INTERVALO_MIN: 10,               // acionador recorrente
   ESPERA_CONTINUACAO_MS: 60 * 1000,
   MAX_SEM_AVANCO: 5                // execuções seguidas sem gravar parte: desiste e recomeça do zero na próxima
@@ -39,22 +45,36 @@ function cfgSat_() {
   return Object.assign({}, SAT_PADRAO, SATELITE);
 }
 
+// Pacotes do satélite, cada um com a configuração completa e o sufixo das propriedades
+function pacotesSat_() {
+  const cfg = cfgSat_();
+  if (!cfg.pacotes || !cfg.pacotes.length) return [Object.assign({}, cfg, { sufixo: '' })];
+  return cfg.pacotes.map(function (p) {
+    if (!p.id) throw new Error('Pacote sem id no ConfigSatelite.');
+    return Object.assign({}, cfg, { pacotes: null }, p, { nome: p.nome || cfg.nome + ' · ' + p.id, sufixo: '_' + p.id });
+  });
+}
+
 function nomeColunaSat_(c) { return typeof c === 'string' ? c : c.nome; }
 
 const SAT_FORMATO = 1;
-const SAT_PROP = { ESTADO: 'SAT_ESTADO', ULTIMO: 'SAT_ULTIMO', PASTA: 'SAT_PASTA_PARTES', MSG: 'SAT_ULTIMA_MSG' };
+const SAT_PROP = { ESTADO: 'SAT_ESTADO', ULTIMO: 'SAT_ULTIMO', PASTA: 'SAT_PASTA_PARTES', MSG: 'SAT_ULTIMA_MSG', FORCAR: 'SAT_FORCAR' };
 const SAT_FUNCAO = { RECORRENTE: 'executarSatelite', CONTINUAR: 'continuarSatelite' };
+
+function propSat_(p, nome) { return nome + p.sufixo; }
 
 /* ---------- Entradas ---------- */
 
 // Executar uma vez depois de copiar os arquivos: cria o acionador de 10 min (e apaga os antigos deste projeto)
 function instalarSatelite() {
+  const cfg = cfgSat_();
+  pacotesSat_(); // confere a configuração antes de mexer nos acionadores
   ScriptApp.getProjectTriggers().forEach(function (t) {
     const f = t.getHandlerFunction();
     if (f === SAT_FUNCAO.RECORRENTE || f === SAT_FUNCAO.CONTINUAR) ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger(SAT_FUNCAO.RECORRENTE).timeBased().everyMinutes(cfgSat_().INTERVALO_MIN).create();
-  console.log(cfgSat_().nome + ': acionador de ' + cfgSat_().INTERVALO_MIN + ' min criado. Primeira geração agora.');
+  ScriptApp.newTrigger(SAT_FUNCAO.RECORRENTE).timeBased().everyMinutes(cfg.INTERVALO_MIN).create();
+  console.log(cfg.nome + ': acionador de ' + cfg.INTERVALO_MIN + ' min criado. Primeira geração agora.');
   trabalhar_(true);
 }
 
@@ -67,29 +87,34 @@ function continuarSatelite() {
   trabalhar_(false);
 }
 
-// Editor: gera o pacote de novo mesmo com o relatório igual
+// Editor: gera os pacotes de novo mesmo com os relatórios iguais (os que não couberem seguem na continuação)
 function gerarPacoteAgora() { trabalhar_(true); }
 
 // Editor: situação atual no registro de execuções
 function situacaoSatelite() {
   const props = PropertiesService.getScriptProperties();
-  const msg = [
-    'Última mensagem: ' + (props.getProperty(SAT_PROP.MSG) || '(nenhuma)'),
-    'Leitura em andamento: ' + (props.getProperty(SAT_PROP.ESTADO) ? 'sim' : 'não'),
-    'Último pacote: ' + (props.getProperty(SAT_PROP.ULTIMO) || '(nenhum)')
-  ].join('\n');
+  const msg = pacotesSat_().map(function (p) {
+    return [p.nome,
+      '  Última mensagem: ' + (props.getProperty(propSat_(p, SAT_PROP.MSG)) || '(nenhuma)'),
+      '  Leitura em andamento: ' + (props.getProperty(propSat_(p, SAT_PROP.ESTADO)) ? 'sim' : 'não'),
+      '  Último pacote: ' + (props.getProperty(propSat_(p, SAT_PROP.ULTIMO)) || '(nenhum)')].join('\n');
+  }).join('\n');
   console.log(msg);
   return msg;
 }
 
-// Editor: cancela a leitura em andamento (partes para a lixeira); o próximo acionador recomeça se o relatório mudou
+// Editor: cancela as leituras em andamento (partes para a lixeira); o próximo acionador recomeça se o relatório mudou
 function cancelarLeituraSatelite() {
   const props = PropertiesService.getScriptProperties();
-  const estado = lerJson_(SAT_PROP.ESTADO);
-  if (estado) apagarPartes_(estado.partes);
-  props.deleteProperty(SAT_PROP.ESTADO);
+  pacotesSat_().forEach(function (p) {
+    const estado = lerJson_(propSat_(p, SAT_PROP.ESTADO));
+    if (!estado) return;
+    apagarPartes_(estado.partes);
+    props.deleteProperty(propSat_(p, SAT_PROP.ESTADO));
+    registrar_(p, 'parado', 'Leitura cancelada no editor.');
+  });
+  props.deleteProperty(SAT_PROP.FORCAR);
   removerContinuacao_();
-  registrar_('parado', 'Leitura cancelada no editor.');
 }
 
 /* ---------- Trabalho ---------- */
@@ -99,51 +124,78 @@ function trabalhar_(forcar) {
   if (!lock.tryLock(1000)) { console.log('Outra execução do satélite em andamento.'); return; }
   try {
     return trabalharComTrava_(forcar);
-  } catch (e) {
-    registrar_('erro', 'Erro: ' + mensagemErro_(e) + ' (o próximo acionador tenta de novo).');
-    throw e;
   } finally {
     lock.releaseLock();
   }
 }
 
+// Cada pacote na ordem; para no primeiro que precisar continuar depois
 function trabalharComTrava_(forcar) {
   const inicio = Date.now();
-  const cfg = cfgSat_();
   const props = PropertiesService.getScriptProperties();
-  const o = cfg.origem;
+  const pacotes = pacotesSat_();
+  let forcados = forcar ? pacotes.map(function (p) { return p.id || ''; }) : (lerJson_(SAT_PROP.FORCAR) || []);
+  if (forcar) props.setProperty(SAT_PROP.FORCAR, JSON.stringify(forcados));
+  let erro = null;
+  for (let k = 0; k < pacotes.length; k++) {
+    const p = pacotes[k];
+    let r;
+    try {
+      r = trabalharPacote_(p, inicio, forcados.indexOf(p.id || '') >= 0, pacotes.length > 1);
+    } catch (e) {
+      registrar_(p, 'erro', 'Erro: ' + mensagemErro_(e) + ' (o próximo acionador tenta de novo).');
+      erro = erro || e;
+      r = 'erro';
+    }
+    if (r === 'feito' || r === 'erro') {
+      forcados = forcados.filter(function (id) { return id !== (p.id || ''); });
+      if (forcados.length) props.setProperty(SAT_PROP.FORCAR, JSON.stringify(forcados)); else props.deleteProperty(SAT_PROP.FORCAR);
+    }
+    if (r === 'continua') return; // continuação já agendada
+    if (r === 'adiado') { agendarContinuacao_(p); console.log(p.nome + ': fica para a próxima execução (tempo).'); return; }
+  }
+  if (erro) throw erro;
+}
+
+// 'nada' (em dia) | 'feito' (pacote gravado) | 'continua' (leitura parcial) | 'adiado' (sem tempo para começar)
+function trabalharPacote_(p, inicio, forcar, varios) {
+  const props = PropertiesService.getScriptProperties();
+  const o = p.origem;
   const arq = acharArquivoRelatorio_(o.pasta, o.arquivo);
   const atual = { id: arq.getId(), nome: arq.getName(), atualizado: arq.getLastUpdated().getTime(), tamanho: arq.getSize() };
+  const PE = propSat_(p, SAT_PROP.ESTADO);
 
-  let estado = lerJson_(SAT_PROP.ESTADO);
+  let estado = lerJson_(PE);
   if (estado && (estado.fonte.id !== atual.id || estado.fonte.atualizado !== atual.atualizado)) {
     apagarPartes_(estado.partes);
     estado = null;
-    console.log('O relatório mudou durante a leitura: recomeça do início.');
+    props.deleteProperty(PE);
+    console.log(p.nome + ': o relatório mudou durante a leitura: recomeça do início.');
   }
   if (!estado) {
-    const ultimo = lerJson_(SAT_PROP.ULTIMO);
+    const ultimo = lerJson_(propSat_(p, SAT_PROP.ULTIMO));
     if (!forcar && ultimo && ultimo.fonteId === atual.id && ultimo.fonteAtualizado === atual.atualizado) {
-      console.log('Pacote em dia com ' + atual.nome + ' (' + quando_(atual.atualizado) + '): nada a fazer.');
-      return;
+      console.log(p.nome + ': pacote em dia com ' + atual.nome + ' (' + quando_(atual.atualizado) + '): nada a fazer.');
+      return 'nada';
     }
-    estado = { fonte: atual, inicio: inicio, partes: [], retomada: null, linhasRelatorio: 0, lido: false, execucoes: 0, semAvanco: 0 };
   }
+  if (varios && Date.now() - inicio > p.INICIAR_ATE_MS) return 'adiado';
+  if (!estado) estado = { fonte: atual, inicio: inicio, partes: [], retomada: null, linhasRelatorio: 0, lido: false, execucoes: 0, semAvanco: 0 };
   estado.execucoes++;
   estado.semAvanco++;
-  if (estado.semAvanco > cfg.MAX_SEM_AVANCO) {
+  if (estado.semAvanco > p.MAX_SEM_AVANCO) {
     apagarPartes_(estado.partes);
-    props.deleteProperty(SAT_PROP.ESTADO);
-    registrar_('erro', cfg.MAX_SEM_AVANCO + ' execuções seguidas sem avanço (encerradas pelo Apps Script?): leitura descartada; recomeça no próximo acionador.');
-    return;
+    props.deleteProperty(PE);
+    registrar_(p, 'erro', p.MAX_SEM_AVANCO + ' execuções seguidas sem avanço (encerradas pelo Apps Script?): leitura descartada; recomeça no próximo acionador.');
+    return 'erro';
   }
-  props.setProperty(SAT_PROP.ESTADO, JSON.stringify(estado)); // execução encerrada à força conta como sem avanço
+  props.setProperty(PE, JSON.stringify(estado)); // execução encerrada à força conta como sem avanço
 
   let linhasAgora = [];
   if (!estado.lido) {
     const vistos = Object.create(null);
-    const distintas = cfg.distintas;
-    const rel = percorrerRelatorio_(o.pasta, o.arquivo, o.aba, cfg.colunas, function (v) {
+    const distintas = p.distintas;
+    const rel = percorrerRelatorio_(o.pasta, o.arquivo, o.aba, p.colunas, function (v) {
       const l = v.map(valorPacote_);
       if (l.every(function (x) { return x === ''; })) return;
       if (distintas) {
@@ -152,23 +204,23 @@ function trabalharComTrava_(forcar) {
         vistos[k] = 1;
       }
       linhasAgora.push(l);
-    }, inicio + cfg.TEMPO_LEITURA_MS, estado.retomada);
+    }, inicio + p.TEMPO_LEITURA_MS, estado.retomada);
     estado.linhasRelatorio = rel.linhas;
     if (!rel.retomada) estado.ausentes = rel.ausentes || [];
     estado.retomada = rel.retomada;
     estado.lido = !rel.retomada;
-    const sobra = estado.lido && Date.now() - inicio < cfg.JUNTAR_ATE_MS;
+    const sobra = estado.lido && Date.now() - inicio < p.JUNTAR_ATE_MS;
     if (!sobra && linhasAgora.length) { // guarda a parte; a junção fica para a próxima execução
-      estado.partes.push(gravarParte_(estado, linhasAgora));
+      estado.partes.push(gravarParte_(p, estado, linhasAgora));
       linhasAgora = [];
     }
     estado.semAvanco = 0;
     if (!sobra) {
-      props.setProperty(SAT_PROP.ESTADO, JSON.stringify(estado));
-      agendarContinuacao_();
+      props.setProperty(PE, JSON.stringify(estado));
+      agendarContinuacao_(p);
       const pct = rel.retomada ? Math.floor(100 * rel.retomada.posicao / rel.retomada.tamanho) + '% lido' : 'leitura concluída';
-      registrar_('andamento', atual.nome + ': ' + pct + ' (' + estado.linhasRelatorio + ' linhas, ' + estado.partes.length + ' parte(s)); continua em ~1 min.');
-      return;
+      registrar_(p, 'andamento', atual.nome + ': ' + pct + ' (' + estado.linhasRelatorio + ' linhas, ' + estado.partes.length + ' parte(s)); continua em ~1 min.');
+      return 'continua';
     }
   }
 
@@ -177,7 +229,7 @@ function trabalharComTrava_(forcar) {
   const linhas = [];
   const juntar = function (lista) {
     lista.forEach(function (l) {
-      if (cfg.distintas) {
+      if (p.distintas) {
         const k = JSON.stringify(l);
         if (vistos[k]) return;
         vistos[k] = 1;
@@ -190,21 +242,22 @@ function trabalharComTrava_(forcar) {
 
   const versao = String(Date.now());
   const pacote = {
-    formato: SAT_FORMATO, satelite: cfg.id, versao: versao, geradoEm: Number(versao),
-    fonte: estado.fonte, colunas: cfg.colunas.map(nomeColunaSat_), ausentes: estado.ausentes || [], linhasRelatorio: estado.linhasRelatorio, linhas: linhas
+    formato: SAT_FORMATO, satelite: p.id, versao: versao, geradoEm: Number(versao), distintas: !!p.distintas,
+    fonte: estado.fonte, colunas: p.colunas.map(nomeColunaSat_), ausentes: estado.ausentes || [], linhasRelatorio: estado.linhasRelatorio, linhas: linhas
   };
   const texto = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(pacote), 'application/json')).getBytes());
-  const arquivo = gravarPacote_(texto);
+  const arquivo = gravarPacote_(p, texto);
   const desc = { formato: SAT_FORMATO, versao: versao, fonteId: estado.fonte.id, fonteAtualizado: estado.fonte.atualizado,
-    linhas: linhas.length, linhasRelatorio: estado.linhasRelatorio, geradoEm: Number(versao) };
+    linhas: linhas.length, linhasRelatorio: estado.linhasRelatorio, geradoEm: Number(versao), distintas: !!p.distintas };
   arquivo.setDescription(JSON.stringify(desc)); // por último: a central só confia no pacote com a descrição da mesma versão
 
-  props.setProperty(SAT_PROP.ULTIMO, JSON.stringify(desc));
-  props.deleteProperty(SAT_PROP.ESTADO);
-  removerContinuacao_();
+  props.setProperty(propSat_(p, SAT_PROP.ULTIMO), JSON.stringify(desc));
+  props.deleteProperty(PE);
+  if (estado.partes.length) removerContinuacao_();
   apagarPartes_(estado.partes);
-  registrar_('ok', 'Pacote gravado: ' + linhas.length + ' linha(s) distinta(s) de ' + estado.linhasRelatorio + ' do ' + estado.fonte.nome +
+  registrar_(p, 'ok', 'Pacote gravado: ' + linhas.length + ' linha(s)' + (p.distintas ? ' distinta(s)' : '') + ' de ' + estado.linhasRelatorio + ' do ' + estado.fonte.nome +
     ' (' + quando_(estado.fonte.atualizado) + '), ' + Math.round(texto.length / 1024) + ' KB, em ' + estado.execucoes + ' execução(ões).');
+  return 'feito';
 }
 
 // Valor do relatório no pacote: texto, número e sim/não como vêm (CSV é só texto); data = { "$d": ms }
@@ -219,8 +272,8 @@ function valorPacote_(v) {
 /* ---------- Arquivos ---------- */
 
 // Sobrescreve o pacote (mantém o ID); cria se não existir
-function gravarPacote_(texto) {
-  const d = cfgSat_().destino;
+function gravarPacote_(p, texto) {
+  const d = p.destino;
   const pasta = DriveApp.getFolderById(d.pasta);
   const it = pasta.searchFiles('title = "' + d.arquivo.replace(/(["\\])/g, '\\$1') + '" and trashed = false');
   let arquivo = null;
@@ -238,21 +291,22 @@ function gravarPacote_(texto) {
   return arquivo;
 }
 
-function pastaPartes_() {
-  if (cfgSat_().pastaPartes) return DriveApp.getFolderById(cfgSat_().pastaPartes);
+function pastaPartes_(p) {
+  if (p.pastaPartes) return DriveApp.getFolderById(p.pastaPartes);
   const props = PropertiesService.getScriptProperties();
-  const id = props.getProperty(SAT_PROP.PASTA);
+  const PP = propSat_(p, SAT_PROP.PASTA);
+  const id = props.getProperty(PP);
   if (id) {
-    try { const p = DriveApp.getFolderById(id); if (!p.isTrashed()) return p; } catch (e) { /* apagada: cria outra */ }
+    try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* apagada: cria outra */ }
   }
-  const nova = DriveApp.createFolder(cfgSat_().destino.arquivo + '_partes');
-  props.setProperty(SAT_PROP.PASTA, nova.getId());
+  const nova = DriveApp.createFolder(p.destino.arquivo + '_partes');
+  props.setProperty(PP, nova.getId());
   return nova;
 }
 
-function gravarParte_(estado, linhas) {
+function gravarParte_(p, estado, linhas) {
   const texto = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(linhas), 'application/json')).getBytes());
-  return pastaPartes_().createFile(Utilities.newBlob(texto, 'text/plain', 'parte_' + estado.inicio + '_' + estado.partes.length)).getId();
+  return pastaPartes_(p).createFile(Utilities.newBlob(texto, 'text/plain', 'parte_' + estado.inicio + '_' + estado.partes.length)).getId();
 }
 
 function lerParte_(id) {
@@ -268,9 +322,9 @@ function apagarPartes_(ids) {
 
 /* ---------- Acionadores, estado e mensagens ---------- */
 
-function agendarContinuacao_() {
+function agendarContinuacao_(p) {
   removerContinuacao_();
-  ScriptApp.newTrigger(SAT_FUNCAO.CONTINUAR).timeBased().after(cfgSat_().ESPERA_CONTINUACAO_MS).create();
+  ScriptApp.newTrigger(SAT_FUNCAO.CONTINUAR).timeBased().after((p || cfgSat_()).ESPERA_CONTINUACAO_MS).create();
 }
 
 // Apaga os acionadores de continuação (o recorrente fica); uma continuação por vez basta
@@ -284,10 +338,10 @@ function lerJson_(prop) {
   try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(prop) || 'null'); } catch (e) { return null; }
 }
 
-function registrar_(estado, msg) {
+function registrar_(p, estado, msg) {
   const texto = quando_(Date.now()) + ' [' + estado + '] ' + msg;
-  try { PropertiesService.getScriptProperties().setProperty(SAT_PROP.MSG, texto.slice(0, 8000)); } catch (e) { /* só diagnóstico */ }
-  (estado === 'erro' ? console.warn : console.log)(cfgSat_().nome + ': ' + msg);
+  try { PropertiesService.getScriptProperties().setProperty(propSat_(p, SAT_PROP.MSG), texto.slice(0, 8000)); } catch (e) { /* só diagnóstico */ }
+  (estado === 'erro' ? console.warn : console.log)(p.nome + ': ' + msg);
 }
 
 function quando_(ms) {

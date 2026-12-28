@@ -66,6 +66,7 @@ const CRUZAMENTOS = [
     chaveBase: 'Controle do Cliente',
     chaveRelatorio: 'Nº Ordem de Serviço',
     prefixoChave: 'SO', // só "Controle do Cliente" que começa com SO; os demais são ignorados
+    satelite: 'ordemServico', // dez/2026 (fase 3): pacote do satélite no lugar do relatório quando estiver em dia
     colunas: [
       { relatorio: 'Nome do produto', base: 'Nome do produto', maxCaracteres: 50 }, // no relatório o nome vem repetido e longo
       { relatorio: 'Número do Pedido', base: 'Número do Pedido', texto: true }
@@ -80,6 +81,7 @@ const CRUZAMENTOS = [
     chaveBase: 'Pedido',
     chaveRelatorio: 'Número do Pedido',
     rastreioRelatorio: 'Código do Rastreio da Postagem',
+    satelite: 'ordemServico', // o mesmo pacote do osCorreios (o relatório deixa de ser lido duas vezes na cadeia)
     aposTracking: true, // pedido + rastreio: precisa do "Código convertido" já atualizado pelo tracking (dez/2026)
     colunas: [{ relatorio: 'Nome da Assistência Técnica', base: 'Assistencia_Tecnica' }]
   },
@@ -92,6 +94,7 @@ const CRUZAMENTOS = [
     chaveBase: 'Pedido',
     chaveRelatorio: 'Num do pedido',
     ignorarLinhasDe: 'ordemServico', // linha com Ordem de Serviço (pedido + rastreio) não é cruzada aqui
+    satelite: 'listaMspc', // dez/2026 (fase 3)
     aposTracking: true, // depende da Ordem de serviço da mesma rodada
     colunas: [{ base: 'Entrada_Lista', presenca: true }]
   }

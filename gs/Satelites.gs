@@ -17,7 +17,8 @@
  * Atrasado = o relatório mudou depois do pacote: a central lê o relatório (usarAtrasado: false, padrão do piloto).
  *
  * Quem usa: os cruzamentos com `satelite: '<id>'` (Cruzamentos.gs e CruzamentoShopee.gs), no começo de uma leitura
- * (rodada retomada no meio do CSV continua pelo CSV), e a importação de protocolos (Importacao.gs, satelite: 'protocolos').
+ * (rodada retomada no meio do CSV continua pelo CSV), a importação de protocolos (Importacao.gs, satelite: 'protocolos')
+ * e a importação da Base_Correios (BaseCorreios.gs, satelite: 'correios'; fase 3).
  * Valores do pacote: texto, número, sim/não e data ({ "$d": ms } -> Date), como o relatório entregaria.
  */
 
@@ -35,13 +36,35 @@ const SATELITES = {
     arquivo: 'Satelite_Protocolos',
     fonte: 'satelite',
     usarAtrasado: false
+  },
+  // fase 3 (dez/2026): um projeto satélite ("Satélite Correios e assistência") grava os três pacotes abaixo
+  correios: {
+    nome: 'Satélite Correios (Consolidado_Correios)',
+    pasta: '1bm1oo_pf5nuay-DWKm_ZWfyGF7ChnZI2', // a mesma pasta do Consolidado_Correios
+    arquivo: 'Satelite_Correios',
+    fonte: 'satelite',
+    usarAtrasado: false
+  },
+  ordemServico: {
+    nome: 'Satélite Ordem de serviço',
+    pasta: '15e1QbjoUii-tvNa180pwRcAKJTyxQlkP', // a mesma pasta do Relatorio Ordem de Serviço - Consolidado
+    arquivo: 'Satelite_OrdemServico',
+    fonte: 'satelite',
+    usarAtrasado: false
+  },
+  listaMspc: {
+    nome: 'Satélite Lista MSPC',
+    pasta: '12d0yusktFNnojVKtxlLHGXGUiE-7ivNc', // a mesma pasta da Lista MSPC
+    arquivo: 'Satelite_ListaMSPC',
+    fonte: 'satelite',
+    usarAtrasado: false
   }
 };
 
 const SATELITE_FORMATO = 1;
 const SATELITE_PROP_USO = 'SATELITE_USO_'; // + id: último uso pela central { em, ok, msg } (diagnóstico)
 
-// Pacote já baixado nesta execução (versao -> pacote): os cruzamentos do Pedido e o da base leem o mesmo
+// Pacote já baixado nesta execução (id|versao -> pacote): os cruzamentos do Pedido e o da base leem o mesmo
 const SATELITE_MEMO_ = {};
 
 /**
@@ -71,13 +94,14 @@ function pacoteSatelite_(id, c, colunas) {
         quando(desc.fonteAtualizado) + (desc.fonteId === relId ? '' : ', outro arquivo') + ')' };
     }
 
-    let p = SATELITE_MEMO_[desc.versao];
+    const memo = id + '|' + desc.versao;
+    let p = SATELITE_MEMO_[memo];
     if (!p) {
       const texto = arq.getBlob().getDataAsString();
       p = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(texto), 'application/x-gzip')).getDataAsString());
       if (!p || String(p.versao) !== String(desc.versao)) return { ok: false, motivo: 'pacote sendo gravado agora (versão do arquivo diferente da descrição)' };
       if (p.formato !== SATELITE_FORMATO || !Array.isArray(p.colunas) || !Array.isArray(p.linhas)) return { ok: false, motivo: 'pacote inválido' };
-      SATELITE_MEMO_[desc.versao] = p;
+      SATELITE_MEMO_[memo] = p;
     }
     // coluna pedida: no pacote (posição) ou ausente do relatório (só as opcionais; vazia, como no relatório)
     const norm = p.colunas.map(normalizarTexto_);
@@ -100,7 +124,7 @@ function pacoteSatelite_(id, c, colunas) {
       nome: (p.fonte && p.fonte.nome) || c.arquivo,
       linhasRelatorio: Number(p.linhasRelatorio) || p.linhas.length,
       ausentes: ausentes,
-      nota: 'via ' + cfg.nome + ' (pacote de ' + quando(p.geradoEm) + ', ' + p.linhas.length + ' linha(s) distinta(s)' +
+      nota: 'via ' + cfg.nome + ' (pacote de ' + quando(p.geradoEm) + ', ' + p.linhas.length + ' linha(s)' + (p.distintas === false ? '' : ' distinta(s)') +
         (emDia ? '' : '; ATRASADO: relatório atualizado em ' + quando(relAtualizado)) + ')',
       percorrer: function (aoLer) {
         for (let i = 0; i < p.linhas.length; i++) {
@@ -181,6 +205,7 @@ function conferirSatelites() {
     const usados = CRUZAMENTOS.concat(typeof CRUZ_PEDIDO !== 'undefined'
       ? Object.keys(CRUZ_PEDIDO).map(function (k) { return CRUZ_PEDIDO[k].cruzamento; }) : [])
       .concat(typeof IMPORTACAO_PROTOCOLOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação de protocolos' }, IMPORTACAO_PROTOCOLOS)] : [])
+      .concat(typeof BASE_CORREIOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação da Base_Correios' }, BASE_CORREIOS)] : [])
       .filter(function (c) { return c.satelite === id; });
     const partes = [cfg.nome + (cfg.fonte === 'satelite' ? '' : ' (DESLIGADO: fonte "' + cfg.fonte + '")') + ':'];
     try {
@@ -190,7 +215,7 @@ function conferirSatelites() {
       if (!arq) partes.push('pacote "' + cfg.arquivo + '" ainda não gerado.');
       else if (!desc) partes.push('pacote sem descrição (gravação em andamento?).');
       else {
-        partes.push('pacote de ' + quando(desc.geradoEm) + ', ' + desc.linhas + ' linha(s) distinta(s) de ' + desc.linhasRelatorio + '.');
+        partes.push('pacote de ' + quando(desc.geradoEm) + ', ' + desc.linhas + ' linha(s)' + (desc.distintas === false ? '' : ' distinta(s)') + ' de ' + desc.linhasRelatorio + '.');
         if (usados[0]) {
           const rel = acharArquivoRelatorio_(usados[0].pasta, usados[0].arquivo);
           const emDia = desc.fonteId === rel.getId() && Number(desc.fonteAtualizado) >= rel.getLastUpdated().getTime();
