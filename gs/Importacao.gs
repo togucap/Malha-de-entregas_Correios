@@ -18,6 +18,7 @@ const IMPORTACAO_PROTOCOLOS = {
   pasta: '1ToW75FtXeEYTDGD7261WAuze8Af-t3rB', // ID da pasta (ou do próprio arquivo) no Drive
   arquivo: 'Consolidado_Protocolos',          // .xlsx; achado com ou sem extensão
   aba: '',                                    // aba do relatório; vazio = primeira
+  satelite: 'protocolos', // dez/2026: pacote do Satélite Protocolos no lugar do .xlsx quando estiver em dia (gs/Satelites)
   chave: 'Protocolo',
   obrigatoria: 'Autorização Postagem',        // linha sem esta informação não fica na base
   // colunas copiadas do relatório para a base (o relatório tem mais; as demais são ignoradas)
@@ -99,7 +100,8 @@ function importar_() {
   const valorRel = valores.map(function () { return Object.create(null); });
   let relSemAutorizacao = 0, relRepetidos = 0;
   const pedidas = imp.colunas.concat(valores.map(function (x) { return { nome: x.relatorio, opcional: true }; }));
-  const rel = percorrerRelatorio_(imp.pasta, imp.arquivo, imp.aba, pedidas, function (v) {
+  // com o Satélite Protocolos em dia, o pacote dele no lugar do .xlsx (mesmas linhas e valores; gs/Satelites)
+  const rel = percorrerComSatelite_(imp, pedidas, function (v) {
     const chave = chaveCruzamento_(v[jChave]);
     if (!chave) return;
     valores.forEach(function (x, k) {
@@ -174,7 +176,8 @@ function importar_() {
     (nomesValor ? ', ' + valoresAtualizados + ' protocolo(s) já existente(s) atualizado(s) em ' + nomesValor : '') +
     '. Total na base: ' + final.length + '.' +
     (semColuna.length ? ' Atenção: coluna(s) ' + semColuna.map(function (x) { return '"' + x.relatorio + '"'; }).join(', ') +
-      ' não encontrada(s) no relatório; ' + semColuna.map(function (x) { return x.base; }).join(', ') + ' não atualizada(s).' : '');
+      ' não encontrada(s) no relatório; ' + semColuna.map(function (x) { return x.base; }).join(', ') + ' não atualizada(s).' : '') +
+    (rel.nota ? ' [' + rel.nota + ']' : '');
   if (!adicionados && !duplicados && !semAutorizacao && !vazias && !valoresAtualizados) return resumo + ' Nada a alterar.';
 
   // 4) grava: cópia de segurança, bloco novo por cima e limpa as linhas que sobraram no fim

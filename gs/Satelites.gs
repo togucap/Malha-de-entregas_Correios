@@ -17,7 +17,8 @@
  * Atrasado = o relatório mudou depois do pacote: a central lê o relatório (usarAtrasado: false, padrão do piloto).
  *
  * Quem usa: os cruzamentos com `satelite: '<id>'` (Cruzamentos.gs e CruzamentoShopee.gs), no começo de uma leitura
- * (rodada retomada no meio do CSV continua pelo CSV).
+ * (rodada retomada no meio do CSV continua pelo CSV), e a importação de protocolos (Importacao.gs, satelite: 'protocolos').
+ * Valores do pacote: texto, número, sim/não e data ({ "$d": ms } -> Date), como o relatório entregaria.
  */
 
 const SATELITES = {
@@ -27,6 +28,13 @@ const SATELITES = {
     arquivo: 'Satelite_Anymarket',              // nome do pacote (sem extensão), gravado pelo satélite
     fonte: 'satelite',                         // 'satelite' = usa o pacote em dia; 'drive' = sempre o relatório (desliga o piloto)
     usarAtrasado: false                        // true = usa o pacote mesmo com o relatório mais novo (dados um pouco antigos)
+  },
+  protocolos: {
+    nome: 'Satélite Protocolos',
+    pasta: '1ToW75FtXeEYTDGD7261WAuze8Af-t3rB', // a mesma pasta do Consolidado_Protocolos
+    arquivo: 'Satelite_Protocolos',
+    fonte: 'satelite',
+    usarAtrasado: false
   }
 };
 
@@ -71,21 +79,33 @@ function pacoteSatelite_(id, c, colunas) {
       if (p.formato !== SATELITE_FORMATO || !Array.isArray(p.colunas) || !Array.isArray(p.linhas)) return { ok: false, motivo: 'pacote inválido' };
       SATELITE_MEMO_[desc.versao] = p;
     }
+    // coluna pedida: no pacote (posição) ou ausente do relatório (só as opcionais; vazia, como no relatório)
     const norm = p.colunas.map(normalizarTexto_);
-    const idx = colunas.map(function (col) { return norm.indexOf(normalizarTexto_(typeof col === 'string' ? col : col.nome)); });
-    const faltam = colunas.filter(function (col, k) { return idx[k] < 0; });
+    const ausentesRel = (p.ausentes || []).map(normalizarTexto_);
+    const nomeCol = function (col) { return typeof col === 'string' ? col : col.nome; };
+    const idx = colunas.map(function (col) { return norm.indexOf(normalizarTexto_(nomeCol(col))); });
+    const ausentes = [];
+    const faltam = [];
+    colunas.forEach(function (col, k) {
+      const nome = nomeCol(col);
+      const fora = ausentesRel.indexOf(normalizarTexto_(nome)) >= 0;
+      if (idx[k] >= 0 && !fora) return;
+      if (fora && typeof col !== 'string' && col.opcional) { idx[k] = -1; ausentes.push(nome); return; }
+      faltam.push(nome + (fora ? ' (não está no relatório)' : ''));
+    });
     if (faltam.length) return { ok: false, motivo: 'pacote sem a(s) coluna(s) ' + faltam.join(', ') };
 
     return {
       ok: true,
       nome: (p.fonte && p.fonte.nome) || c.arquivo,
       linhasRelatorio: Number(p.linhasRelatorio) || p.linhas.length,
+      ausentes: ausentes,
       nota: 'via ' + cfg.nome + ' (pacote de ' + quando(p.geradoEm) + ', ' + p.linhas.length + ' linha(s) distinta(s)' +
         (emDia ? '' : '; ATRASADO: relatório atualizado em ' + quando(relAtualizado)) + ')',
       percorrer: function (aoLer) {
         for (let i = 0; i < p.linhas.length; i++) {
           const l = p.linhas[i];
-          aoLer(idx.map(function (k) { return l[k] == null ? '' : l[k]; }));
+          aoLer(idx.map(function (k) { return valorDoPacote_(k < 0 ? '' : l[k]); }));
         }
       }
     };
@@ -104,7 +124,7 @@ function percorrerComSatelite_(c, colunas, aoLer, prazo, retomada) {
     anotarUsoSatelite_(c.satelite, p);
     if (p.ok) {
       p.percorrer(aoLer);
-      return { nome: p.nome, linhas: p.linhasRelatorio, retomada: null, ausentes: [], nota: p.nota };
+      return { nome: p.nome, linhas: p.linhasRelatorio, retomada: null, ausentes: p.ausentes, nota: p.nota };
     }
     return comNotaSatelite_(percorrerRelatorio_(c.pasta, c.arquivo, c.aba, colunas, aoLer, prazo, retomada),
       p.silencioso ? '' : 'lido do relatório: ' + p.motivo);
@@ -127,6 +147,13 @@ function anotarUsoSatelite_(id, p) {
     PropertiesService.getScriptProperties().setProperty(SATELITE_PROP_USO + id,
       JSON.stringify({ em: Date.now(), ok: !!p.ok, msg: p.ok ? p.nota : p.motivo }));
   } catch (e) { /* só diagnóstico */ }
+}
+
+// Valor do pacote -> valor como o relatório entregaria (data guardada como { $d: ms })
+function valorDoPacote_(v) {
+  if (v == null) return '';
+  if (typeof v === 'object') return v.$d != null ? new Date(Number(v.$d)) : '';
+  return v;
 }
 
 // Pacote do satélite na pasta (o atualizado mais recentemente, se houver mais de um com o nome)
@@ -153,6 +180,7 @@ function conferirSatelites() {
     const cfg = SATELITES[id];
     const usados = CRUZAMENTOS.concat(typeof CRUZ_PEDIDO !== 'undefined'
       ? Object.keys(CRUZ_PEDIDO).map(function (k) { return CRUZ_PEDIDO[k].cruzamento; }) : [])
+      .concat(typeof IMPORTACAO_PROTOCOLOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação de protocolos' }, IMPORTACAO_PROTOCOLOS)] : [])
       .filter(function (c) { return c.satelite === id; });
     const partes = [cfg.nome + (cfg.fonte === 'satelite' ? '' : ' (DESLIGADO: fonte "' + cfg.fonte + '")') + ':'];
     try {

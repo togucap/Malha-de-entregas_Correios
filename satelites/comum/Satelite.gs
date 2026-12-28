@@ -1,39 +1,45 @@
 /**
- * Satélite Anymarket (piloto das planilhas satélite, dez/2026; plano em CLAUDE.md).
+ * Motor das planilhas satélite (dez/2026; plano em CLAUDE.md, "Planilhas satélite"). O MESMO arquivo em todo satélite.
  *
- * Projeto do Apps Script SEPARADO da central (script.google.com > Novo projeto), com três arquivos:
- *   Satelite (este), Apoio (satelites/anymarket/Apoio.gs) e Relatorios (cópia sem mudança de gs/Relatorios.gs).
+ * Cada satélite é um projeto do Apps Script SEPARADO da central (script.google.com > Novo projeto) com quatro arquivos:
+ *   Satelite (este, satelites/comum/Satelite.gs), Apoio (satelites/comum/Apoio.gs), Relatorios (cópia sem mudança de
+ *   gs/Relatorios.gs) e ConfigSatelite (o do satélite: satelites/anymarket/ConfigSatelite.gs, satelites/protocolos/…).
  * Depois de copiar, executar uma vez instalarSatelite() (autoriza e cria o acionador de 10 min).
  *
- * O que faz: lê o Consolidado_Anymarket_OUT (.csv, em partes, como a central lia) só nas colunas usadas pelos
- * cruzamentos (pedido_codigo, Parceiro, parceiro_pedido), guarda as linhas distintas na ordem do arquivo e grava o
- * pacote "Satelite_Anymarket" na mesma pasta: texto gzip -> base64 de
- *   { formato, satelite, versao, geradoEm, fonte: { id, nome, atualizado, tamanho }, colunas, linhasRelatorio, linhas }
+ * O que faz: lê o relatório de origem (SATELITE.origem; .csv em partes, .xlsx convertido como na central) só nas colunas
+ * de SATELITE.colunas e grava o pacote (SATELITE.destino) com as linhas na ordem do arquivo (distintas, com
+ * SATELITE.distintas): texto gzip -> base64 de
+ *   { formato, satelite, versao, geradoEm, fonte: { id, nome, atualizado, tamanho }, colunas, ausentes, linhasRelatorio, linhas }
  * e, DEPOIS do conteúdo, a descrição { formato, versao, fonteId, fonteAtualizado, linhas, linhasRelatorio, geradoEm }.
- * A central (gs/Satelites) usa o pacote quando ele foi gerado do relatório atual; senão lê o CSV como antes.
+ * Valores: texto, número e sim/não como vêm do relatório; data como { "$d": milissegundos } (a central volta a data).
+ * `ausentes` = colunas opcionais ({ nome, opcional: true }) que o relatório não tem (vão vazias).
+ * A central (gs/Satelites) usa o pacote quando ele foi gerado do relatório atual; senão lê o relatório como antes.
  *
  * Quando roda: acionador a cada 10 min (executarSatelite). Se o relatório não mudou desde o último pacote, só confere
  * (uma busca no Drive) e sai. Mudou: lê até ~4,5 min por execução; o que leu vai para um arquivo de "parte" na pasta de
  * trabalho e a leitura continua na próxima execução (continuarSatelite em ~1 min, ou o próprio acionador de 10 min se o
  * Google atrasar). No fim junta as partes, grava o pacote e manda as partes para a lixeira. Relatório trocado no meio
- * da leitura: recomeça.
- *
- * Nenhum dado de cliente: só número do pedido, nome do parceiro e pedido do parceiro.
+ * da leitura: recomeça. Um .xlsx não tem partes: é lido inteiro numa execução (como na central).
  */
 
-const SATELITE = {
-  id: 'anymarket',
-  nome: 'Satélite Anymarket',
-  origem: { pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', arquivo: 'Consolidado_Anymarket_OUT', aba: '' },
-  colunas: ['pedido_codigo', 'Parceiro', 'parceiro_pedido'], // as usadas pelos cruzamentos da central
-  destino: { pasta: '1Zk2F78ImtNqEDF_pULHe-74qwxaMH2xe', arquivo: 'Satelite_Anymarket' },
-  pastaPartes: '',                 // vazio = cria "Satelite_Anymarket_partes" no Meu Drive de quem executa
+// Padrões; o ConfigSatelite de cada satélite define SATELITE (id, nome, origem, colunas, destino e o que mudar daqui)
+const SAT_PADRAO = {
+  distintas: true,                 // linhas repetidas (todas as colunas iguais) entram uma vez
+  pastaPartes: '',                 // vazio = cria "<destino.arquivo>_partes" no Meu Drive de quem executa
   TEMPO_LEITURA_MS: 4.5 * 60 * 1000, // leitura do CSV por execução (o Apps Script encerra aos 6 min)
   JUNTAR_ATE_MS: 2.5 * 60 * 1000,    // a junção das partes só começa na mesma execução se a leitura acabou antes disto
   INTERVALO_MIN: 10,               // acionador recorrente
   ESPERA_CONTINUACAO_MS: 60 * 1000,
   MAX_SEM_AVANCO: 5                // execuções seguidas sem gravar parte: desiste e recomeça do zero na próxima
 };
+
+// Configuração do satélite (SATELITE do ConfigSatelite sobre os padrões); lida só dentro das funções
+function cfgSat_() {
+  if (typeof SATELITE === 'undefined') throw new Error('Falta o arquivo ConfigSatelite (com SATELITE) neste projeto.');
+  return Object.assign({}, SAT_PADRAO, SATELITE);
+}
+
+function nomeColunaSat_(c) { return typeof c === 'string' ? c : c.nome; }
 
 const SAT_FORMATO = 1;
 const SAT_PROP = { ESTADO: 'SAT_ESTADO', ULTIMO: 'SAT_ULTIMO', PASTA: 'SAT_PASTA_PARTES', MSG: 'SAT_ULTIMA_MSG' };
@@ -47,8 +53,8 @@ function instalarSatelite() {
     const f = t.getHandlerFunction();
     if (f === SAT_FUNCAO.RECORRENTE || f === SAT_FUNCAO.CONTINUAR) ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger(SAT_FUNCAO.RECORRENTE).timeBased().everyMinutes(SATELITE.INTERVALO_MIN).create();
-  console.log(SATELITE.nome + ': acionador de ' + SATELITE.INTERVALO_MIN + ' min criado. Primeira geração agora.');
+  ScriptApp.newTrigger(SAT_FUNCAO.RECORRENTE).timeBased().everyMinutes(cfgSat_().INTERVALO_MIN).create();
+  console.log(cfgSat_().nome + ': acionador de ' + cfgSat_().INTERVALO_MIN + ' min criado. Primeira geração agora.');
   trabalhar_(true);
 }
 
@@ -103,8 +109,9 @@ function trabalhar_(forcar) {
 
 function trabalharComTrava_(forcar) {
   const inicio = Date.now();
+  const cfg = cfgSat_();
   const props = PropertiesService.getScriptProperties();
-  const o = SATELITE.origem;
+  const o = cfg.origem;
   const arq = acharArquivoRelatorio_(o.pasta, o.arquivo);
   const atual = { id: arq.getId(), nome: arq.getName(), atualizado: arq.getLastUpdated().getTime(), tamanho: arq.getSize() };
 
@@ -124,10 +131,10 @@ function trabalharComTrava_(forcar) {
   }
   estado.execucoes++;
   estado.semAvanco++;
-  if (estado.semAvanco > SATELITE.MAX_SEM_AVANCO) {
+  if (estado.semAvanco > cfg.MAX_SEM_AVANCO) {
     apagarPartes_(estado.partes);
     props.deleteProperty(SAT_PROP.ESTADO);
-    registrar_('erro', SATELITE.MAX_SEM_AVANCO + ' execuções seguidas sem avanço (encerradas pelo Apps Script?): leitura descartada; recomeça no próximo acionador.');
+    registrar_('erro', cfg.MAX_SEM_AVANCO + ' execuções seguidas sem avanço (encerradas pelo Apps Script?): leitura descartada; recomeça no próximo acionador.');
     return;
   }
   props.setProperty(SAT_PROP.ESTADO, JSON.stringify(estado)); // execução encerrada à força conta como sem avanço
@@ -135,18 +142,22 @@ function trabalharComTrava_(forcar) {
   let linhasAgora = [];
   if (!estado.lido) {
     const vistos = Object.create(null);
-    const rel = percorrerRelatorio_(o.pasta, o.arquivo, o.aba, SATELITE.colunas, function (v) {
+    const distintas = cfg.distintas;
+    const rel = percorrerRelatorio_(o.pasta, o.arquivo, o.aba, cfg.colunas, function (v) {
       const l = v.map(valorPacote_);
       if (l.every(function (x) { return x === ''; })) return;
-      const k = l.join('\u0001');
-      if (vistos[k]) return;
-      vistos[k] = 1;
+      if (distintas) {
+        const k = JSON.stringify(l);
+        if (vistos[k]) return;
+        vistos[k] = 1;
+      }
       linhasAgora.push(l);
-    }, inicio + SATELITE.TEMPO_LEITURA_MS, estado.retomada);
+    }, inicio + cfg.TEMPO_LEITURA_MS, estado.retomada);
     estado.linhasRelatorio = rel.linhas;
+    if (!rel.retomada) estado.ausentes = rel.ausentes || [];
     estado.retomada = rel.retomada;
     estado.lido = !rel.retomada;
-    const sobra = estado.lido && Date.now() - inicio < SATELITE.JUNTAR_ATE_MS;
+    const sobra = estado.lido && Date.now() - inicio < cfg.JUNTAR_ATE_MS;
     if (!sobra && linhasAgora.length) { // guarda a parte; a junção fica para a próxima execução
       estado.partes.push(gravarParte_(estado, linhasAgora));
       linhasAgora = [];
@@ -166,9 +177,11 @@ function trabalharComTrava_(forcar) {
   const linhas = [];
   const juntar = function (lista) {
     lista.forEach(function (l) {
-      const k = l.join('\u0001');
-      if (vistos[k]) return;
-      vistos[k] = 1;
+      if (cfg.distintas) {
+        const k = JSON.stringify(l);
+        if (vistos[k]) return;
+        vistos[k] = 1;
+      }
       linhas.push(l);
     });
   };
@@ -177,8 +190,8 @@ function trabalharComTrava_(forcar) {
 
   const versao = String(Date.now());
   const pacote = {
-    formato: SAT_FORMATO, satelite: SATELITE.id, versao: versao, geradoEm: Number(versao),
-    fonte: estado.fonte, colunas: SATELITE.colunas, linhasRelatorio: estado.linhasRelatorio, linhas: linhas
+    formato: SAT_FORMATO, satelite: cfg.id, versao: versao, geradoEm: Number(versao),
+    fonte: estado.fonte, colunas: cfg.colunas.map(nomeColunaSat_), ausentes: estado.ausentes || [], linhasRelatorio: estado.linhasRelatorio, linhas: linhas
   };
   const texto = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(pacote), 'application/json')).getBytes());
   const arquivo = gravarPacote_(texto);
@@ -194,11 +207,12 @@ function trabalharComTrava_(forcar) {
     ' (' + quando_(estado.fonte.atualizado) + '), ' + Math.round(texto.length / 1024) + ' KB, em ' + estado.execucoes + ' execução(ões).');
 }
 
-// Valor do relatório no pacote: texto (CSV já é texto; número da planilha com todos os dígitos)
+// Valor do relatório no pacote: texto, número e sim/não como vêm (CSV é só texto); data = { "$d": ms }
 function valorPacote_(v) {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'number') return Number.isInteger(v) && Math.abs(v) < 1e21 ? v.toFixed(0) : String(v);
-  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v.getTime()) ? '' : v.toISOString();
+  if (typeof v === 'number') return isFinite(v) ? v : '';
+  if (typeof v === 'boolean') return v;
+  if (Object.prototype.toString.call(v) === '[object Date]') return isNaN(v.getTime()) ? '' : { $d: v.getTime() };
   return String(v);
 }
 
@@ -206,7 +220,7 @@ function valorPacote_(v) {
 
 // Sobrescreve o pacote (mantém o ID); cria se não existir
 function gravarPacote_(texto) {
-  const d = SATELITE.destino;
+  const d = cfgSat_().destino;
   const pasta = DriveApp.getFolderById(d.pasta);
   const it = pasta.searchFiles('title = "' + d.arquivo.replace(/(["\\])/g, '\\$1') + '" and trashed = false');
   let arquivo = null;
@@ -225,13 +239,13 @@ function gravarPacote_(texto) {
 }
 
 function pastaPartes_() {
-  if (SATELITE.pastaPartes) return DriveApp.getFolderById(SATELITE.pastaPartes);
+  if (cfgSat_().pastaPartes) return DriveApp.getFolderById(cfgSat_().pastaPartes);
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty(SAT_PROP.PASTA);
   if (id) {
     try { const p = DriveApp.getFolderById(id); if (!p.isTrashed()) return p; } catch (e) { /* apagada: cria outra */ }
   }
-  const nova = DriveApp.createFolder(SATELITE.destino.arquivo + '_partes');
+  const nova = DriveApp.createFolder(cfgSat_().destino.arquivo + '_partes');
   props.setProperty(SAT_PROP.PASTA, nova.getId());
   return nova;
 }
@@ -256,7 +270,7 @@ function apagarPartes_(ids) {
 
 function agendarContinuacao_() {
   removerContinuacao_();
-  ScriptApp.newTrigger(SAT_FUNCAO.CONTINUAR).timeBased().after(SATELITE.ESPERA_CONTINUACAO_MS).create();
+  ScriptApp.newTrigger(SAT_FUNCAO.CONTINUAR).timeBased().after(cfgSat_().ESPERA_CONTINUACAO_MS).create();
 }
 
 // Apaga os acionadores de continuação (o recorrente fica); uma continuação por vez basta
@@ -273,7 +287,7 @@ function lerJson_(prop) {
 function registrar_(estado, msg) {
   const texto = quando_(Date.now()) + ' [' + estado + '] ' + msg;
   try { PropertiesService.getScriptProperties().setProperty(SAT_PROP.MSG, texto.slice(0, 8000)); } catch (e) { /* só diagnóstico */ }
-  (estado === 'erro' ? console.warn : console.log)(SATELITE.nome + ': ' + msg);
+  (estado === 'erro' ? console.warn : console.log)(cfgSat_().nome + ': ' + msg);
 }
 
 function quando_(ms) {
