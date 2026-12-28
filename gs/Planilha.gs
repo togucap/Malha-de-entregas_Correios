@@ -59,7 +59,7 @@ function onOpen() {
     .addItem('Importar protocolos e atualizar tudo (Anymarket/Correios × OS → tracking → OS/MSPC → JSON → limpeza)', 'menuImportarProtocolos')
     .addItem('Importar Consolidado_Correios (Base_Correios)', 'menuImportarBaseCorreios')
     .addItem('Cruzar com relatórios do Drive', 'menuCruzarRelatorios')
-    .addItem('Conferir satélites (pacote do Anymarket)', 'menuConferirSatelites')
+    .addItem('Conferir satélites (Anymarket e Protocolos)', 'menuConferirSatelites')
     .addItem('Importar Retorno_Extensão (Shopee)', 'menuImportarRetornoExtensao')
     .addItem('Importar Retorno_Extensão (Amazon)', 'menuImportarRetornoExtensaoAmazon')
     .addItem('Importar Retorno_Extensão (Meli)', 'menuImportarRetornoExtensaoMeli')
