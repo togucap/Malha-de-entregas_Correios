@@ -48,7 +48,9 @@ function menuImportarProtocolos() {
 
 // Só a importação, sem a cadeia (para uso no editor)
 function importarProtocolos() {
-  return executarImportacao_('editor').msg;
+  const msg = executarImportacao_('editor').msg;
+  console.log(msg); // aparece no registro de execuções do editor
+  return msg;
 }
 
 /**
