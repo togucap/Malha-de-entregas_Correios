@@ -15,6 +15,8 @@
  *   abaBase            (opcional) aba cruzada em vez da base (ex.: 'Base_Correios'); sem ela, CONFIG.PLANILHA.ABA
  *   prefixoChave       (opcional) só as linhas da aba cuja chave começa com este texto são cruzadas (ex.: 'SO');
  *                      as demais são ignoradas. Chave do relatório sem o prefixo também casa com prefixo + chave.
+ *   satelite           (opcional) id em SATELITES (gs/Satelites): lê o pacote do satélite no lugar do relatório
+ *                      quando ele estiver em dia com o relatório; senão, o relatório como sempre
  *   aposTracking       (opcional) true = na cadeia, roda depois do tracking (Cadeia.gs); os demais rodam antes.
  *                      O menu "Cruzar com relatórios do Drive" e o botão do painel continuam rodando todos, na ordem da lista.
  *   colunas            gravadas na base, de dois tipos:
@@ -47,6 +49,7 @@ const CRUZAMENTOS = [
     aba: '',
     chaveBase: 'Pedido',
     chaveRelatorio: 'pedido_codigo',
+    satelite: 'anymarket', // dez/2026: pacote do satélite no lugar do CSV quando estiver em dia (gs/Satelites)
     colunas: [
       { relatorio: 'Parceiro', base: 'Parceiro_Nome' },
       { relatorio: 'parceiro_pedido', base: 'Pedido_Parceiro', texto: true }
@@ -337,7 +340,8 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
     .concat(c.rastreioRelatorio ? [c.rastreioRelatorio] : [])
     .concat(trazidas.map(function (col) { return col.relatorio; }));
 
-  const rel = percorrerRelatorio_(c.pasta, c.arquivo, c.aba, colunasLidas, function (v) {
+  // com `satelite`: o pacote do satélite no lugar do relatório, se estiver em dia (gs/Satelites)
+  const rel = percorrerComSatelite_(c, colunasLidas, function (v) {
     const pedido = chaveCruzamento_(v[0]);
     if (!pedido) return;
     let linhas = linhasPorChave[c.rastreioRelatorio ? pedido + '|' + chaveCruzamento_(normalizarCodigo_(v[1])) : pedido];
@@ -402,7 +406,8 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
     msg: rel.nome + ' (' + rel.linhas + ' linhas): ' + encontrados + ' encontrado(s), ' + semCorrespondencia +
       ' não encontrado(s)' + (ignorados ? ', ' + ignorados + ' ignorado(s) por ' + c.ignorarLinhasDe : '') +
       (foraPrefixo ? ', ' + foraPrefixo + ' fora do padrão "' + c.prefixoChave + '" (ignorada(s))' : '') +
-      ' (' + (c.abaBase ? aba.getName() + ': ' : '') + c.colunas.map(function (col) { return col.base; }).join(', ') + ').'
+      ' (' + (c.abaBase ? aba.getName() + ': ' : '') + c.colunas.map(function (col) { return col.base; }).join(', ') + ').' +
+      (rel.nota ? ' [' + rel.nota + ']' : '')
   };
 }
 

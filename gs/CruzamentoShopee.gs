@@ -22,6 +22,7 @@ const CRUZAMENTO_SHOPEE = {
   aba: '',
   chaveBase: 'Pedido_Shopee',
   chaveRelatorio: 'parceiro_pedido',
+  satelite: 'anymarket', // pacote do satélite no lugar do CSV quando estiver em dia (gs/Satelites)
   colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
 };
 
@@ -33,6 +34,7 @@ const CRUZAMENTO_AMAZON = {
   aba: '',
   chaveBase: 'Pedido_Amazon',
   chaveRelatorio: 'parceiro_pedido',
+  satelite: 'anymarket', // pacote do satélite no lugar do CSV quando estiver em dia (gs/Satelites)
   colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
 };
 
@@ -44,6 +46,7 @@ const CRUZAMENTO_MELI = {
   aba: '',
   chaveBase: 'Pedido_Meli',
   chaveRelatorio: 'parceiro_pedido',
+  satelite: 'anymarket', // pacote do satélite no lugar do CSV quando estiver em dia (gs/Satelites)
   colunas: [{ relatorio: 'pedido_codigo', base: 'Pedido', texto: true }]
 };
 
