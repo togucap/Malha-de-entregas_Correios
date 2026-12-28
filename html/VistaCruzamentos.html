@@ -59,6 +59,19 @@
     <p class="texto-apoio painel-nota" id="pendInfo"></p>
   </div>
 
+  <!-- satélites (fase 4, dez/2026): uma luz por pacote, pela descrição no Drive (gs/Satelites, cache de 10 min) -->
+  <div class="card-container" id="cartaoSatelites" hidden>
+    <div class="painel-cabecalho">
+      <div>
+        <div class="card-titulo">Satélites</div>
+        <div class="card-legenda">Projetos à parte que leem os relatórios pesados e gravam um pacote pronto. Em dia = a central usa o pacote; atrasado = a central lê o relatório, como antes</div>
+      </div>
+      <button class="btn btn-secundario" type="button" id="conferirSatelites" title="Confere os pacotes no Drive agora">Conferir agora</button>
+    </div>
+    <ul class="lista-satelites" id="listaSatelites"></ul>
+    <p class="texto-apoio painel-nota" id="satelitesInfo"></p>
+  </div>
+
   <!-- cadeia desenhada como agência de triagem (js/Agencia): cada funcionário é responsável por uma tarefa -->
   <div class="card-container">
     <div class="painel-cabecalho">

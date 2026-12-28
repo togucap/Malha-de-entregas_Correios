@@ -132,6 +132,7 @@ function iniciarCruzamentos_(origem, opcoes) {
   const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
+  cruzamentoGravou_ = false;
   try {
     limparEstadoCruzamentos_();
     const ids = CRUZAMENTOS.map(function (c) { return c.id; })
@@ -166,10 +167,17 @@ function iniciarCruzamentos_(origem, opcoes) {
  * A tela IN só é marcada pendente (a manutenção do manterPainelDados regera em até 10 min).
  */
 function regerarPainelNosCruzamentos_(inicio) {
-  marcarPainelInPendente_();
-  marcarPainelPendente_();
   const props = PropertiesService.getScriptProperties();
+  // nada gravado nesta execução (fase 4): só regera se uma execução anterior da rodada deixou pendente
+  if (cruzamentoGravou_) {
+    marcarPainelInPendente_();
+    marcarPainelPendente_();
+  }
   if (props.getProperty(CRUZ_ESTADO_PROP)) return; // rodada continua na próxima execução
+  if (!props.getProperty(PAINEL_DADOS.PENDENTE_PROP)) {
+    console.log(PAINEL_DADOS.ABA_JSON + ': os relatórios não mudaram nada na base; não regerado.');
+    return;
+  }
   const duracao = Number(props.getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
   if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
     console.log(PAINEL_DADOS.ABA_JSON + ': sem tempo nesta execução (última regeneração levou ' + Math.round(duracao / 1000) +
@@ -211,6 +219,7 @@ function continuarCruzamentos(e) {
     agendarGatilho_(FUNCAO_CONTINUAR_CRUZAMENTOS, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
     return;
   }
+  cruzamentoGravou_ = false;
   let estado = null;
   try {
     const texto = PropertiesService.getScriptProperties().getProperty(CRUZ_ESTADO_PROP);
@@ -260,7 +269,7 @@ function executarCruzamentos_(estado) {
     let r, abaItem = aba;
     try {
       abaItem = abaDoCruzamento_(aba, c);
-      r = executarEtapaCruzamento_(abaItem, c, prazo, estado.csv);
+      r = executarEtapaCruzamento_(abaItem, c, prazo, estado.csv, estado.csv ? estado.alteradasItem : 0);
     } catch (e) {
       apagarBits_(c.id);
       r = { concluida: true, erro: true, msg: c.arquivo + ': ERRO – ' + mensagemErro_(e) };
@@ -268,6 +277,7 @@ function executarCruzamentos_(estado) {
 
     estado.semAvanco = 0;
     if (!r.concluida) {
+      estado.alteradasItem = (estado.csv ? estado.alteradasItem || 0 : 0) + (r.alteradas || 0);
       estado.csv = r.retomada;
       salvarEstadoCruzamentos_(estado);
       agendarGatilho_(FUNCAO_CONTINUAR_CRUZAMENTOS, cfg.ESPERA_CONTINUACAO_MS);
@@ -299,10 +309,25 @@ function executarCruzamentos_(estado) {
 }
 
 /**
- * Executa (ou continua) um cruzamento. Devolve { concluida: true, msg } ao terminar, ou
- * { concluida: false, retomada, progresso } se o CSV parou pelo prazo.
+ * Algum cruzamento gravou na planilha nesta execução? (fase 4, dez/2026) Cada coluna só é regravada se algum valor
+ * mudou; sem nenhuma gravação, o Painel_JSON, a tela IN e o índice do Recebimento não são marcados para regerar.
  */
-function executarEtapaCruzamento_(aba, c, prazo, retomada) {
+let cruzamentoGravou_ = false;
+
+// A célula ficaria igual? (data pela hora; o resto pelo texto: 123 e "123" gravam o mesmo numa coluna sem formato)
+function mesmoValorCelula_(a, b) {
+  if (a === b) return true;
+  const da = Object.prototype.toString.call(a) === '[object Date]', db = Object.prototype.toString.call(b) === '[object Date]';
+  if (da || db) return da && db && a.getTime() === b.getTime();
+  return String(a == null ? '' : a) === String(b == null ? '' : b);
+}
+
+/**
+ * Executa (ou continua) um cruzamento. Devolve { concluida: true, msg, alteradas } ao terminar, ou
+ * { concluida: false, retomada, progresso, alteradas } se o CSV parou pelo prazo. alteradas = células que mudaram
+ * nesta chamada; `acumulado` = as das partes anteriores do mesmo relatório (só para a mensagem).
+ */
+function executarEtapaCruzamento_(aba, c, prazo, retomada, acumulado) {
   const cab = CONFIG.PLANILHA.LINHA_CABECALHO;
   // chave da linha da aba; com prefixoChave, a que não começa com ele fica de fora ('')
   const chaveLinha = function (v) {
@@ -364,24 +389,32 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
     }
   }, prazo, retomada);
 
-  // colunas trazidas: grava só as linhas que ganharam valor nesta parte
+  // colunas trazidas: só as linhas que ganharam valor nesta parte; a coluna só é regravada se algum valor mudou
+  let alteradas = 0;
   trazidas.forEach(function (col, k) {
     const linhas = Object.keys(novosValores[k]);
     if (!linhas.length && !col.texto) return;
     const rng = aba.getRange(cab + 1, garantirColuna_(aba, col.base, col.texto ? '@' : null), total, 1);
     const valores = rng.getValues();
-    linhas.forEach(function (i) { valores[i][0] = novosValores[k][i]; });
+    let mudou = 0;
+    linhas.forEach(function (i) {
+      const novo = col.texto ? numeroComoTexto_(novosValores[k][i]) : novosValores[k][i];
+      if (!mesmoValorCelula_(valores[i][0], novo)) { valores[i][0] = novo; mudou++; }
+    });
     if (col.texto) {
-      // formata como texto ANTES de gravar e converte números (inclusive os já gravados) com todos os dígitos
-      rng.setNumberFormat('@');
-      valores.forEach(function (r) { r[0] = numeroComoTexto_(r[0]); });
+      // números já gravados viram texto com todos os dígitos (conta como mudança)
+      valores.forEach(function (r) { const t = numeroComoTexto_(r[0]); if (t !== r[0]) { r[0] = t; mudou++; } });
     }
+    if (!mudou) return;
+    if (col.texto) rng.setNumberFormat('@'); // texto ANTES de gravar
     rng.setValues(valores);
+    alteradas += mudou;
+    cruzamentoGravou_ = true;
   });
 
   if (rel.retomada) {
     salvarListaBits_(c.id, bits);
-    return { concluida: false, retomada: rel.retomada, progresso: Math.floor(100 * rel.retomada.posicao / rel.retomada.tamanho) };
+    return { concluida: false, retomada: rel.retomada, progresso: Math.floor(100 * rel.retomada.posicao / rel.retomada.tamanho), alteradas: alteradas };
   }
 
   // fim do relatório: colunas de presença e contagem
@@ -396,12 +429,18 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
   c.colunas.filter(function (col) { return col.presenca; }).forEach(function (col) {
     const rng = aba.getRange(cab + 1, garantirColuna_(aba, col.base), total, 1);
     const valores = rng.getValues();
+    let mudou = 0;
     for (let i = 0; i < total; i++) {
       if (!chaveLinha(pedidos[i][0])) continue;
-      valores[i][0] = ignorar && ignorar[i] ? '' : bits[0][i] ? PRESENCA_SIM : PRESENCA_NAO;
+      const novo = ignorar && ignorar[i] ? '' : bits[0][i] ? PRESENCA_SIM : PRESENCA_NAO;
+      if (!mesmoValorCelula_(valores[i][0], novo)) { valores[i][0] = novo; mudou++; }
     }
+    if (!mudou) return;
     rng.setValues(valores);
+    alteradas += mudou;
+    cruzamentoGravou_ = true;
   });
+  const totalAlteradas = (acumulado || 0) + alteradas;
   salvarListaBits_(c.id, [bits[0]]); // linhas com correspondência, para quem depende deste cruzamento
 
   return {
@@ -410,7 +449,9 @@ function executarEtapaCruzamento_(aba, c, prazo, retomada) {
       ' não encontrado(s)' + (ignorados ? ', ' + ignorados + ' ignorado(s) por ' + c.ignorarLinhasDe : '') +
       (foraPrefixo ? ', ' + foraPrefixo + ' fora do padrão "' + c.prefixoChave + '" (ignorada(s))' : '') +
       ' (' + (c.abaBase ? aba.getName() + ': ' : '') + c.colunas.map(function (col) { return col.base; }).join(', ') + ').' +
-      (rel.nota ? ' [' + rel.nota + ']' : '')
+      (totalAlteradas ? ' ' + totalAlteradas + ' célula(s) alterada(s).' : ' Nada mudou na aba.') +
+      (rel.nota ? ' [' + rel.nota + ']' : ''),
+    alteradas: alteradas
   };
 }
 

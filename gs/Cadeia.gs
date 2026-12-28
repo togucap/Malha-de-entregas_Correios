@@ -4,8 +4,10 @@
  *   1) relatórios antes do tracking (Anymarket OUT: Parceiro_Nome e Pedido_Parceiro; Ordem de serviço × Base_Correios:
  *      Nome do produto e Número do Pedido) -> 2) tracking ->
  *   3) relatórios depois do tracking (itens de CRUZAMENTOS com aposTracking: Ordem de serviço, que cruza pedido +
- *      rastreio e precisa do "Código convertido" já atualizado, e Lista MSPC, que depende dela) -> 4) Payload_Tracking
- *   -> 5) limpeza: exclui as colunas vazias de todas as abas (gs/LimpezaPlanilha; limite de células do Sheets).
+ *      rastreio e precisa do "Código convertido" já atualizado, e Lista MSPC, que depende dela)
+ *   -> 4) Pedido das abas Retorno_Extensão (Shopee, Amazon, Meli) pelo Satélite Anymarket, se estiver em dia (fase 4,
+ *   dez/2026; gs/CruzamentoShopee) -> 5) Payload_Tracking
+ *   -> 6) limpeza: exclui as colunas vazias de todas as abas (gs/LimpezaPlanilha; limite de células do Sheets).
  * Antes de dez/2026 os três relatórios rodavam antes do tracking: a Ordem de serviço comparava rastreios ainda não
  * convertidos e dava falsos positivos/negativos.
  * Cada etapa roda nas suas próprias execuções (com as continuações automáticas de sempre); quando
@@ -17,18 +19,19 @@
  * - menu Correios › "Importar protocolos e atualizar tudo" (menuImportarProtocolos, Importacao.gs);
  * - gatilho de tempo criado no Apps Script para executarCadeiaCompleta (ex.: todo dia às 7h);
  * - botões do painel (acaoPainel).
- * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|cruzamentosFinais|json|limpeza|concluida,
+ * Estado da cadeia em PAINEL_STATUS_cadeia: { estado, etapa: importacao|cruzamentos|tracking|cruzamentosFinais|pedidos|json|limpeza|concluida,
  *   inicio, fim, origem, alertas: [texto] }.
  * Importação com erro para a cadeia (a base não mudou); erro nos relatórios não impede as etapas seguintes
  * (a cadeia termina como "alerta").
  */
 
 const FUNCAO_CONTINUAR_CADEIA = 'continuarCadeia';
-const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: 'cruzamentosFinais', cruzamentosFinais: 'json', json: 'limpeza', limpeza: null };
+const PROXIMA_ETAPA_CADEIA = { importacao: 'cruzamentos', cruzamentos: 'tracking', tracking: 'cruzamentosFinais', cruzamentosFinais: 'pedidos', pedidos: 'json', json: 'limpeza', limpeza: null };
 const NOMES_ETAPA_CADEIA = {
   cruzamentos: 'relatórios antes do tracking (Anymarket e Ordem de serviço × Base_Correios)',
   tracking: 'tracking',
   cruzamentosFinais: 'relatórios depois do tracking (Ordem de serviço e Lista MSPC)',
+  pedidos: 'Pedido das abas de retorno (Shopee, Amazon e Mercado Livre, pelo Satélite Anymarket)',
   json: 'Payload_Tracking',
   limpeza: 'limpeza das colunas vazias'
 };
@@ -109,7 +112,7 @@ function etapaImportacaoCadeia_(origem) {
   const alertas = [ret, retAmazon, retMeli, correios, transp].filter(function (r) { return !r.ok; }).map(function (r) { return r.msg; });
   avancarCadeia_('importacao', alertas.length ? alertas.join(' | ') : null);
   return 'Importação: ' + imp.msg + ' ' + ret.msg + ' ' + retAmazon.msg + ' ' + retMeli.msg + ' ' + correios.msg + (transp.msg ? ' ' + transp.msg : '') +
-    ' Em seguida, sozinho: Anymarket e Ordem de serviço × Base_Correios → tracking → Ordem de serviço e Lista MSPC → Payload_Tracking → limpeza das colunas vazias (acompanhe no painel, vista Cruzamentos).';
+    ' Em seguida, sozinho: Anymarket e Ordem de serviço × Base_Correios → tracking → Ordem de serviço e Lista MSPC → Pedido das abas de retorno → Payload_Tracking → limpeza das colunas vazias (acompanhe no painel, vista Cruzamentos).';
 }
 
 /**
@@ -125,7 +128,7 @@ function avancarCadeia_(etapa, alerta) {
   if (!proxima) {
     gravarStatus_('cadeia', {
       estado: alertas.length ? 'alerta' : 'ok', etapa: 'concluida', fim: Date.now(), alertas: alertas,
-      mensagem: (alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, Base_Correios, Anymarket, tracking, Ordem de serviço, Lista MSPC e Payload_Tracking atualizados.') +
+      mensagem: (alertas.length ? 'Concluída com alerta: ' + alertas.join(' | ') : 'Cadeia concluída: protocolos, Base_Correios, Anymarket, tracking, Ordem de serviço, Lista MSPC, Pedido das abas de retorno e Payload_Tracking atualizados.') +
         (c.limpeza ? ' Limpeza: ' + c.limpeza : '')
     });
     removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
@@ -159,6 +162,15 @@ function continuarCadeia(e) {
       : (avancarCadeia_(c.etapa), 'Nenhum relatório nesta etapa.');
   } else if (c.etapa === 'tracking') {
     msg = executarComLock_(false, false, 'cadeia');
+  } else if (c.etapa === 'pedidos') {
+    // Pedido das abas de retorno pelo Satélite Anymarket (fase 4); script CruzamentoShopee antigo = pula com alerta
+    if (typeof etapaPedidosCadeia_ === 'function') {
+      gravarStatus_('cadeia', { mensagem: 'Cruzando o Pedido das abas de retorno (Shopee, Amazon e Mercado Livre).' });
+      msg = etapaPedidosCadeia_();
+    } else {
+      msg = 'Pedido das abas de retorno não cruzado: script CruzamentoShopee antigo no projeto.';
+      avancarCadeia_('pedidos', msg);
+    }
   } else if (c.etapa === 'json') {
     // última etapa: Payload_Tracking com o tracking, a assistência técnica e a Entrada_Lista já atualizados
     let alerta = null;

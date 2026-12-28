@@ -19,7 +19,7 @@
     ok: 'chip-sucesso', alerta: 'chip-divergencia', erro: 'chip-erro'
   };
   var ORIGENS = { menu: 'pelo menu', gatilho: 'por acionador', cadeia: 'pela cadeia', painel: 'pelo painel', editor: 'pelo editor', tracking: 'no fim do tracking' };
-  var NOMES_ETAPA = { importacao: 'Protocolos', cruzamentos: 'Anymarket e Correios × OS', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', json: 'Payload JSON', limpeza: 'Limpeza de colunas', concluida: 'Concluída' };
+  var NOMES_ETAPA = { importacao: 'Protocolos', cruzamentos: 'Anymarket e Correios × OS', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', pedidos: 'Pedido dos marketplaces', json: 'Payload JSON', limpeza: 'Limpeza de colunas', concluida: 'Concluída' };
 
   var estado = { dados: null, espera: null, carregando: false, defasagem: 0 };
 
@@ -91,6 +91,7 @@
     if (p.trackingIn) desenharTracking(p.trackingIn, 'trackingIn');
     desenharAcionadores(estado.dados.acionadores);
     desenharPendentes(estado.dados.pendentes);
+    desenharSatelites(estado.dados.satelites);
     desenharAtrasos(estado.dados.vigia);
     var v = estado.dados.vigia;
     $('painelLido').textContent = 'Status lido em ' + estado.dados.agoraTexto + ' · relê sozinho a cada ' +
@@ -198,6 +199,35 @@
       : 'Ainda não contado. Clique em "Contar agora" (ou espere o fim da próxima execução do tracking).';
   }
 
+  // satélites (fase 4): uma luz por pacote; servidor antigo (sem satelites) = cartão escondido
+  function desenharSatelites(r) {
+    var cartao = $('cartaoSatelites');
+    cartao.hidden = !r || !r.lista;
+    if (cartao.hidden) return;
+    $('listaSatelites').innerHTML = r.lista.map(function (s) {
+      var detalhe = [s.pacote, s.relatorio, s.uso, s.usadoPor && s.usadoPor.length ? 'Usado por: ' + s.usadoPor.join(', ') + '.' : ''].filter(Boolean).join(' ');
+      return '<li><span class="luz luz-p" data-estado="' + escapar(s.estado) + '" aria-hidden="true"></span><div class="sat-texto">' +
+        '<div class="sat-nome">' + escapar(s.nome) + '</div><div class="sat-titulo">' + escapar(s.titulo) + '</div>' +
+        (detalhe ? '<div class="sat-detalhe">' + escapar(detalhe) + '</div>' : '') + '</div></li>';
+    }).join('');
+    $('satelitesInfo').textContent = 'Conferido em ' + r.emTexto + ' (' + ha(r.em) + '). Confere o Drive sozinho a cada 10 min e depois de cada uso pela central.';
+  }
+
+  function conferirSatelites() {
+    if (!window.google || !google.script || !google.script.run) return;
+    var botao = $('conferirSatelites');
+    botao.disabled = true;
+    botao.textContent = 'Conferindo…';
+    var pronto = function () { botao.disabled = false; botao.textContent = 'Conferir agora'; };
+    google.script.run.withSuccessHandler(function (r) {
+      pronto();
+      if (estado.dados) { estado.dados.satelites = r; desenharSatelites(r); }
+    }).withFailureHandler(function (e) {
+      pronto();
+      avisar('Não foi possível conferir os satélites: ' + (e && e.message ? e.message : e), true);
+    }).painelConferirSatelites();
+  }
+
   function contarPendentes() {
     if (!window.google || !google.script || !google.script.run) return;
     var botao = $('contarPendentes');
@@ -255,6 +285,7 @@
     });
     $('recarregarPainel').addEventListener('click', carregar);
     $('contarPendentes').addEventListener('click', contarPendentes);
+    $('conferirSatelites').addEventListener('click', conferirSatelites);
   });
 
   // lê ao abrir a vista e ao voltar para a aba do navegador

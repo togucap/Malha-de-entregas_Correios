@@ -356,14 +356,25 @@ function statusExecucoes() {
     acionadores: acionadores,
     vigia: vigia,
     pendentes: lerPendentesTracking_(), // consultas pendentes na base, OUT e IN (dez/2026)
+    satelites: lerSatelitesPainel_(),   // luz por satélite (fase 4, dez/2026; gs/Satelites)
     emAndamento: PROCESSOS_PAINEL.some(function (p) { return vivos[p]; })
   };
+}
+
+// Situação dos satélites para o painel (cache de 10 min em gs/Satelites); script Satelites ausente ou erro = null
+function lerSatelitesPainel_() {
+  try {
+    return typeof situacaoSatelites_ === 'function' ? situacaoSatelites_(false) : null;
+  } catch (e) {
+    console.warn('Satélites (painel): ' + mensagemErro_(e));
+    return null;
+  }
 }
 
 // Nome amigável dos gatilhos na lista "Acionadores" do painel
 const ROTULOS_GATILHOS = {
   atualizarAutorizacoes: 'Atualização de tracking (+ JSON)',
-  executarCadeiaCompleta: 'Cadeia completa (protocolos → Anymarket → tracking → OS/MSPC → JSON)',
+  executarCadeiaCompleta: 'Cadeia completa (protocolos → Anymarket → tracking → OS/MSPC → Pedido → JSON)',
   continuarAtualizacao: 'Continuação do tracking (uso único)',
   atualizarTrackingIn: 'Atualização de tracking do IN',
   continuarAtualizacaoIn: 'Continuação do tracking do IN (uso único)',

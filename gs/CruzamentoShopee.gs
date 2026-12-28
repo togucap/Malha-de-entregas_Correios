@@ -4,8 +4,9 @@
  *   - Shopee: aba Retorno_Extensão_Shopee, Pedido_Shopee × parceiro_pedido -> pedido_codigo na coluna "Pedido";
  *   - Amazon: aba Retorno_Extensão_Amazon, Pedido_Amazon × parceiro_pedido -> pedido_codigo na coluna "Pedido";
  *   - Mercado Livre: aba Retorno_Extensão_Meli, Pedido_Meli × parceiro_pedido -> pedido_codigo na coluna "Pedido".
- * A coluna "Pedido" é criada se não existir, como texto. Por enquanto só pelo menu Correios › "Cruzar
- * Retorno_Extensão_<marketplace> com Anymarket (Pedido)"; não faz parte da cadeia.
+ * A coluna "Pedido" é criada se não existir, como texto. Pelo menu Correios › "Cruzar Retorno_Extensão_<marketplace>
+ * com Anymarket (Pedido)" e, desde a fase 4 dos satélites (dez/2026), na cadeia (etapa "pedidos", etapaPedidosCadeia_),
+ * só quando o pacote do Satélite Anymarket está em dia (sem ele, o CSV inteiro seria lido três vezes).
  *
  * Usa o mesmo motor dos cruzamentos da base (executarEtapaCruzamento_): primeiro valor preenchido do
  * relatório para cada pedido; sem correspondência, a célula fica como estava. O CSV é lido em partes; se o
@@ -91,6 +92,7 @@ function iniciarCruzamentoPedido_(mk) {
   const inicio = Date.now();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return MSG_OCUPADO;
+  zerarGravou_();
   try {
     limparCruzamentoPedido_(mk);
     return executarCruzamentoPedido_(mk, { csv: null, semAvanco: 0 });
@@ -107,14 +109,35 @@ function iniciarCruzamentoPedido_(mk) {
  */
 function regerarPainelNoCruzamentoPedido_(mk, inicio) {
   const props = PropertiesService.getScriptProperties();
-  if (props.getProperty(CRUZ_PEDIDO[mk].estadoProp)) { marcarPainelPendente_(); return; } // continua na próxima execução
+  if (gravouNaExecucao_()) marcarPainelPendente_(); // nada gravado (fase 4): não marca
+  if (props.getProperty(CRUZ_PEDIDO[mk].estadoProp)) return; // continua na próxima execução
+  regerarPainelSeCouber_(inicio, 'cruzamento do Pedido (' + CRUZ_PEDIDO[mk].nome + ')');
+}
+
+// Algum cruzamento gravou nesta execução? (flag de gs/Cruzamentos; script antigo sem ela = sempre gravava)
+function gravouNaExecucao_() {
+  return typeof cruzamentoGravou_ === 'undefined' ? true : cruzamentoGravou_;
+}
+
+// Começo de cada execução com a trava (a flag é da execução; num mesmo processo, várias entradas podem rodar)
+function zerarGravou_() {
+  if (typeof cruzamentoGravou_ !== 'undefined') cruzamentoGravou_ = false;
+}
+
+// Fim da rodada: regera se a aba mudou (pendente) e couber no tempo; senão numa execução própria
+function regerarPainelSeCouber_(inicio, motivo) {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(PAINEL_DADOS.PENDENTE_PROP)) {
+    console.log(PAINEL_DADOS.ABA_JSON + ': ' + motivo + ' não mudou nada; não regerado.');
+    return;
+  }
   const duracao = Number(props.getProperty(PAINEL_DADOS.DURACAO_PROP) || 60000);
   if (Date.now() - inicio + duracao * 1.5 + 10000 > CONFIG.PLANILHA.LIMITE_EXECUCAO_MS) {
     marcarPainelPendente_();
     agendarRegeneracaoPainel_();
     return;
   }
-  regerarPainelDadosSeguro_('cruzamento do Pedido (' + CRUZ_PEDIDO[mk].nome + ')');
+  regerarPainelDadosSeguro_(motivo);
 }
 
 function continuarCruzamentoPedido_(mk, e) {
@@ -126,6 +149,7 @@ function continuarCruzamentoPedido_(mk, e) {
     agendarGatilho_(m.funcao, CONFIG.PLANILHA.ESPERA_CONTINUACAO_MS);
     return;
   }
+  zerarGravou_();
   try {
     const texto = PropertiesService.getScriptProperties().getProperty(m.estadoProp);
     if (!texto) return;
@@ -136,8 +160,12 @@ function continuarCruzamentoPedido_(mk, e) {
   }
 }
 
-/** estado = { csv: retomada do CSV ou null, semAvanco, linhas: última linha da aba no início }. */
-function executarCruzamentoPedido_(mk, estado) {
+/**
+ * estado = { csv: retomada do CSV ou null, semAvanco, linhas: última linha da aba no início, alteradas }.
+ * info (opcional, etapa da cadeia) recebe { concluida, erro }.
+ */
+function executarCruzamentoPedido_(mk, estado, info) {
+  info = info || {};
   const cfg = CONFIG.PLANILHA;
   const m = CRUZ_PEDIDO[mk];
   const c = m.cruzamento;
@@ -145,6 +173,8 @@ function executarCruzamentoPedido_(mk, estado) {
   const rotulo = 'Pedido (' + m.nome + ')';
   const aba = obterAbaRetornoExtensao_(true, ret);
   const fim = function (msg, erro) {
+    info.concluida = true;
+    info.erro = !!erro;
     limparCruzamentoPedido_(mk);
     if (aba) registrarCruzamentoPedido_(aba, c, msg);
     (erro ? console.warn : console.log)(msg);
@@ -167,13 +197,15 @@ function executarCruzamentoPedido_(mk, estado) {
 
   let r;
   try {
-    r = executarEtapaCruzamento_(aba, c, Date.now() + cfg.TEMPO_MAXIMO_MS, estado.csv);
+    r = executarEtapaCruzamento_(aba, c, Date.now() + cfg.TEMPO_MAXIMO_MS, estado.csv, estado.csv ? estado.alteradas : 0);
   } catch (e) {
     return fim(rotulo + ': ERRO – ' + mensagemErro_(e), true);
   }
   if (!r.concluida) {
+    estado.alteradas = (estado.csv ? estado.alteradas || 0 : 0) + (r.alteradas || 0);
     estado.csv = r.retomada;
     estado.semAvanco = 0;
+    info.concluida = false;
     salvarEstadoCruzamentoPedido_(mk, estado);
     agendarGatilho_(m.funcao, cfg.ESPERA_CONTINUACAO_MS);
     return rotulo + ': ' + r.progresso + '% do ' + c.arquivo + ' lido. Continua sozinho em ~1 min; o resultado fica na nota do cabeçalho "' + c.colunas[0].base + '".';
@@ -214,4 +246,61 @@ function registrarCruzamentoPedido_(aba, c, msg) {
   const quando = Utilities.formatDate(new Date(), aba.getParent().getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
   aba.getRange(CONFIG.PLANILHA.LINHA_CABECALHO, col)
     .setNote('Último cruzamento com o ' + c.arquivo + ' (' + quando + '):\n' + msg);
+}
+
+/**
+ * Etapa "pedidos" da cadeia (fase 4 dos satélites, dez/2026): o Pedido das abas Retorno_Extensão_Shopee, _Amazon e _Meli,
+ * depois da Ordem de serviço e da Lista MSPC e antes do Payload_Tracking (que usa a coluna Pedido das abas de retorno nas
+ * coletas). Só com o pacote do Satélite Anymarket em dia: os três numa execução, uma regeneração do painel no fim.
+ * Satélite atrasado ou sem pacote: a etapa é pulada com alerta (a cadeia segue; rodar pelo menu se precisar já).
+ * Rodada do menu em andamento num marketplace: esse fica de fora. Devolve o texto (MSG_OCUPADO com a trava ocupada).
+ */
+function etapaPedidosCadeia_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return MSG_OCUPADO;
+  zerarGravou_();
+  const inicio = Date.now();
+  const props = PropertiesService.getScriptProperties();
+  const resultados = [], alertas = [];
+  let pulada = null;
+  try {
+    let d;
+    try {
+      d = descricaoPacoteSatelite_(CRUZAMENTO_SHOPEE.satelite, CRUZAMENTO_SHOPEE);
+    } catch (e) {
+      d = { ok: false, motivo: mensagemErro_(e) };
+    }
+    if (!d.ok) {
+      pulada = 'Pedido das abas de retorno não cruzado na cadeia: ' + d.motivo +
+        '. Sem o Satélite Anymarket em dia, só pelo menu Correios › "Cruzar Retorno_Extensão_… com Anymarket (Pedido)".';
+    } else {
+      Object.keys(CRUZ_PEDIDO).forEach(function (mk) {
+        const m = CRUZ_PEDIDO[mk];
+        if (props.getProperty(m.estadoProp)) { alertas.push('Pedido (' + m.nome + '): rodada pelo menu em andamento, não refeito na cadeia'); return; }
+        if (Date.now() - inicio > CONFIG.PLANILHA.TEMPO_MAXIMO_MS) { alertas.push('Pedido (' + m.nome + '): sem tempo nesta execução da cadeia'); return; }
+        const info = {};
+        let msg;
+        try {
+          msg = executarCruzamentoPedido_(mk, { csv: null, semAvanco: 0 }, info);
+        } catch (e) {
+          msg = 'Pedido (' + m.nome + '): ERRO – ' + mensagemErro_(e);
+          info.erro = true;
+          limparCruzamentoPedido_(mk);
+        }
+        resultados.push(msg);
+        if (info.erro) alertas.push(msg);
+        else if (!info.concluida) alertas.push('Pedido (' + m.nome + '): pacote não usado; continua pelo relatório fora da cadeia');
+      });
+    }
+    if (gravouNaExecucao_()) marcarPainelPendente_();
+    if (!pulada) regerarPainelSeCouber_(inicio, 'cruzamento do Pedido (cadeia)');
+  } finally {
+    lock.releaseLock();
+  }
+  if (pulada) {
+    avancarCadeia_('pedidos', pulada);
+    return pulada;
+  }
+  avancarCadeia_('pedidos', alertas.length ? alertas.join(' | ') : null);
+  return resultados.join(' | ');
 }

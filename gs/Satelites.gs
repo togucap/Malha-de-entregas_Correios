@@ -68,32 +68,49 @@ const SATELITE_PROP_USO = 'SATELITE_USO_'; // + id: último uso pela central { e
 const SATELITE_MEMO_ = {};
 
 /**
+ * O pacote pode ser usado agora? Só a descrição do arquivo, sem baixar o pacote (fase 4: também a luz do painel e a
+ * etapa do Pedido na cadeia). Devolve { ok (em dia, ou atrasado com usarAtrasado), motivo, silencioso, desligado,
+ * semPacote, atrasado, cfg, arq, desc, emDia, rel, relAtualizado }. Lança só em erro do Drive (ex.: sem acesso).
+ */
+function descricaoPacoteSatelite_(id, c) {
+  const cfg = SATELITES[id];
+  if (!cfg) return { ok: false, motivo: 'satélite "' + id + '" não configurado (gs/Satelites)' };
+  if (cfg.fonte !== 'satelite') return { ok: false, silencioso: true, desligado: true, cfg: cfg, motivo: cfg.nome + ' desligado (fonte: drive)' };
+  const fuso = Session.getScriptTimeZone();
+  const quando = function (ms) { return ms ? Utilities.formatDate(new Date(Number(ms)), fuso, 'dd/MM HH:mm') : '?'; };
+  const rel = acharArquivoRelatorio_(c.pasta, c.arquivo);
+  const relId = rel.getId();
+  const relAtualizado = rel.getLastUpdated().getTime();
+  const r = { ok: false, cfg: cfg, rel: rel, relAtualizado: relAtualizado };
+  const arq = acharArquivoSatelite_(cfg);
+  if (!arq) return Object.assign(r, { semPacote: true, motivo: 'pacote "' + cfg.arquivo + '" ainda não gerado pelo ' + cfg.nome });
+  r.arq = arq;
+  let desc = null;
+  try { desc = JSON.parse(arq.getDescription() || 'null'); } catch (e) { desc = null; }
+  if (!desc || !desc.versao) return Object.assign(r, { motivo: 'pacote sem descrição (gravação em andamento ou satélite antigo)' });
+  r.desc = desc;
+  if (desc.formato !== SATELITE_FORMATO) return Object.assign(r, { motivo: 'pacote no formato ' + desc.formato + ' (a central lê o ' + SATELITE_FORMATO + ')' });
+  r.emDia = desc.fonteId === relId && Number(desc.fonteAtualizado) >= relAtualizado;
+  if (!r.emDia && !cfg.usarAtrasado) {
+    return Object.assign(r, { atrasado: true, motivo: 'pacote atrasado (relatório atualizado em ' + quando(relAtualizado) + ', pacote do relatório de ' +
+      quando(desc.fonteAtualizado) + (desc.fonteId === relId ? '' : ', outro arquivo') + ')' });
+  }
+  r.ok = true;
+  return r;
+}
+
+/**
  * Pacote do satélite para o cruzamento c, com as colunas pedidas (nomes do relatório, na ordem).
  * Devolve { ok: true, nome, linhasRelatorio, nota, percorrer(aoLer) } ou { ok: false, motivo, silencioso }.
  * Nunca lança: qualquer falha vira { ok: false } e a central lê o relatório.
  */
 function pacoteSatelite_(id, c, colunas) {
-  const cfg = SATELITES[id];
-  if (!cfg) return { ok: false, motivo: 'satélite "' + id + '" não configurado (gs/Satelites)' };
-  if (cfg.fonte !== 'satelite') return { ok: false, silencioso: true, motivo: cfg.nome + ' desligado (fonte: drive)' };
   const fuso = Session.getScriptTimeZone();
   const quando = function (ms) { return ms ? Utilities.formatDate(new Date(Number(ms)), fuso, 'dd/MM HH:mm') : '?'; };
   try {
-    const rel = acharArquivoRelatorio_(c.pasta, c.arquivo);
-    const relId = rel.getId();
-    const relAtualizado = rel.getLastUpdated().getTime();
-    const arq = acharArquivoSatelite_(cfg);
-    if (!arq) return { ok: false, motivo: 'pacote "' + cfg.arquivo + '" ainda não gerado pelo ' + cfg.nome };
-    let desc = null;
-    try { desc = JSON.parse(arq.getDescription() || 'null'); } catch (e) { desc = null; }
-    if (!desc || !desc.versao) return { ok: false, motivo: 'pacote sem descrição (gravação em andamento ou satélite antigo)' };
-    if (desc.formato !== SATELITE_FORMATO) return { ok: false, motivo: 'pacote no formato ' + desc.formato + ' (a central lê o ' + SATELITE_FORMATO + ')' };
-    const emDia = desc.fonteId === relId && Number(desc.fonteAtualizado) >= relAtualizado;
-    if (!emDia && !cfg.usarAtrasado) {
-      return { ok: false, motivo: 'pacote atrasado (relatório atualizado em ' + quando(relAtualizado) + ', pacote do relatório de ' +
-        quando(desc.fonteAtualizado) + (desc.fonteId === relId ? '' : ', outro arquivo') + ')' };
-    }
-
+    const d = descricaoPacoteSatelite_(id, c);
+    if (!d.ok) return { ok: false, silencioso: !!d.silencioso, motivo: d.motivo };
+    const cfg = d.cfg, arq = d.arq, desc = d.desc, emDia = d.emDia, relAtualizado = d.relAtualizado;
     const memo = id + '|' + desc.versao;
     let p = SATELITE_MEMO_[memo];
     if (!p) {
@@ -171,6 +188,7 @@ function anotarUsoSatelite_(id, p) {
     PropertiesService.getScriptProperties().setProperty(SATELITE_PROP_USO + id,
       JSON.stringify({ em: Date.now(), ok: !!p.ok, msg: p.ok ? p.nota : p.motivo }));
   } catch (e) { /* só diagnóstico */ }
+  try { CacheService.getScriptCache().remove(SATELITES_PAINEL.CACHE); } catch (e) { /* a luz relê em até 10 min */ }
 }
 
 // Valor do pacote -> valor como o relatório entregaria (data guardada como { $d: ms })
@@ -192,45 +210,95 @@ function acharArquivoSatelite_(cfg) {
   return escolhido;
 }
 
+/* ---------- Situação dos satélites (menu "Conferir satélites" e luz por satélite no painel, fase 4) ---------- */
+
+const SATELITES_PAINEL = {
+  CACHE: 'SATELITES_SITUACAO', // CacheService: a vista Cruzamentos relê a cada 10-60 s; o Drive só a cada CACHE_S
+  CACHE_S: 600,
+  ESPERA_MIN: 60               // relatório novo há menos que isso: "o satélite está lendo" (laranja); depois, violeta
+};
+
+// Processos da central que usam o satélite (cruzamentos, cruzamentos do Pedido, importações)
+function usuariosSatelite_(id) {
+  return CRUZAMENTOS.concat(typeof CRUZ_PEDIDO !== 'undefined'
+    ? Object.keys(CRUZ_PEDIDO).map(function (k) { return CRUZ_PEDIDO[k].cruzamento; }) : [])
+    .concat(typeof IMPORTACAO_PROTOCOLOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação de protocolos' }, IMPORTACAO_PROTOCOLOS)] : [])
+    .concat(typeof BASE_CORREIOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação da Base_Correios' }, BASE_CORREIOS)] : [])
+    .filter(function (c) { return c.satelite === id; });
+}
+
 /**
- * Situação de cada satélite (menu Correios › "Conferir satélites"): pacote em dia ou atrasado com o relatório e o
- * último uso pela central. Só leitura.
+ * Situação de um satélite, só pela descrição do pacote (sem baixar): { id, nome, estado (luz: '' | ok | aguardando |
+ * alerta | erro), titulo, pacote, relatorio, uso, usadoPor }. Nunca lança.
  */
-function conferirSatelites() {
+function situacaoSatelite_(id) {
+  const cfg = SATELITES[id];
   const fuso = Session.getScriptTimeZone();
   const quando = function (ms) { return ms ? Utilities.formatDate(new Date(Number(ms)), fuso, 'dd/MM/yyyy HH:mm') : '?'; };
-  const props = PropertiesService.getScriptProperties();
-  return Object.keys(SATELITES).map(function (id) {
-    const cfg = SATELITES[id];
-    const usados = CRUZAMENTOS.concat(typeof CRUZ_PEDIDO !== 'undefined'
-      ? Object.keys(CRUZ_PEDIDO).map(function (k) { return CRUZ_PEDIDO[k].cruzamento; }) : [])
-      .concat(typeof IMPORTACAO_PROTOCOLOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação de protocolos' }, IMPORTACAO_PROTOCOLOS)] : [])
-      .concat(typeof BASE_CORREIOS !== 'undefined' ? [Object.assign({ rotulo: 'Importação da Base_Correios' }, BASE_CORREIOS)] : [])
-      .filter(function (c) { return c.satelite === id; });
-    const partes = [cfg.nome + (cfg.fonte === 'satelite' ? '' : ' (DESLIGADO: fonte "' + cfg.fonte + '")') + ':'];
-    try {
-      const arq = acharArquivoSatelite_(cfg);
-      let desc = null;
-      try { desc = arq ? JSON.parse(arq.getDescription() || 'null') : null; } catch (e) { desc = null; }
-      if (!arq) partes.push('pacote "' + cfg.arquivo + '" ainda não gerado.');
-      else if (!desc) partes.push('pacote sem descrição (gravação em andamento?).');
-      else {
-        partes.push('pacote de ' + quando(desc.geradoEm) + ', ' + desc.linhas + ' linha(s)' + (desc.distintas === false ? '' : ' distinta(s)') + ' de ' + desc.linhasRelatorio + '.');
-        if (usados[0]) {
-          const rel = acharArquivoRelatorio_(usados[0].pasta, usados[0].arquivo);
-          const emDia = desc.fonteId === rel.getId() && Number(desc.fonteAtualizado) >= rel.getLastUpdated().getTime();
-          partes.push((emDia ? 'Em dia' : 'ATRASADO') + ' com o ' + rel.getName() + ' (atualizado em ' + quando(rel.getLastUpdated().getTime()) + ').');
-        }
+  const usados = usuariosSatelite_(id);
+  const s = { id: id, nome: cfg.nome, estado: '', titulo: '', pacote: '', relatorio: '', uso: '',
+    usadoPor: usados.map(function (c) { return c.rotulo || c.id; }) };
+  try {
+    if (!usados.length) {
+      s.titulo = 'Nenhum processo da central usa este satélite (scripts da central antigos?)';
+    } else {
+      const d = descricaoPacoteSatelite_(id, usados[0]);
+      if (d.rel) s.relatorio = d.rel.getName() + ' atualizado em ' + quando(d.relAtualizado) + '.';
+      if (d.desc) {
+        s.pacote = 'Pacote de ' + quando(d.desc.geradoEm) + ', ' + d.desc.linhas + ' linha(s)' + (d.desc.distintas === false ? '' : ' distinta(s)') +
+          ' de ' + d.desc.linhasRelatorio + '.';
       }
-    } catch (e) {
-      partes.push('erro ao conferir: ' + mensagemErro_(e));
+      if (d.desligado) { s.titulo = 'Desligado (fonte "' + cfg.fonte + '"): a central lê o relatório.'; }
+      else if (d.semPacote) { s.estado = 'erro'; s.titulo = 'Pacote "' + cfg.arquivo + '" ainda não gerado: a central lê o relatório.'; }
+      else if (!d.desc) { s.estado = 'alerta'; s.titulo = 'Pacote sem descrição (gravação em andamento?): a central lê o relatório.'; }
+      else if (d.desc.formato !== SATELITE_FORMATO) { s.estado = 'erro'; s.titulo = 'Pacote no formato ' + d.desc.formato + ' (a central lê o ' + SATELITE_FORMATO + ').'; }
+      else if (d.emDia) { s.estado = 'ok'; s.titulo = 'Em dia com o relatório.'; }
+      else {
+        const min = Math.max(0, Math.round((Date.now() - d.relAtualizado) / 60000));
+        const usa = cfg.usarAtrasado ? 'a central usa o pacote atrasado' : 'até lá a central lê o relatório';
+        if (min < SATELITES_PAINEL.ESPERA_MIN) { s.estado = 'aguardando'; s.titulo = 'Relatório novo há ' + min + ' min: o satélite está lendo (' + usa + ').'; }
+        else { s.estado = 'alerta'; s.titulo = 'ATRASADO: relatório novo há ' + (min < 120 ? min + ' min' : Math.floor(min / 60) + ' h') + ' e o satélite ainda não gerou o pacote (' + usa + ').'; }
+      }
     }
+  } catch (e) {
+    s.estado = 'erro';
+    s.titulo = 'Erro ao conferir: ' + mensagemErro_(e);
+  }
+  try {
+    const uso = JSON.parse(PropertiesService.getScriptProperties().getProperty(SATELITE_PROP_USO + id) || 'null');
+    if (uso) s.uso = 'Último uso pela central em ' + quando(uso.em) + ': ' + (uso.ok ? 'usou o pacote' : 'leu o relatório (' + uso.msg + ')') + '.';
+  } catch (e) { /* sem uso */ }
+  return s;
+}
+
+// Todos os satélites para o painel (statusExecucoes), guardados no cache por CACHE_S; forcar = confere agora
+function situacaoSatelites_(forcar) {
+  const cache = CacheService.getScriptCache();
+  if (!forcar) {
     try {
-      const uso = JSON.parse(props.getProperty(SATELITE_PROP_USO + id) || 'null');
-      if (uso) partes.push('Último uso pela central em ' + quando(uso.em) + ': ' + (uso.ok ? 'usou o pacote' : 'leu o relatório (' + uso.msg + ')') + '.');
-    } catch (e) { /* sem uso */ }
-    partes.push('Usado por: ' + (usados.map(function (c) { return c.rotulo || c.id; }).join(', ') || 'nenhum cruzamento') + '.');
-    return partes.join(' ');
+      const t = cache.get(SATELITES_PAINEL.CACHE);
+      if (t) return JSON.parse(t);
+    } catch (e) { /* confere de novo */ }
+  }
+  const agora = Date.now();
+  const r = { em: agora, emTexto: Utilities.formatDate(new Date(agora), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm'),
+    lista: Object.keys(SATELITES).map(situacaoSatelite_) };
+  try { cache.put(SATELITES_PAINEL.CACHE, JSON.stringify(r), SATELITES_PAINEL.CACHE_S); } catch (e) { /* sem cache */ }
+  return r;
+}
+
+// Botão "Conferir agora" do cartão Satélites (vista Cruzamentos)
+function painelConferirSatelites() { return situacaoSatelites_(true); }
+
+/**
+ * Situação de cada satélite em texto (menu Correios › "Conferir satélites"): pacote em dia ou atrasado com o relatório
+ * e o último uso pela central. Só leitura.
+ */
+function conferirSatelites() {
+  const r = situacaoSatelites_(true);
+  return r.lista.map(function (s) {
+    return [s.nome + ':', s.titulo, s.pacote, s.relatorio, s.uso,
+      'Usado por: ' + (s.usadoPor.join(', ') || 'nenhum cruzamento') + '.'].filter(Boolean).join(' ');
   }).join('\n');
 }
 
