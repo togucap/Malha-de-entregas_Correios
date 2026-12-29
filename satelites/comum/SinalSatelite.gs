@@ -138,7 +138,7 @@ function entregarAvisosSinal_() {
       notas.push('central: não avisada (falta SINAL_CENTRAL_URL ou SINAL_SEGREDO nas Propriedades do script)');
       a.central = null;
     } else {
-      const r = postSinal_(url, Object.assign({}, a.central.corpo, { segredo: segredo }), token);
+      const r = postSinal_(url, Object.assign({}, a.central.corpo, { segredo: segredo }), token, true);
       notas.push('central: ' + r.msg);
       if (r.ok || r.definitivo) a.central = null;
     }
@@ -158,7 +158,9 @@ function urlSinalValida_(url) {
 }
 
 // { ok, definitivo (não adianta repetir), msg }
-function postSinal_(url, corpo, token) {
+// central = true: só vale a resposta JSON da central ("Recebido…"/"Recusado…"); outra página (implantação antiga
+// sem o doPost, tela de login, erro do Apps Script) não conta como entregue e vai de novo na próxima execução.
+function postSinal_(url, corpo, token, central) {
   if (!urlSinalValida_(url)) return { ok: false, definitivo: true, msg: 'endereço recusado (só https://script.google.com/…/exec)' };
   let resp;
   try {
@@ -175,9 +177,19 @@ function postSinal_(url, corpo, token) {
   let j = null;
   try { j = JSON.parse(texto); } catch (e) { j = null; }
   const st = j && j.status ? String(j.status) : '';
+  if (!st && central) return { ok: false, msg: 'a URL respondeu, mas não é a central com o Sinais (' + textoPaginaSinal_(texto) + '). Confira a SINAL_CENTRAL_URL e se a central foi reimplantada com "Nova versão" depois de acrescentar o script Sinais' };
   if (!st) return { ok: true, msg: 'entregue (HTTP 200)' };
   if (/^Recusado/.test(st)) return { ok: false, definitivo: true, msg: st.slice(0, 300) };
   return { ok: /^Recebido/.test(st), definitivo: !/^Recebido/.test(st), msg: st.slice(0, 300) };
+}
+
+// Trecho legível da página recebida (sem HTML), para o diagnóstico
+function textoPaginaSinal_(texto) {
+  const t = String(texto || '');
+  const titulo = (t.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+  const corpo = t.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const r = (titulo.trim() && corpo.indexOf(titulo.trim()) !== 0 ? titulo.trim() + ': ' : '') + corpo;
+  return r ? 'página: "' + r.slice(0, 160) + (r.length > 160 ? '…' : '') + '"' : 'resposta vazia';
 }
 
 /* ---------- Editor ---------- */
