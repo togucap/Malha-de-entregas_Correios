@@ -114,7 +114,8 @@ function funcoesVigiadas_() {
     regerarPainelAgendado: typeof regerarPainelAgendado === 'function' ? regerarPainelAgendado : null,
     continuarCruzamentoShopee: typeof continuarCruzamentoShopee === 'function' ? continuarCruzamentoShopee : null,
     continuarCruzamentoAmazon: typeof continuarCruzamentoAmazon === 'function' ? continuarCruzamentoAmazon : null,
-    continuarCruzamentoMeli: typeof continuarCruzamentoMeli === 'function' ? continuarCruzamentoMeli : null
+    continuarCruzamentoMeli: typeof continuarCruzamentoMeli === 'function' ? continuarCruzamentoMeli : null,
+    conferirSinaisSatelites: typeof conferirSinaisSatelites === 'function' ? conferirSinaisSatelites : null
   };
 }
 
@@ -357,6 +358,7 @@ function statusExecucoes() {
     vigia: vigia,
     pendentes: lerPendentesTracking_(), // consultas pendentes na base, OUT e IN (dez/2026)
     satelites: lerSatelitesPainel_(),   // luz por satélite (fase 4, dez/2026; gs/Satelites)
+    sinais: lerSinaisPainelSeguro_(),   // sinais dos satélites e partida da cadeia (dez/2026; gs/Sinais)
     emAndamento: PROCESSOS_PAINEL.some(function (p) { return vivos[p]; })
   };
 }
@@ -367,6 +369,16 @@ function lerSatelitesPainel_() {
     return typeof situacaoSatelites_ === 'function' ? situacaoSatelites_(false) : { ausente: true };
   } catch (e) {
     console.warn('Satélites (painel): ' + mensagemErro_(e));
+    return { erro: mensagemErro_(e) };
+  }
+}
+
+// Sinais dos satélites para o painel (gs/Sinais); sem o script = null (o cartão não mostra a seção); erro = { erro }
+function lerSinaisPainelSeguro_() {
+  try {
+    return typeof lerSinaisPainel_ === 'function' ? lerSinaisPainel_() : null;
+  } catch (e) {
+    console.warn('Sinais (painel): ' + mensagemErro_(e));
     return { erro: mensagemErro_(e) };
   }
 }
@@ -383,6 +395,7 @@ const ROTULOS_GATILHOS = {
   regerarPainelAgendado: 'Regeneração dos dados do painel (uso único)',
   continuarCruzamentos: 'Continuação dos relatórios (uso único)',
   continuarCadeia: 'Próxima etapa da cadeia (uso único)',
+  conferirSinaisSatelites: 'Conferência dos sinais dos satélites (uso único)',
   painelIniciarCadeia: 'Cadeia pedida pelo painel (uso único)',
   painelIniciarTracking: 'Tracking pedido pelo painel (uso único)',
   painelIniciarCruzamentos: 'Relatórios pedidos pelo painel (uso único)',

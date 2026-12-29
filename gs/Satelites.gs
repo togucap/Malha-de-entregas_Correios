@@ -299,7 +299,7 @@ function conferirSatelites() {
   return r.lista.map(function (s) {
     return [s.nome + ':', s.titulo, s.pacote, s.relatorio, s.uso,
       'Usado por: ' + (s.usadoPor.join(', ') || 'nenhum cruzamento') + '.'].filter(Boolean).join(' ');
-  }).join('\n');
+  }).concat(typeof resumoSinais_ === 'function' ? [resumoSinais_()] : []).join('\n');
 }
 
 function menuConferirSatelites() {

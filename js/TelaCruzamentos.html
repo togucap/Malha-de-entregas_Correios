@@ -18,7 +18,7 @@
     '': 'chip-neutro', parado: 'chip-neutro', agendado: 'chip-info', executando: 'chip-marca', aguardando: 'chip-marca',
     ok: 'chip-sucesso', alerta: 'chip-divergencia', erro: 'chip-erro'
   };
-  var ORIGENS = { menu: 'pelo menu', gatilho: 'por acionador', cadeia: 'pela cadeia', painel: 'pelo painel', editor: 'pelo editor', tracking: 'no fim do tracking' };
+  var ORIGENS = { menu: 'pelo menu', gatilho: 'por acionador', cadeia: 'pela cadeia', painel: 'pelo painel', editor: 'pelo editor', tracking: 'no fim do tracking', sinal: 'pelos sinais dos satélites' };
   var NOMES_ETAPA = { importacao: 'Protocolos', cruzamentos: 'Anymarket e Correios × OS', tracking: 'Tracking', cruzamentosFinais: 'Ordem de serviço e Lista MSPC', pedidos: 'Pedido dos marketplaces', json: 'Payload JSON', limpeza: 'Limpeza de colunas', concluida: 'Concluída' };
 
   var estado = { dados: null, espera: null, carregando: false, defasagem: 0 };
@@ -92,6 +92,7 @@
     desenharAcionadores(estado.dados.acionadores);
     desenharPendentes(estado.dados.pendentes);
     desenharSatelites(estado.dados.satelites);
+    desenharSinais(estado.dados.sinais);
     desenharAtrasos(estado.dados.vigia);
     var v = estado.dados.vigia;
     $('painelLido').textContent = 'Status lido em ' + estado.dados.agoraTexto + ' · relê sozinho a cada ' +
@@ -221,6 +222,28 @@
         (detalhe ? '<div class="sat-detalhe">' + escapar(detalhe) + '</div>' : '') + '</div></li>';
     }).join('');
     $('satelitesInfo').textContent = 'Conferido em ' + r.emTexto + ' (' + ha(r.em) + '). Confere o Drive sozinho a cada 10 min e depois de cada uso pela central.';
+  }
+
+  // Sinais dos satélites para a cadeia (gs/Sinais); servidor sem o script = seção escondida
+  function desenharSinais(r) {
+    var caixa = $('sinaisSatelites');
+    if (!caixa) return; // VistaCruzamentos antiga
+    if (!r) { caixa.hidden = true; return; }
+    caixa.hidden = false;
+    if (r.erro) {
+      $('sinaisResumo').textContent = 'Erro ao ler os sinais no servidor: ' + r.erro;
+      $('listaSinais').innerHTML = '';
+      return;
+    }
+    var resumo = !r.configurado ? 'Falta o SINAL_SEGREDO nas Propriedades do script da central: os sinais dos satélites são recusados.'
+      : !r.ativo ? 'Sinais desligados na central (SINAIS.ATIVO = false): a cadeia não começa pelos sinais.'
+      : (r.msg ? (r.conferidoTexto ? 'Conferido em ' + r.conferidoTexto + ': ' : '') + r.msg : 'Nenhum sinal conferido ainda.');
+    $('sinaisResumo').textContent = resumo + (r.partidaTexto ? ' Última cadeia pelos sinais: ' + r.partidaTexto + '.' : '');
+    $('listaSinais').innerHTML = (r.lista || []).map(function (s) {
+      return '<li><span class="luz luz-p" data-estado="' + escapar(s.estado) + '" aria-hidden="true"></span><div class="sat-texto">' +
+        '<div class="sat-nome">' + escapar(s.nome) + '</div><div class="sat-titulo">' + escapar(s.texto) + '</div>' +
+        (s.estado !== 'ok' && s.ultimoTexto ? '<div class="sat-detalhe">' + escapar(s.ultimoTexto) + '</div>' : '') + '</div></li>';
+    }).join('');
   }
 
   function conferirSatelites() {

@@ -21,6 +21,9 @@
  * Google atrasar). No fim junta as partes, grava o pacote e manda as partes para a lixeira. Relatório trocado no meio
  * da leitura: recomeça. Um .xlsx não tem partes: é lido inteiro numa execução (como na central).
  *
+ * Sinais (dez/2026): com o arquivo SinalSatelite no projeto, o HUB pode disparar o satélite pelo App da Web (doPost) e,
+ * no fim, o satélite avisa o HUB e a central (ver SinalSatelite.gs). Sem ele, tudo segue só pelo acionador.
+ *
  * Vários pacotes num satélite (dez/2026, fase 3): SATELITE.pacotes = [{ id, nome, origem, colunas, destino, distintas }]
  * (o resto vem do SATELITE e de SAT_PADRAO). Cada pacote tem o próprio estado (propriedades com "_<id>" no fim) e é
  * tratado na ordem da lista; numa execução, uma leitura nova só começa se ainda não passou INICIAR_ATE_MS (senão fica
@@ -125,6 +128,10 @@ function trabalhar_(forcar) {
   try {
     return trabalharComTrava_(forcar);
   } finally {
+    // sinais (SinalSatelite.gs, dez/2026): sinal do HUB esperando e pacotes em dia -> avisa o HUB e a central
+    if (typeof concluirSinalSatelite_ === 'function') {
+      try { concluirSinalSatelite_(); } catch (e) { console.warn('Sinal: ' + mensagemErro_(e)); }
+    }
     lock.releaseLock();
   }
 }

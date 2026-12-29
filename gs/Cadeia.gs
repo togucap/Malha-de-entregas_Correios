@@ -132,6 +132,8 @@ function avancarCadeia_(etapa, alerta) {
         (c.limpeza ? ' Limpeza: ' + c.limpeza : '')
     });
     removerGatilhos_(FUNCAO_CONTINUAR_CADEIA);
+    // sinais dos satélites que esperavam esta cadeia terminar (gs/Sinais): nova conferência em ~1 min
+    if (typeof aoTerminarCadeiaSinais_ === 'function') aoTerminarCadeiaSinais_();
     return;
   }
   gravarStatus_('cadeia', {

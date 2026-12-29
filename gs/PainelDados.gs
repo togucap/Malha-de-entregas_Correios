@@ -222,6 +222,12 @@ function manterPainelDados() {
   }
   try { garantirManutencaoPainel_(); } catch (e) { console.warn('Acionador da manutenção: ' + mensagemErro_(e)); }
   if (vigia && vigia.retomou) return; // esta execução foi usada para retomar o processo parado
+  // sinais dos satélites (gs/Sinais): conferência pendente (pacote ainda não em dia, cadeia em andamento) -> agenda outra
+  try {
+    if (typeof manterSinais_ === 'function') manterSinais_();
+  } catch (e) {
+    console.warn('Sinais dos satélites: ' + mensagemErro_(e));
+  }
 
   const props = PropertiesService.getScriptProperties();
   let ultimas = {};
