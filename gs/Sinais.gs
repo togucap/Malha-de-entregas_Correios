@@ -119,7 +119,9 @@ function sinaisAtuais_() {
     lista: Object.keys(SINAIS.SATELITES).map(function (id) {
       const s = lerJsonSinal_(SINAIS.PROP_SINAL + id);
       const novo = !!(s && s.em > desde);
-      return { id: id, nome: SINAIS.SATELITES[id].nome, sinal: s, novo: novo,
+      // usado: sinal que entrou na última partida (até VALIDADE_H antes dela), enquanto a partida tiver menos de VALIDADE_H
+      const usado = !!(s && s.ok && !novo && desde && desde - s.em <= SINAIS.VALIDADE_H * 3600000 && desde >= limite);
+      return { id: id, nome: SINAIS.SATELITES[id].nome, sinal: s, novo: novo, usado: usado,
         valido: !!(s && s.ok && novo && s.em >= limite), vencido: !!(s && s.ok && novo && s.em < limite) };
     })
   };
@@ -172,13 +174,14 @@ function conferirSinais_() {
   }
 
   const anterior = a.partida;
-  gravarPartidaSinais_(Date.now(), 'sinais de ' + a.lista.map(function (x) { return x.nome + ' ' + quandoSinal_(x.sinal.em); }).join(', '));
+  const agora = Date.now(); // a cadeia importa os protocolos nesta mesma execução (minutos): vale a hora da partida
+  gravarPartidaSinais_(agora, 'sinais de ' + a.lista.map(function (x) { return x.nome + ' ' + quandoSinal_(x.sinal.em); }).join(', '));
   const msg = executarCadeiaCompleta('sinal');
   if (/^Já existe uma cadeia/.test(msg)) { // corrida com outra partida: desfaz e espera
     PropertiesService.getScriptProperties().setProperty(SINAIS.PROP_PARTIDA, JSON.stringify(anterior || {}));
     return marcarSinaisPendentes_('Todos os satélites avisaram; ' + msg + ' A nova começa quando ela terminar.');
   }
-  const r = gravarEstadoSinais_(false, 'Todos os satélites avisaram e estão em dia: cadeia iniciada em ' + quandoSinal_(Date.now()) + '. ' + msg);
+  const r = gravarEstadoSinais_(false, 'Todos os satélites avisaram e estão em dia: cadeia iniciada em ' + quandoSinal_(agora) + '. ' + msg);
   r.iniciou = true;
   return r;
 }
@@ -220,6 +223,7 @@ function lerSinaisPainel_() {
       const s = x.sinal;
       let estado = '', texto = 'Aguardando o sinal' + (a.partida.em ? ' (depois da partida de ' + quandoSinal_(a.partida.em) + ')' : '') + '.';
       if (x.valido) { estado = 'ok'; texto = 'Sinal recebido em ' + quandoSinal_(s.em) + (s.msg ? ': ' + s.msg : '.'); }
+      else if (x.usado) { estado = 'ok'; texto = 'Sinal de ' + quandoSinal_(s.em) + ' usado na cadeia iniciada em ' + quandoSinal_(a.partida.em) + '. O próximo sinal conta para a próxima cadeia.'; }
       else if (s && x.novo && !s.ok) { estado = 'erro'; texto = 'Avisou com erro em ' + quandoSinal_(s.em) + ': ' + s.msg; }
       else if (x.vencido) { estado = 'alerta'; texto = 'Sinal de ' + quandoSinal_(s.em) + ' com mais de ' + SINAIS.VALIDADE_H + ' h: não conta.'; }
       return { id: x.id, nome: x.nome, estado: estado, texto: texto, ultimoTexto: s ? 'Último sinal: ' + quandoSinal_(s.em) + '.' : 'Nenhum sinal recebido ainda.' };

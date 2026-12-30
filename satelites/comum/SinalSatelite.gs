@@ -180,7 +180,9 @@ function postSinal_(url, corpo, token, central) {
   if (!st && central) return { ok: false, msg: 'a URL respondeu, mas não é a central com o Sinais (' + textoPaginaSinal_(texto) + '). Confira a SINAL_CENTRAL_URL e se a central foi reimplantada com "Nova versão" depois de acrescentar o script Sinais' };
   if (!st) return { ok: true, msg: 'entregue (HTTP 200)' };
   if (/^Recusado/.test(st)) return { ok: false, definitivo: true, msg: st.slice(0, 300) };
-  return { ok: /^Recebido/.test(st), definitivo: !/^Recebido/.test(st), msg: st.slice(0, 300) };
+  // HUB responde ao "finalizado" com "Confirmação…" (dez/2026, ajuste do usuário); a central, com "Recebido…"
+  const aceito = central ? /^Recebido/.test(st) : /^(Recebido|Confirmação)/.test(st);
+  return { ok: aceito, definitivo: !aceito, msg: st.slice(0, 300) };
 }
 
 // Trecho legível da página recebida (sem HTML), para o diagnóstico
